@@ -505,8 +505,13 @@ class TaskixSyncPlugin extends Plugin {
             callback: () => this.checkConnection(),
         });
         this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
-            if (Array.isArray(file.children) && ["Issues", "Milestones"].includes(path.posix.basename(file.path))) {
-                const parent = path.posix.dirname(file.path);
+            const folder = Array.isArray(file.children);
+            const parent = path.posix.dirname(file.path);
+            const projectRoots = [
+                path.posix.join(this.engine?.directory ?? "", "Projects"),
+                this.engine?.archiveDirectory || "Archived Projects",
+            ];
+            if (folder && !projectRoots.includes(parent) && ["Issues", "Milestones"].includes(path.posix.basename(file.path))) {
                 const projectBoard = this.app.vault.getAbstractFileByPath(path.posix.join(parent, "Board.md"));
                 const properties = projectBoard && this.app.metadataCache.getFileCache(projectBoard)?.frontmatter;
                 if (this.engine?.watches(file.path) && properties?.["taskix-generated"] === true &&
@@ -517,7 +522,7 @@ class TaskixSyncPlugin extends Plugin {
                 }
                 return;
             }
-            const board = Array.isArray(file.children)
+            const board = folder
                 ? this.app.vault.getAbstractFileByPath(path.posix.join(file.path, "Board.md")) : file;
             if (!board || path.posix.basename(board.path) !== "Board.md" || !this.engine?.watches(board.path)) return;
             const properties = this.app.metadataCache.getFileCache(board)?.frontmatter;
@@ -526,7 +531,7 @@ class TaskixSyncPlugin extends Plugin {
             if (properties.remote) menu.addItem(item => item.setTitle("Merge project")
                 .setIcon("merge").onClick(() => this.prepareProjectMerge(properties.id, board.path)));
             const archive = properties.status === "ACTIVE";
-            menu.addItem(item => item.setTitle(archive ? "Archive project" : "Restore project")
+            menu.addItem(item => item.setTitle(archive ? "Archive project" : "Unarchive project")
                 .setIcon(archive ? "archive" : "archive-restore")
                 .onClick(() => this.archiveProject(properties.id, archive, board.path)));
         }));

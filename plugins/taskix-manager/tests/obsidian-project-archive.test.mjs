@@ -49,14 +49,40 @@ test("folder menu restores an archived project and reports a pending move", asyn
         item = { setTitle(title) { this.title = title; return this; }, setIcon() { return this; }, onClick(callback) { this.click = callback; return this; } };
         callback(item);
     } }, folder);
-    assert.equal(item.title, "Restore project");
+    assert.equal(item.title, "Unarchive project");
     const action = item.click();
     f.reply(null, undefined, { id: "prj_demo", key: "Demo", document_directory: "Archived Projects/Demo", revision: 7, archived_at: 1 });
     await new Promise(resolve => setImmediate(resolve));
-    assert.ok(f.requests.at(-1).args.includes("unarchive"));
+    assert.deepEqual(Array.from(f.requests.at(-1).args.slice(-7, -1)), ["project", "unarchive", "prj_demo", "--expect-revision", "7", "--idempotency-key"]);
     f.requests.at(-1).callback(null, JSON.stringify({ schema_version: 1, ok: true, result: {}, projection_pending: "destination exists" }), "");
     await action;
     assert.match(f.notices.at(-1).message, /document move is pending/);
+});
+
+test("archived projects named Issues or Milestones can be unarchived from their folder and Board menus", async () => {
+    const f = await connectionFixture();
+    const archiveDirectory = "40-Archive/11-Agents/Projects";
+    f.plugin.engine = { directory: "11-Agents", archiveDirectory, watches: () => true };
+    const handler = f.workspaceEvents.get("file-menu");
+    for (const name of ["Issues", "Milestones"]) {
+        const folder = { path: `${archiveDirectory}/${name}`, children: [] };
+        const board = { path: `${folder.path}/Board.md` };
+        f.plugin.app.vault.getAbstractFileByPath = filePath => filePath === board.path ? board : null;
+        f.plugin.app.metadataCache.getFileCache = () => ({ frontmatter: {
+            id: "prj_demo", status: "ARCHIVED", "taskix-generated": true,
+        } });
+        for (const file of [folder, board]) {
+            const titles = [];
+            handler({ addItem(callback) {
+                callback({
+                    setTitle(title) { titles.push(title); return this; },
+                    setIcon() { return this; },
+                    onClick() { return this; },
+                });
+            } }, file);
+            assert.deepEqual(titles, ["Unarchive project"], file.path);
+        }
+    }
 });
 
 test("archive guards surface CLI conflicts and exclude unmanaged notes", async () => {
