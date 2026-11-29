@@ -2,6 +2,145 @@ use super::*;
 use std::fs;
 
 #[tokio::test]
+async fn creating_a_job_restores_the_archived_project_and_its_documents() {
+    let f = Fixture::new().await;
+    f.service
+        .execute(
+            json!({"command":"job.cancel","job":f.job}),
+            WriteOptions::default(),
+        )
+        .await
+        .unwrap();
+    let original_job = f.service.store().job_record(&f.job).await.unwrap();
+    let config = f.service.config();
+    let active = config.output_dir().join("Projects/demo");
+    let archived = config.archive_dir().join("demo");
+    fs::write(active.join("attachment.txt"), "Keep attachment").unwrap();
+    f.service
+        .execute(
+            json!({"command":"project.archive","project":f.project}),
+            WriteOptions::default(),
+        )
+        .await
+        .unwrap();
+    assert!(archived.join("attachment.txt").is_file());
+    assert!(!active.exists());
+    let routing = f
+        .service
+        .routing_snapshot(
+            "new-session",
+            f.dir.path(),
+            Some(&f.project),
+            WriteOptions::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(routing["project_id"], f.project);
+    assert_eq!(routing["routing"]["complete"], true);
+    assert_eq!(routing["routing"]["candidates"], json!([]));
+
+    let request = json!({"command":"job.create","project":f.project,"title":"New work"});
+    let options = WriteOptions {
+        idempotency_key: Some("create-after-project-archive".into()),
+        ..WriteOptions::default()
+    };
+    let created = f
+        .service
+        .execute(request.clone(), options.clone())
+        .await
+        .unwrap();
+    assert_eq!(created.projection_pending, None);
+    let project = f.service.store().project_result(&f.project).await.unwrap();
+    assert_eq!(project.archived_at, None);
+    assert_eq!(created.result["project_id"], project.id);
+    let job = f
+        .service
+        .store()
+        .job_record(created.result["id"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert!(job.document_path.starts_with("Projects/demo/Jobs/"));
+    assert_eq!(created.result["document_path"], job.document_path);
+    assert_eq!(created.result["revision"], job.revision);
+    assert!(config.output_dir().join(&job.document_path).is_file());
+    assert!(
+        config
+            .output_dir()
+            .join(original_job.document_path)
+            .is_file()
+    );
+    assert_eq!(
+        fs::read_to_string(active.join("attachment.txt")).unwrap(),
+        "Keep attachment"
+    );
+    assert!(!archived.exists());
+    assert_eq!(dashboard::board_properties(&f)["status"], "ACTIVE");
+
+    f.service
+        .execute(
+            json!({"command":"job.update","job":job.id,"title":"Updated work"}),
+            WriteOptions::default(),
+        )
+        .await
+        .unwrap();
+    let replay = f.service.execute(request, options).await.unwrap();
+    assert_eq!(replay.result, created.result);
+    assert_eq!(f.service.store().snapshot().await.unwrap().jobs.len(), 2);
+}
+
+#[tokio::test]
+async fn creating_a_job_retries_an_obstructed_project_restore_without_a_duplicate() {
+    let f = Fixture::new().await;
+    for request in [
+        json!({"command":"job.cancel","job":f.job}),
+        json!({"command":"project.archive","project":f.project}),
+    ] {
+        f.service
+            .execute(request, WriteOptions::default())
+            .await
+            .unwrap();
+    }
+    let config = f.service.config();
+    let active = config.output_dir().join("Projects/demo");
+    let archived = config.archive_dir().join("demo");
+    fs::create_dir(&active).unwrap();
+    fs::write(active.join("unmanaged.txt"), "Keep this file").unwrap();
+
+    let request = json!({"command":"job.create","project":f.project,"title":"Try again"});
+    let options = WriteOptions {
+        idempotency_key: Some("retry-project-restore".into()),
+        ..WriteOptions::default()
+    };
+    let first = f
+        .service
+        .execute(request.clone(), options.clone())
+        .await
+        .unwrap();
+    assert!(
+        first
+            .projection_pending
+            .unwrap()
+            .contains("archive destination already exists")
+    );
+    assert_eq!(
+        fs::read_to_string(active.join("unmanaged.txt")).unwrap(),
+        "Keep this file"
+    );
+    assert!(archived.join("Board.md").is_file());
+    assert!(!active.join("Jobs").exists());
+
+    fs::rename(&active, active.with_file_name("obstruction")).unwrap();
+    let retry = f.service.execute(request, options).await.unwrap();
+    assert_eq!(retry.projection_pending, None);
+    assert_eq!(retry.result["id"], first.result["id"]);
+    let path = retry.result["document_path"].as_str().unwrap();
+    assert!(path.starts_with("Projects/demo/Jobs/"));
+    assert!(config.output_dir().join(path).is_file());
+    assert!(!archived.exists());
+    assert_eq!(f.service.store().snapshot().await.unwrap().jobs.len(), 2);
+}
+
+#[tokio::test]
 async fn project_archive_moves_entire_folder_and_restores_paths() {
     let f = Fixture::new().await;
     let task = f.task("Archive history").await;

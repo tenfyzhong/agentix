@@ -158,16 +158,7 @@ impl Service {
             {
                 return Ok(outcome);
             }
-            if let Err(error) = self.sync_pending().await {
-                outcome.projection_pending = Some(error.to_string());
-            }
-            if matches!(command, "project.archive" | "project.unarchive") {
-                outcome.result = serde_json::to_value(
-                    self.store
-                        .project_result(required(&outcome.result, "id")?)
-                        .await?,
-                )?;
-            }
+            self.sync_mutation_outcome(command, &mut outcome).await?;
             return Ok(outcome);
         }
         let state = self.store.request_snapshot(&request).await?;
@@ -247,7 +238,6 @@ impl Service {
             request["source_revision"] = json!(source.revision);
         }
         let recording = command == "session.record";
-        let project_archive = matches!(command, "project.archive" | "project.unarchive");
         let notify_session = if matches!(
             command,
             "session.start" | "session.heartbeat" | "session.end"
@@ -269,17 +259,37 @@ impl Service {
         if outcome.result["staged"] == true || (recording && outcome.result["unchanged"] == true) {
             return Ok(outcome);
         }
+        self.sync_mutation_outcome(command, &mut outcome).await?;
+        Ok(outcome)
+    }
+
+    async fn sync_mutation_outcome(&self, command: &str, outcome: &mut Outcome) -> Result<()> {
         if let Err(error) = self.sync_pending().await {
             outcome.projection_pending = Some(error.to_string());
         }
-        if project_archive {
+        if matches!(command, "project.archive" | "project.unarchive") {
             outcome.result = serde_json::to_value(
                 self.store
                     .project_result(required(&outcome.result, "id")?)
                     .await?,
             )?;
+        } else if command == "job.create"
+            && let Some(archived_path) = outcome.result["document_path"]
+                .as_str()
+                .and_then(|path| path.strip_prefix("Archived Projects/"))
+        {
+            let active_path = format!("Projects/{archived_path}");
+            let id = required(&outcome.result, "id")?;
+            if self.store.job_document_path(id).await?.as_deref() == Some(&active_path) {
+                // Reflect the move without returning the revision of later Job edits on replay.
+                let revision = outcome.result["revision"]
+                    .as_i64()
+                    .context("missing Job revision")?;
+                outcome.result["document_path"] = json!(active_path);
+                outcome.result["revision"] = json!(revision + 1);
+            }
         }
-        Ok(outcome)
+        Ok(())
     }
 
     /// Serialize all writers of project documents, including Memory projections.

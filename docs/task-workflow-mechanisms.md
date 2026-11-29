@@ -267,6 +267,12 @@ vault or either configured document folder requires updating that configuration,
 while Project, Job, Plan and document-registry paths remain stable. Obsidian links and
 CLI absolute-path responses are calculated from the current configuration.
 
+Creating a Job in an archived Project restores the same Project as part of the
+Job creation transaction. Document synchronization moves the whole Project folder
+back to the active location and publishes the new Job under its `Jobs/` directory.
+If a filesystem conflict delays the move, the committed Job and restore remain
+pending for document synchronization.
+
 Schema 19 converts existing absolute archive paths in one database transaction,
 including pending deletions, registered files and generated event/idempotency fields.
 Invalid traversal aborts the complete migration; authored conversation is preserved.

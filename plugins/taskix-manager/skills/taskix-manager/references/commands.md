@@ -138,7 +138,7 @@ home paths in generated events, replay results and sync cursor keys, preserving
 cursor watermarks and authored conversation.
 Database triggers reject absolute document locations written by older processes
 that still hold open connections. Upgrade Agentix and Taskix together for schema 28.
-Obsidian's Taskix Sync context menu offers Archive project / Restore project on
+Obsidian's Taskix Sync context menu offers Archive project / Unarchive project on
 the managed Board or project folder. Resolve destination conflicts before
 running `sync` to retry a pending move.
 

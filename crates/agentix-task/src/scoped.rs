@@ -561,6 +561,15 @@ impl Store {
             .remove(0))
     }
 
+    pub(crate) async fn job_document_path(&self, id: &str) -> Result<Option<String>> {
+        Ok(
+            sqlx::query_scalar("SELECT json_extract(data,'$.document_path') FROM jobs WHERE id=?")
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?,
+        )
+    }
+
     pub(crate) async fn current_plan(&self, id: &str) -> Result<crate::Plan> {
         let mut tx = self.pool.begin().await?;
         let id = resolve(&mut tx, "tasks", id).await?;

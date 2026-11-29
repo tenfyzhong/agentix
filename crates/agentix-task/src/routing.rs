@@ -265,12 +265,8 @@ impl Service {
             let issues = self.store().routing_issues(&project.id).await?;
             let same_project =
                 context["project_id"].is_null() || context["project_id"] == project.id;
-            candidates["complete"] = json!(
-                candidates["complete"] == true
-                    && issues["complete"] == true
-                    && same_project
-                    && project.archived_at.is_none()
-            );
+            candidates["complete"] =
+                json!(candidates["complete"] == true && issues["complete"] == true && same_project);
             context["project_id"] = json!(project.id);
             context["issue_candidates"] = issues["entries"].clone();
             context["routing"] = candidates;
