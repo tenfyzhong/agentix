@@ -2585,11 +2585,20 @@ async fn project_archive_requires_closed_work_and_can_be_reversed() {
     assert!(
         f.service
             .execute(
-                json!({"command":"job.create","project":f.project,"title":"New"}),
+                json!({"command":"job.create","project":f.project}),
                 WriteOptions::default()
             )
             .await
             .is_err()
+    );
+    assert!(
+        f.service
+            .store()
+            .project_result(&f.project)
+            .await
+            .unwrap()
+            .archived_at
+            .is_some()
     );
     f.service
         .execute(

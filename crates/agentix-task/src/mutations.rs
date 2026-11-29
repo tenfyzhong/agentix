@@ -103,11 +103,8 @@ pub(crate) fn create_job(
     options: &WriteOptions,
     now: i64,
 ) -> Result<Value> {
-    let project = &state.projects[state.project_index(required(request, "project")?)?];
-    ensure!(
-        project.archived_at.is_none(),
-        "conflict: Project is archived"
-    );
+    let project_index = state.project_index(required(request, "project")?)?;
+    let project = &state.projects[project_index];
     let id = new_id("job");
     let title = required(request, "title")?;
     let name = entity_name(
@@ -171,6 +168,11 @@ pub(crate) fn create_job(
         archived_at: None,
     };
     let result = serde_json::to_value(&job)?;
+    // Keep the current document directory until projection moves the whole Project.
+    let project = &mut state.projects[project_index];
+    if project.archived_at.take().is_some() {
+        project.revision += 1;
+    }
     state.jobs.push(job);
     Ok(result)
 }

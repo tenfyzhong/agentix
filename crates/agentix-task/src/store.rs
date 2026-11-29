@@ -1000,7 +1000,15 @@ async fn persist(
                 project_id: Some(project.id.clone()),
                 revision: project.revision,
                 payload: crate::event_payload::project(project),
-                ..event(command, options, now)
+                ..event(
+                    if command == "job.create" {
+                        "project.unarchive"
+                    } else {
+                        command
+                    },
+                    options,
+                    now,
+                )
             },
         )
         .await?;
