@@ -126,6 +126,8 @@ impl SqliteState {
             .await?;
         sqlx::query("CREATE TABLE IF NOT EXISTS conversation_owners (channel TEXT NOT NULL, conversation_id TEXT NOT NULL, owner_id TEXT NOT NULL, PRIMARY KEY (channel, conversation_id))")
             .execute(&self.pool).await?;
+        sqlx::query("CREATE TABLE IF NOT EXISTS session_topics (channel TEXT NOT NULL, chat TEXT NOT NULL, session TEXT NOT NULL, root TEXT NOT NULL, PRIMARY KEY(channel,chat,session), UNIQUE(channel,chat,root))")
+            .execute(&self.pool).await?;
         self.migrate_notification_outbox().await?;
         self.migrate_session_switches().await?;
         sqlx::query("CREATE TABLE IF NOT EXISTS channel_identities (channel TEXT PRIMARY KEY, identity TEXT NOT NULL)")

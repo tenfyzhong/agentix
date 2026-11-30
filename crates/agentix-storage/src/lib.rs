@@ -11,3 +11,5 @@ pub use turn_cache::TurnCache;
 
 mod session_switch;
 pub use session_switch::{SessionSwitch, SwitchPrompt};
+
+mod session_topics;
