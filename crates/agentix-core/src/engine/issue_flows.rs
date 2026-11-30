@@ -131,8 +131,18 @@ impl Engine {
             return Err(EngineError::InvalidInput("Finish or release the current Task before starting another Job round in this session.".into()));
         }
         if self.sessions.current(conversation).await.as_ref() != Some(session) {
+            let destination = self.topic_for_session(conversation, owner, session).await?;
+            let conversation = &destination;
+            if self.sessions.current(conversation).await.as_ref() == Some(session) {
+                return Box::pin(self.execute_issue_round(conversation, owner, action.clone()))
+                    .await;
+            }
             self.remember_issue_execution(conversation, owner, action.clone(), false)
                 .await?;
+            if self.topic_mode(conversation) {
+                self.prepare_topic_input(conversation, owner).await?;
+                return Ok(());
+            }
             return self.attach(conversation, owner, session.clone()).await;
         }
         let offset = i64::try_from(
@@ -438,6 +448,7 @@ impl Engine {
             )
             .await;
         view.actions.push(ActionButton {
+            url: None,
             disabled: false,
             label: label.into(),
             token,

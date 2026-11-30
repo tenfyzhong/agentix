@@ -13,6 +13,15 @@ pub enum AgentKind {
     Antigravity,
 }
 impl AgentKind {
+    pub const ALL: [Self; 6] = [
+        Self::Antigravity,
+        Self::Claude,
+        Self::Codex,
+        Self::Omp,
+        Self::OpenCode,
+        Self::Pi,
+    ];
+
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {

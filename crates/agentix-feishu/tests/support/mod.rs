@@ -18,6 +18,8 @@ pub struct CapturedRequest {
     pub target: String,
     pub headers: String,
     pub body: String,
+    #[allow(dead_code)]
+    pub sent_message_id: Option<String>,
 }
 
 #[derive(Debug)]
@@ -205,29 +207,20 @@ async fn serve_request(
     let request = read_request(&mut stream).await;
     let target = request.target.clone();
     let method = request.method.clone();
-    requests.lock().await.push(request);
+    let chat_send = method == "POST" && target.contains("?receive_id_type=");
+    let sent_message = chat_send.then(|| serde_json::from_str::<Value>(&request.body).unwrap());
+    let patched_content = (method == "PATCH")
+        .then(|| serde_json::from_str::<Value>(&request.body).ok())
+        .flatten()
+        .and_then(|patch| patch.get("content").cloned());
+    let request_index = {
+        let mut requests = requests.lock().await;
+        let index = requests.len();
+        requests.push(request);
+        index
+    };
 
-    let failure = {
-        let mut failures = failures.lock().await;
-        failures
-            .front()
-            .is_some_and(|failure| target.contains(&failure.target))
-            .then(|| failures.pop_front().unwrap())
-    };
-    let failure = if let Some(mut failure) = failure {
-        if let Some(wait) = failure.release.take() {
-            let _ = wait.await;
-            if failure.code == 0 {
-                None
-            } else {
-                Some(failure)
-            }
-        } else {
-            Some(failure)
-        }
-    } else {
-        None
-    };
+    let failure = planned_response(&failures, &target).await;
     let status = failure.as_ref().map_or(200, |failure| failure.http_status);
     let body = if let Some(failure) = failure {
         serde_json::json!({"code": failure.code, "msg": failure.message}).to_string()
@@ -267,22 +260,33 @@ async fn serve_request(
             }
         })
         .to_string()
+    } else if method == "GET" && target.starts_with("/open-apis/im/v1/chats/") {
+        mock_chat_info(&target)
     } else if method == "GET"
         && let Some(message_id) = request_message_id(&target)
     {
-        let message = messages.lock().await.get(message_id).cloned();
-        match message {
-            Some(message) => serde_json::json!({
-                "code": 0,
-                "msg": "ok",
-                "data": {"items": [message]}
-            })
-            .to_string(),
-            None => serde_json::json!({"code": 230_001, "msg": "unknown mock message"}).to_string(),
-        }
+        mock_get_message(&messages, message_id).await
     } else if target.starts_with("/open-apis/im/v1/messages") {
-        let message_id = if method == "POST" && target.contains("?receive_id_type=") {
-            next_message_id(&successful_message_deliveries)
+        let message_id = if let Some(message) = sent_message {
+            let id = next_message_id(&successful_message_deliveries);
+            messages.lock().await.insert(
+                id.clone(),
+                serde_json::json!({
+                    "message_id": id,
+                    "chat_id": "oc_mock_chat",
+                    "msg_type": message["msg_type"],
+                    "body": {"content": message["content"]},
+                }),
+            );
+            requests.lock().await[request_index].sent_message_id = Some(id.clone());
+            id
+        } else if let (Some(message_id), Some(content)) =
+            (request_message_id(&target), patched_content)
+        {
+            if let Some(message) = messages.lock().await.get_mut(message_id) {
+                message["body"]["content"] = content;
+            }
+            message_id.to_owned()
         } else {
             "om_mock_message".to_owned()
         };
@@ -297,6 +301,67 @@ async fn serve_request(
             .to_string()
     };
     write_response(&mut stream, &body, status).await;
+}
+
+async fn mock_get_message(messages: &Mutex<HashMap<String, Value>>, message_id: &str) -> String {
+    match messages.lock().await.get(message_id) {
+        Some(message) => serde_json::json!({
+            "code": 0,
+            "msg": "ok",
+            "data": {"items": [message]}
+        })
+        .to_string(),
+        None => serde_json::json!({"code": 230_001, "msg": "unknown mock message"}).to_string(),
+    }
+}
+
+fn mock_chat_info(target: &str) -> String {
+    let chat_id = target
+        .split('?')
+        .next()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
+    let chat_mode = match chat_id {
+        "oc_p2p" => Some("p2p"),
+        "oc_group" => Some("group"),
+        "oc_topic" => Some("topic"),
+        _ => None,
+    };
+    serde_json::json!({
+        "code": 0,
+        "msg": "ok",
+        "data": {"chat_mode": chat_mode, "chat_type": "private"}
+    })
+    .to_string()
+}
+
+async fn planned_response(
+    failures: &Mutex<VecDeque<PlannedFailure>>,
+    target: &str,
+) -> Option<PlannedFailure> {
+    let failure = {
+        let mut failures = failures.lock().await;
+        failures
+            .front()
+            .is_some_and(|failure| target.contains(&failure.target))
+            .then(|| failures.pop_front().unwrap())
+    };
+    if let Some(mut failure) = failure {
+        if let Some(wait) = failure.release.take() {
+            let _ = wait.await;
+            if failure.code == 0 {
+                None
+            } else {
+                Some(failure)
+            }
+        } else {
+            Some(failure)
+        }
+    } else {
+        None
+    }
 }
 
 fn request_message_id(target: &str) -> Option<&str> {
@@ -394,6 +459,7 @@ async fn read_request(stream: &mut TcpStream) -> CapturedRequest {
         method: request_line.next().unwrap().into(),
         target: request_line.next().unwrap().into(),
         headers: headers.into(),
+        sent_message_id: None,
         body: String::from_utf8(request[header_end..header_end + content_length].to_vec()).unwrap(),
     }
 }

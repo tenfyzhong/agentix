@@ -35,6 +35,9 @@ impl SqliteState {
             .execute(&mut *tx)
             .await?;
         for table in [
+            "flat_chats",
+            "pending_topic_roots",
+            "session_topics",
             "turn_views",
             "pending_interactions",
             "processed_events",

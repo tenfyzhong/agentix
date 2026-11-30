@@ -3,11 +3,15 @@ use std::{collections::HashMap, sync::Arc};
 use async_trait::async_trait;
 use tokio::sync::Mutex;
 
-use agentix_task::{JobStatus, Service, Snapshot, Task, TaskPhase, TaskStatus, WriteOptions};
+use agentix_task::{
+    JobStatus, Service, Snapshot, Task, TaskEvent, TaskPhase, TaskStatus, WriteOptions,
+};
 
 mod browse;
 mod issues;
 mod labels;
+mod notification_routes;
+mod notifications;
 #[cfg(test)]
 mod tests;
 pub(super) use browse::TaskBrowse;
@@ -40,6 +44,13 @@ fn error(error: impl std::fmt::Display) -> EngineError {
     EngineError::InvalidInput(error.to_string())
 }
 
+pub(super) fn notification_actor_owner(event: &TaskEvent) -> Option<&str> {
+    event
+        .actor_ref
+        .strip_prefix("im:")
+        .or_else(|| event.actor_ref.strip_prefix("user:im:"))
+}
+
 type ConversationCache = Arc<Mutex<HashMap<(String, String), Vec<serde_json::Value>>>>;
 
 /// Owns task-board state independently of the IM engine.
@@ -63,7 +74,10 @@ pub(super) trait TaskBoardUi: Send + Sync {
     fn agent(&self) -> &dyn crate::AgentAdapter;
     fn sessions(&self) -> &super::SessionService;
     async fn clear_reply_inputs(&self, conversation: &ConversationRef);
-    async fn conversation_owner(&self, conversation: &ConversationRef) -> Option<String>;
+    async fn task_notification_recipients(
+        &self,
+        event: &TaskEvent,
+    ) -> Result<Vec<(ConversationRef, Option<String>)>, EngineError>;
     async fn send_view(
         &self,
         conversation: &ConversationRef,
@@ -375,6 +389,7 @@ impl TaskBoardView<'_> {
                     )
                     .await;
                 view.actions.push(ActionButton {
+                    url: None,
                     disabled: false,
                     label: label.into(),
                     token,
@@ -512,6 +527,25 @@ impl TaskBoardView<'_> {
         }
     }
 
+    async fn stage_task_event(&self, event: &TaskEvent) -> Result<(), EngineError> {
+        let mut entries = Vec::new();
+        if let Some(body) = notifications::body(&event.event_type, &event.payload) {
+            for (conversation, owner) in self.ui.task_notification_recipients(event).await? {
+                let mut view = OutboundView::text("Task update", &body);
+                if let Some(owner) = owner.as_deref() {
+                    self.add_issue_notification(&conversation, owner, &mut view, event)
+                        .await?;
+                }
+                entries.push((conversation, view, owner));
+            }
+        }
+        self.service
+            .state
+            .stage_notifications(&self.service.consumer, event.sequence, &entries)
+            .await?;
+        Ok(())
+    }
+
     pub async fn refresh_task_board(&self) -> Result<(), EngineError> {
         let Some(service) = &self.service.backend else {
             return Ok(());
@@ -537,58 +571,7 @@ impl TaskBoardView<'_> {
             .await
             .map_err(error)?;
         for event in events {
-            let notification = if matches!(
-                event.event_type.as_str(),
-                "task.waiting_user"
-                    | "task.blocked"
-                    | "task.failed"
-                    | "job.completed"
-                    | "job.pending_review"
-                    | "job.rejected"
-                    | "issue.pending_review"
-            ) && let Some(session) = event.session_ref.as_deref()
-                && let Ok(session) = self
-                    .ui
-                    .agent()
-                    .canonical_session(&SessionId::new(session))
-                    .await
-                && let Some(conversation) = self.ui.sessions().bound_conversation(&session).await
-            {
-                let body = format!(
-                    "{}\n{}\n{}",
-                    event.payload["title"].as_str().unwrap_or(""),
-                    event.event_type,
-                    event.payload["reason"]
-                        .as_str()
-                        .or_else(|| event.payload["review_reason"].as_str())
-                        .unwrap_or("")
-                );
-                let mut view = OutboundView::text("Task update", body);
-                if let Some(owner) = self.ui.conversation_owner(&conversation).await {
-                    let issue = event.payload["issue_id"].as_str().or_else(|| {
-                        (event.event_type == "issue.pending_review")
-                            .then(|| event.payload["id"].as_str())
-                            .flatten()
-                    });
-                    if let Some(id) = issue {
-                        self.add_issue_notification(&conversation, &owner, &mut view, id)
-                            .await?;
-                    }
-                }
-                Some((conversation, view))
-            } else {
-                None
-            };
-            self.service
-                .state
-                .stage_notification(
-                    &self.service.consumer,
-                    event.sequence,
-                    notification
-                        .as_ref()
-                        .map(|(conversation, view)| (conversation, view)),
-                )
-                .await?;
+            self.stage_task_event(&event).await?;
         }
         let rendered = service
             .store()

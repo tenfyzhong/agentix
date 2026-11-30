@@ -28,30 +28,88 @@ struct SentCard {
     page: Option<Page>,
 }
 
+pub(super) fn scoped_card(json: &str, root: Option<&str>) -> Result<String, ChannelError> {
+    fn scope(value: &mut serde_json::Value, root: &str) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                if fields.get("type").and_then(|v| v.as_str()) == Some("callback")
+                    && let Some(value) = fields.get_mut("value").and_then(|v| v.as_object_mut())
+                {
+                    value.insert("topic_root".into(), root.into());
+                }
+                for child in fields.values_mut() {
+                    scope(child, root);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for child in items {
+                    scope(child, root);
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(root) = root else {
+        return Ok(json.into());
+    };
+    let mut value =
+        serde_json::from_str(json).map_err(|e| ChannelError::InvalidPayload(e.to_string()))?;
+    scope(&mut value, root);
+    Ok(value.to_string())
+}
+
 impl FeishuAdapter {
     async fn post_card(
         &self,
         conversation: &ConversationRef,
         page: &Page,
     ) -> Result<String, ChannelError> {
+        let topic = conversation.topic_parts();
         let input = SendInput {
-            chat_id: Some(conversation.conversation_id.clone()),
-            card: Some(page.json.clone()),
+            chat_id: conversation
+                .topic_parts()
+                .is_none()
+                .then(|| conversation.conversation_id.clone()),
+            card: Some(scoped_card(
+                &page.json,
+                topic.as_ref().map(|(_, root)| *root),
+            )?),
             uuid: Some(uuid::Uuid::new_v4().to_string()),
             ..SendInput::default()
         };
         let option = RequestOption::default();
         retry_tenant_token(self, || async {
-            self.client.channel_messaging().send(&input, &option).await
+            let api = self.client.channel_messaging();
+            if let Some((_, root)) = &topic {
+                api.reply_in_thread(root, &input, &option).await
+            } else {
+                api.send(&input, &option).await
+            }
         })
         .await
         .map(|result| result.message_id)
-        .map_err(|error| delivery_error(&error))
+        .map_err(|error| {
+            if matches!(&error, super::LarkError::Api(api) if api.code == 230_071)
+                && let Some((parent, _)) = topic
+            {
+                agentix_domain::ChannelAdapter::register_flat_chat(self, &parent);
+                return ChannelError::TopicsUnsupported;
+            }
+            delivery_error(&error)
+        })
     }
 
-    async fn patch_card(&self, id: &str, page: &Page) -> Result<(), ChannelError> {
+    async fn patch_card(
+        &self,
+        conversation: &ConversationRef,
+        id: &str,
+        page: &Page,
+    ) -> Result<(), ChannelError> {
         let body = PatchMessageReqBody {
-            content: Some(page.json.clone()),
+            content: Some(scoped_card(
+                &page.json,
+                conversation.topic_parts().map(|(_, root)| root),
+            )?),
         };
         let option = RequestOption::default();
         retry_tenant_token(self, || async {
@@ -156,7 +214,7 @@ impl FeishuAdapter {
                         {
                             continue;
                         }
-                        Box::pin(self.patch_card(&card.id, &page)).await?;
+                        Box::pin(self.patch_card(conversation, &card.id, &page)).await?;
                         card.page = Some(page);
                     } else {
                         let id = Box::pin(self.post_card(conversation, &page)).await?;
@@ -212,7 +270,7 @@ impl FeishuAdapter {
                         )?,
                         ..page
                     };
-                    Box::pin(self.patch_card(&card.id, &page)).await?;
+                    Box::pin(self.patch_card(&message.conversation, &card.id, &page)).await?;
                     card.page = Some(page);
                 }
                 if !group.needs_tracking() {

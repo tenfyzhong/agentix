@@ -15,6 +15,12 @@ pub(crate) fn conversation(team: &str, channel: &str, thread: Option<&str>) -> C
     )
 }
 
+pub(crate) fn is_direct_channel(channel: &str) -> bool {
+    channel
+        .strip_prefix('D')
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+}
+
 fn timestamp_version(ts: &str) -> Option<i64> {
     let (seconds, fraction) = ts.split_once('.')?;
     if fraction.len() > 6 || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -37,6 +43,16 @@ pub fn normalize_event(
     team: &str,
     bot: &str,
     owners: &[String],
+) -> Option<InboundEnvelope> {
+    normalize_with_topics(envelope, team, bot, owners, |_| false)
+}
+
+pub(crate) fn normalize_with_topics(
+    envelope: &Value,
+    team: &str,
+    bot: &str,
+    owners: &[String],
+    known: impl Fn(&ConversationRef) -> bool,
 ) -> Option<InboundEnvelope> {
     let payload = envelope.get("payload")?;
     if envelope["type"] == "slash_commands" {
@@ -64,12 +80,16 @@ pub fn normalize_event(
         if text.is_empty() {
             return None;
         }
-        return Some(InboundEnvelope::text(
-            format!("{team}:slash:{}", string(envelope, "envelope_id")?),
-            conversation(team, string(payload, "channel_id")?, None),
-            owner,
-            text,
-        ));
+        let channel = string(payload, "channel_id")?;
+        return Some(
+            InboundEnvelope::text(
+                format!("{team}:slash:{}", string(envelope, "envelope_id")?),
+                conversation(team, channel, None),
+                owner,
+                text,
+            )
+            .with_direct_chat(is_direct_channel(channel)),
+        );
     }
     if envelope["type"] == "interactive" {
         if payload["type"] != "block_actions" || payload["team"]["id"] != team {
@@ -83,19 +103,23 @@ pub fn normalize_event(
         let message = payload.get("message")?;
         let ts = string(message, "ts")?;
         let action = payload["actions"].as_array()?.first()?;
-        if !string(action, "action_id")?.starts_with("agentix_") {
+        let action_id = string(action, "action_id")?;
+        if !action_id.starts_with("agentix_") || action_id.starts_with("agentix_url_") {
             return None;
         }
         let conversation = conversation(team, channel, string(message, "thread_ts"));
-        return Some(InboundEnvelope::action_from_message(
-            format!("{team}:action:{}", string(envelope, "envelope_id")?),
-            conversation.clone(),
-            owner,
-            string(action, "value")?,
-            MessageRef::new(conversation, ts),
-        ));
+        return Some(
+            InboundEnvelope::action_from_message(
+                format!("{team}:action:{}", string(envelope, "envelope_id")?),
+                conversation.clone(),
+                owner,
+                string(action, "value")?,
+                MessageRef::new(conversation, ts),
+            )
+            .with_direct_chat(is_direct_channel(channel)),
+        );
     }
-    normalize_message(envelope, team, bot, owners)
+    normalize_message(envelope, team, bot, owners, known)
 }
 
 fn normalize_message(
@@ -103,6 +127,7 @@ fn normalize_message(
     team: &str,
     bot: &str,
     owners: &[String],
+    known: impl Fn(&ConversationRef) -> bool,
 ) -> Option<InboundEnvelope> {
     let payload = envelope.get("payload")?;
     if envelope["type"] != "events_api" || payload["team_id"] != team {
@@ -127,12 +152,17 @@ fn normalize_message(
     let text = string(message, "text")?;
     let mention = format!("<@{bot}>");
     let channel = string(event, "channel")?;
+    let direct_chat = is_direct_channel(channel)
+        && event["channel_type"]
+            .as_str()
+            .is_none_or(|kind| kind == "im");
     let private = event["channel_type"] == "im" || channel.starts_with('D');
     let previously_mentioned = edited
         && event["previous_message"]["text"]
             .as_str()
             .is_some_and(|text| text.contains(&mention));
-    if !private && !text.contains(&mention) && !previously_mentioned {
+    let conversation = conversation(team, channel, string(message, "thread_ts"));
+    if !private && !text.contains(&mention) && !previously_mentioned && !known(&conversation) {
         return None;
     }
     let text = text.trim_start();
@@ -147,7 +177,6 @@ fn normalize_message(
         return None;
     }
     let ts = string(message, "ts")?;
-    let conversation = conversation(team, channel, string(message, "thread_ts"));
     let original = format!("{team}:{ts}:{channel}");
     if edited {
         let version = timestamp_version(string(&message["edited"], "ts")?)?;
@@ -155,6 +184,7 @@ fn normalize_message(
             event_id: format!("{original}:edit:{version}"),
             conversation,
             owner_id: owner.into(),
+            direct_chat,
             payload: InboundPayload::TextEdited {
                 original_event_id: original,
                 version,
@@ -162,5 +192,5 @@ fn normalize_message(
             },
         });
     }
-    Some(InboundEnvelope::text(original, conversation, owner, text))
+    Some(InboundEnvelope::text(original, conversation, owner, text).with_direct_chat(direct_chat))
 }

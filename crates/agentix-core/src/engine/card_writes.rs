@@ -294,7 +294,8 @@ impl CardWrites {
                     return Ok(true);
                 }
                 Err(error)
-                    if definite(&error) || revision.card.delete_retired.load(Ordering::SeqCst) =>
+                    if state.target.is_some()
+                        || revision.card.delete_retired.load(Ordering::SeqCst) =>
                 {
                     return Err(error);
                 }
@@ -371,7 +372,10 @@ impl CardWrites {
 fn definite(error: &ChannelError) -> bool {
     matches!(
         error,
-        ChannelError::NotSent(_) | ChannelError::Rejected(_) | ChannelError::InvalidPayload(_)
+        ChannelError::NotSent(_)
+            | ChannelError::Rejected(_)
+            | ChannelError::InvalidPayload(_)
+            | ChannelError::TopicsUnsupported
     )
 }
 
@@ -414,8 +418,16 @@ impl<'a> WriteAttempt<'a> {
             Ordering::SeqCst,
         );
     }
-    fn retire(&mut self) {
-        if self.delete_retired {
+    fn uncertain(&mut self) {
+        // A topic edit can succeed even if its acknowledgement is lost.
+        // Keep the message ID so the next revision edits the same transcript.
+        if self
+            .previous
+            .as_ref()
+            .is_some_and(|message| message.conversation.topic_parts().is_some())
+        {
+            self.restore();
+        } else if self.delete_retired {
             self.state.pending_delete = self.previous.take();
         }
     }
@@ -423,7 +435,7 @@ impl<'a> WriteAttempt<'a> {
         if result.is_ok() || result.as_ref().is_err_and(definite) {
             self.restore();
         } else {
-            self.retire();
+            self.uncertain();
         }
         self.resolved = true;
     }
@@ -434,7 +446,7 @@ impl Drop for WriteAttempt<'_> {
             if self.delivery.not_dispatched() {
                 self.restore();
             } else {
-                self.retire();
+                self.uncertain();
             }
         }
     }
@@ -454,6 +466,32 @@ impl OrderedChannel {
 }
 #[async_trait]
 impl ChannelAdapter for OrderedChannel {
+    fn supports_session_topics(&self, chat: &ConversationRef) -> bool {
+        self.inner.supports_session_topics(chat)
+    }
+    async fn topic_link(&self, topic: &ConversationRef) -> Result<Option<String>, ChannelError> {
+        self.inner.topic_link(topic).await
+    }
+    async fn existing_topic_root(
+        &self,
+        parent: &ConversationRef,
+        root: &str,
+    ) -> Result<Option<OutboundView>, ChannelError> {
+        self.inner.existing_topic_root(parent, root).await
+    }
+    fn topic_root_title_matches(&self, rendered: &str, expected: &str) -> bool {
+        self.inner.topic_root_title_matches(rendered, expected)
+    }
+    async fn recover_topic_root(
+        &self,
+        parent: &ConversationRef,
+        receipt: &str,
+    ) -> Result<Option<String>, ChannelError> {
+        self.inner.recover_topic_root(parent, receipt).await
+    }
+    async fn register_session_topic(&self, topic: &ConversationRef) {
+        self.inner.register_session_topic(topic).await;
+    }
     fn kind(&self) -> ChannelKind {
         self.inner.kind()
     }

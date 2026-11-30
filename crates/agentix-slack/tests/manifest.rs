@@ -36,6 +36,52 @@ fn merge_preserves_server_settings_and_unrelated_commands_and_is_idempotent() {
 }
 
 #[test]
+fn retired_flat_chat_commands_are_removed_from_slack_manifests() {
+    use agentix_slack::CommandAffixes;
+
+    let retired = [
+        "/current",
+        "/last",
+        "/agentix-current",
+        "/agentix-last",
+        "/ax-current-dev",
+        "/ax-last-dev",
+    ];
+    let remote = |names: &[&str]| {
+        let slash: Vec<_> = names
+            .iter()
+            .chain([&"/other", &"/ax-last-release"])
+            .map(|name| json!({"command":name,"description":"Existing command"}))
+            .collect();
+        json!({"settings":{"socket_mode_enabled":true},"features":{"slash_commands":slash}})
+    };
+    let catalog = ["sessions", "current", "last"].map(|name| ChannelCommand::new(name, "test"));
+    for (prefix, suffix, removed, entrypoint, sessions) in [
+        ("", "", &retired[..4], "/agentix", "/sessions"),
+        (
+            "ax-",
+            "-dev",
+            retired.as_slice(),
+            "/ax-agentix-dev",
+            "/ax-sessions-dev",
+        ),
+    ] {
+        let affixes = CommandAffixes::new(prefix, suffix).unwrap();
+        for commands in [&catalog[..1], catalog.as_slice()] {
+            let merged = affixes.merge_manifest(&remote(removed), commands).unwrap();
+            let names: Vec<_> = merged["features"]["slash_commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|command| command["command"].as_str().unwrap())
+                .collect();
+            assert_eq!(names, ["/other", "/ax-last-release", entrypoint, sessions]);
+            assert_eq!(affixes.merge_manifest(&merged, commands).unwrap(), merged);
+        }
+    }
+}
+
+#[test]
 fn rejects_malformed_manifests_and_command_definitions_before_update() {
     for remote in [
         Value::Null,

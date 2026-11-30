@@ -46,6 +46,7 @@ async fn issue_controls_send_opaque_tokens_through_the_feishu_adapter() {
     .enumerate()
     {
         view.actions.push(ActionButton {
+            url: None,
             label: (*label).into(),
             token: format!("issue-token-{n}"),
             style: if *label == "Cancel" {
@@ -122,6 +123,7 @@ fn card_uses_v2_shared_schema_and_opaque_callback_tokens() {
         body: "Compiling the workspace".into(),
         status: ViewStatus::Running,
         actions: vec![ActionButton {
+            url: None,
             disabled: false,
             label: "Stop".into(),
             token: "opaque-token".into(),
@@ -174,6 +176,7 @@ async fn feishu_send_and_update_use_the_mock_openapi() {
         body: "Allow **cargo test**?".into(),
         status: ViewStatus::Waiting,
         actions: vec![ActionButton {
+            url: None,
             disabled: false,
             label: "Allow once".into(),
             token: "opaque-token".into(),
@@ -543,6 +546,7 @@ async fn feishu_invalid_tenant_token_refreshes_all_outbound_mutations() {
     let actionable = OutboundView {
         status: ViewStatus::Waiting,
         actions: vec![ActionButton {
+            url: None,
             disabled: false,
             label: "Allow".into(),
             token: "allow-token".into(),
@@ -1195,6 +1199,7 @@ async fn feishu_mock_long_connection_forwards_messages_and_card_actions() {
         .unwrap()
         .unwrap();
     assert_eq!(message.event_id, "om_inbound");
+    assert!(message.direct_chat);
     assert_eq!(message.owner_id, "ou_owner");
     assert_eq!(
         message.payload,
@@ -1259,6 +1264,7 @@ fn background_turn_cards_use_supported_background_style_and_keep_actions() {
         body: "**👤 You**\n\n> Run checks\n\n**🤖 Codex**\n\n> All checks passed".into(),
         status: serde_json::from_str("\"background\"").unwrap(),
         actions: vec![ActionButton {
+            url: None,
             disabled: false,
             label: "Attach".into(),
             token: "attach-token".into(),
@@ -1560,6 +1566,7 @@ fn process_view() -> OutboundView {
         },
     ];
     view.actions.push(ActionButton {
+        url: None,
         disabled: false,
         label: "Cancel".into(),
         token: "cancel-token".into(),
@@ -1807,6 +1814,7 @@ fn session_section_buttons_follow_their_descriptions() {
     .unwrap();
     for token in ["attach-a", "attach-c", "refresh"] {
         view.actions.push(ActionButton {
+            url: None,
             disabled: false,
             label: token.into(),
             token: token.into(),
@@ -1842,12 +1850,14 @@ async fn session_section_buttons_remain_inline_when_disabled() {
     ]))
     .unwrap();
     view.actions.push(ActionButton {
+        url: None,
         disabled: false,
         label: "Attach".into(),
         token: "attach-a".into(),
         style: ActionStyle::Default,
     });
     view.actions.push(ActionButton {
+        url: None,
         disabled: true,
         label: "Attached".into(),
         token: "current".into(),
@@ -2012,6 +2022,7 @@ fn task_board_sections_keep_each_button_next_to_its_description_and_style_footer
         ("CANCELLED", "cancelled", ActionStyle::Danger),
     ] {
         view.actions.push(ActionButton {
+            url: None,
             disabled: false,
             label: label.into(),
             token: token.into(),
@@ -2037,4 +2048,195 @@ fn task_board_sections_keep_each_button_next_to_its_description_and_style_footer
     }
     assert_eq!(elements[5]["type"], "primary");
     assert_eq!(elements[7]["type"], "danger");
+}
+
+#[tokio::test]
+async fn topic_cards_reply_to_the_root() {
+    let server = MockFeishuApi::start().await;
+    let client = LarkClient::builder("mock-app", "mock-secret")
+        .base_url(server.base_url())
+        .build()
+        .unwrap();
+    let adapter = FeishuAdapter::with_client(client, ["owner"]);
+    let topic = ConversationRef::new(ChannelKind::Feishu, "oc_chat:om_root");
+    adapter
+        .send(&topic, &OutboundView::text("Session", "Output"))
+        .await
+        .unwrap();
+    assert!(server.requests().await.iter().any(|req| req.target
+        == "/open-apis/im/v1/messages/om_root/reply"
+        && serde_json::from_str::<serde_json::Value>(&req.body).unwrap()["reply_in_thread"]
+            == true));
+}
+
+#[test]
+fn topic_navigation_uses_a_native_feishu_url_button() {
+    let url =
+        "https://applink.feishu.cn/client/thread/open?openchatid=oc_chat&openthreadid=omt_topic";
+    let view: OutboundView = serde_json::from_value(serde_json::json!({
+        "title":"Sessions", "body":"Choose a session.", "status":"info",
+        "actions":[{"label":"Open topic","token":"topic","style":"primary","url":url}],
+        "sections":[{"title":"Session","body":"Active","collapsible":false,"action_tokens":["topic"]}]
+    }))
+    .unwrap();
+    let card = render_card(&view).unwrap().card().to_json().into_value();
+    let button = &card["body"]["elements"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        button["behaviors"],
+        serde_json::json!([{"type":"open_url","default_url":url}])
+    );
+}
+
+#[tokio::test]
+async fn reads_only_the_bots_session_topic_root_for_title_repair() {
+    let server = MockFeishuApi::start().await;
+    let client = LarkClient::builder("mock-app", "mock-secret")
+        .base_url(server.base_url())
+        .build()
+        .unwrap();
+    let channel = FeishuAdapter::with_client(client, ["ou_owner"]);
+    let parent = ConversationRef::new(ChannelKind::Feishu, "oc_chat");
+    let body = "Session thr_a\n\nTopic reference: 30fd684e-cf1f-4717-89bd-b28d82379c2d";
+    let view = OutboundView::text("Provisional", body);
+    let raw = render_card(&view).unwrap().card().to_json().into_value();
+    let raw_resumed = serde_json::json!({
+        "schema": "2.0",
+        "header": {"title":{"tag":"plain_text","content":"01a22c4a"}},
+        "body": {"elements":[{"tag":"markdown","content":"Session resumed","element_id":"_2"}]}
+    });
+    let received =
+        serde_json::json!({"title": "Provisional", "elements": [[{"tag":"text","text":body}]]});
+    let cases = [
+        (
+            "mock-app",
+            "oc_chat",
+            "om_root",
+            raw.clone(),
+            Some(view.clone()),
+        ),
+        (
+            "mock-app",
+            "oc_chat",
+            "om_root",
+            raw_resumed,
+            Some(OutboundView::text("01a22c4a", "Session resumed")),
+        ),
+        ("mock-app", "oc_chat", "om_root", received, Some(view)),
+        ("another-app", "oc_chat", "om_root", raw.clone(), None),
+        ("mock-app", "another-chat", "om_root", raw.clone(), None),
+        ("mock-app", "oc_chat", "om_other", raw, None),
+        (
+            "mock-app",
+            "oc_chat",
+            "om_root",
+            serde_json::json!({"title":"Report","elements":[[{"tag":"text","text":"unrelated"}]]}),
+            None,
+        ),
+    ];
+    let expected_requests = cases.len();
+    for (sender, chat, message_id, content, expected) in cases {
+        server
+            .set_message(
+                "om_root",
+                serde_json::json!({
+                    "chat_id":chat, "message_id":message_id,"msg_type":"interactive",
+                    "sender":{"id_type":"app_id","id":sender,"sender_type":"app"},
+                    "body":{"content":content.to_string()}
+                }),
+            )
+            .await;
+        assert_eq!(
+            channel
+                .existing_topic_root(&parent, "om_root")
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+    let targets: Vec<_> = server
+        .requests()
+        .await
+        .into_iter()
+        .filter(|request| request.method == "GET")
+        .map(|request| request.target)
+        .collect();
+    assert_eq!(
+        targets,
+        ["/open-apis/im/v1/messages/om_root?card_msg_content_type=user_card_content"]
+            .repeat(expected_requests)
+    );
+}
+
+#[tokio::test]
+async fn topic_applink_uses_thread_metadata_when_available_and_root_before_first_reply() {
+    let server = support::MockFeishuApi::start().await;
+    let client = larksuite_oapi_sdk_rs::LarkClient::builder("mock-app", "mock-secret")
+        .base_url(server.base_url())
+        .build()
+        .unwrap();
+    let channel = FeishuAdapter::with_client(client, ["ou_owner"]);
+    for (root, metadata, expected) in [
+        (
+            "om_root",
+            serde_json::json!({"thread_id":"omt_topic"}),
+            "omt_topic",
+        ),
+        ("om_new", serde_json::json!({}), "om_new"),
+    ] {
+        server.set_message(root, metadata).await;
+        let topic = ConversationRef::new(ChannelKind::Feishu, format!("oc_chat:{root}"));
+        let link = channel.topic_link(&topic).await.unwrap().unwrap();
+        assert_eq!(
+            link,
+            format!(
+                "https://applink.feishu.cn/client/thread/open?openthreadid={expected}&openchatid=oc_chat&open_thread_id={expected}&open_chat_id=oc_chat&thread_position=-1"
+            )
+        );
+    }
+}
+
+#[tokio::test]
+async fn lifecycle_contact_requires_feishu_p2p_chat_mode() {
+    let server = MockFeishuApi::start().await;
+    let client = LarkClient::builder("mock-app", "mock-secret")
+        .base_url(server.base_url())
+        .max_retries(1)
+        .build()
+        .unwrap();
+    let channel = FeishuAdapter::with_client(client, ["ou_owner"]);
+    for (address, owner, expected) in [
+        ("oc_p2p", Some("ou_owner"), true),
+        ("oc_group", Some("ou_owner"), false),
+        ("oc_topic", Some("ou_owner"), false),
+        ("oc_unknown", Some("ou_owner"), false),
+        ("oc_p2p", Some("ou_removed"), false),
+        ("oc_p2p", None, false),
+        ("oc_p2p:om_root", Some("ou_owner"), false),
+    ] {
+        let conversation = ConversationRef::new(ChannelKind::Feishu, address);
+        assert_eq!(
+            channel.is_direct_chat(&conversation, owner).await.unwrap(),
+            expected,
+            "{address}"
+        );
+    }
+    assert_eq!(
+        server
+            .requests()
+            .await
+            .iter()
+            .filter(|request| request.target.starts_with("/open-apis/im/v1/chats/"))
+            .count(),
+        4
+    );
+    server
+        .fail_next("/open-apis/im/v1/chats/oc_p2p", 230_027, "forbidden")
+        .await;
+    let conversation = ConversationRef::new(ChannelKind::Feishu, "oc_p2p");
+    assert!(
+        channel
+            .is_direct_chat(&conversation, Some("ou_owner"))
+            .await
+            .is_err()
+    );
 }

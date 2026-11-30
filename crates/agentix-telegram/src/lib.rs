@@ -254,7 +254,8 @@ impl TelegramAdapter {
             ConversationRef::new(ChannelKind::Telegram, message.chat.id.0.to_string()),
             user.id.0.to_string(),
             text,
-        );
+        )
+        .with_direct_chat(message.chat.is_private());
         if self.messages.inbound(inbound, envelope).await.is_err() {
             tracing::warn!("Telegram inbound queue is closed");
         }
@@ -290,6 +291,7 @@ impl TelegramAdapter {
                             message.chat.id.0.to_string(),
                         ),
                         owner_id: user.id.0.to_string(),
+                        direct_chat: message.chat.is_private(),
                         payload: agentix_domain::InboundPayload::TextEdited {
                             original_event_id: original,
                             version: i64::from(update.id.0),
@@ -331,6 +333,25 @@ impl ChannelAdapter for TelegramAdapter {
             .iter()
             .filter_map(|owner| owner.parse::<u64>().ok())
             .collect();
+    }
+
+    async fn accepts_lifecycle_recipient(&self, owner_id: &str) -> bool {
+        owner_id
+            .parse::<u64>()
+            .is_ok_and(|id| self.policy.is_owner(id))
+    }
+
+    async fn is_direct_chat(
+        &self,
+        conversation: &ConversationRef,
+        owner_id: Option<&str>,
+    ) -> Result<bool, ChannelError> {
+        let Ok(ChatId(chat_id)) = parse_chat_id(conversation) else {
+            return Ok(false);
+        };
+        Ok(chat_id > 0
+            && u64::try_from(chat_id).is_ok_and(|id| self.policy.is_owner(id))
+            && owner_id.is_none_or(|owner| owner.parse::<i64>() == Ok(chat_id)))
     }
 
     async fn identity(&self) -> Result<Option<String>, ChannelError> {
@@ -403,7 +424,8 @@ impl ChannelAdapter for TelegramAdapter {
                             query.from.id.0.to_string(),
                             token,
                             MessageRef::new(conversation, message.id.0.to_string()),
-                        );
+                        )
+                        .with_direct_chat(message.chat.is_private());
                         if adapter.messages.inbound(&inbound, envelope).await.is_err() {
                             tracing::warn!("Telegram inbound queue is closed");
                         }
@@ -1103,6 +1125,7 @@ mod sectioned_tests {
         let mut view = OutboundView::text("Tasks", "Fallback");
         for (token, disabled) in [("a", false), ("disabled", true), ("unplaced", false)] {
             view.actions.push(ActionButton {
+                url: None,
                 disabled,
                 label: token.into(),
                 token: token.into(),

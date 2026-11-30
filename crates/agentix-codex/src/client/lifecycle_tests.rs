@@ -4,6 +4,173 @@ use super::test_support as support;
 use support::{MockCodexAppServer, MockThread, MockTurn};
 
 #[tokio::test]
+async fn watching_unbound_topic_tracks_native_exit_and_resume_without_attaching() {
+    let (server, client, registry, session) = topic_lifecycle_fixture("unbound-topic").await;
+    let mut events = client.subscribe();
+
+    let connection = register_lifecycle_session(&registry, &session);
+    client.watch_session_lifecycle(&session, false).await;
+    registry.disconnect(connection);
+    assert_eq!(
+        next_session_lifecycle(&mut events).await,
+        AgentEvent::SessionExited {
+            session_id: session.to_string(),
+        }
+    );
+
+    register_lifecycle_session(&registry, &session);
+    assert_eq!(
+        next_session_lifecycle(&mut events).await,
+        AgentEvent::SessionResumed {
+            session_id: session.to_string(),
+        }
+    );
+    assert!(
+        !server
+            .request_methods()
+            .await
+            .iter()
+            .any(|method| method == "thread/resume" || method == "thread/unsubscribe")
+    );
+}
+
+#[tokio::test]
+async fn initial_proxy_registration_recovers_an_attachment_without_a_resume_notice() {
+    let (_server, client, registry, session) = topic_lifecycle_fixture("saved-topic").await;
+    let mut events = client.subscribe();
+
+    client.watch_session_lifecycle(&session, false).await;
+    assert!(matches!(
+        client.attach(&session).await,
+        Err(AgentError::Unavailable(_))
+    ));
+    register_lifecycle_session(&registry, &session);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), events.recv())
+            .await
+            .expect("attachment recovery should be published")
+            .unwrap(),
+        AgentEvent::SessionAvailable {
+            session_id: session.to_string(),
+        }
+    );
+    assert!(client.subscriptions.lock().await.contains(&session));
+}
+
+#[tokio::test]
+async fn attached_topic_watch_publishes_each_lifecycle_transition_once() {
+    let (_server, client, registry, session) = topic_lifecycle_fixture("attached-topic").await;
+    let mut events = client.subscribe();
+
+    let connection = register_lifecycle_session(&registry, &session);
+    client.attach(&session).await.unwrap();
+    client.watch_session_lifecycle(&session, false).await;
+    registry.disconnect(connection);
+    assert_eq!(
+        next_session_lifecycle(&mut events).await,
+        AgentEvent::SessionExited {
+            session_id: session.to_string(),
+        }
+    );
+    let connection = register_lifecycle_session(&registry, &session);
+    assert_eq!(
+        next_session_lifecycle(&mut events).await,
+        AgentEvent::SessionResumed {
+            session_id: session.to_string(),
+        }
+    );
+    let barrier = SessionId::new("other-topic");
+    let other_connection = register_lifecycle_session(&registry, &barrier);
+    client.watch_session_lifecycle(&barrier, false).await;
+    registry.disconnect(other_connection);
+    assert_eq!(
+        next_session_lifecycle(&mut events).await,
+        AgentEvent::SessionExited {
+            session_id: barrier.to_string(),
+        }
+    );
+    registry.disconnect(connection);
+}
+
+#[tokio::test]
+async fn topic_resume_still_arrives_when_attachment_recovery_fails() {
+    let (server, client, registry, session) = topic_lifecycle_fixture("returning-topic").await;
+    let mut events = client.subscribe();
+    let connection = register_lifecycle_session(&registry, &session);
+    client.attach(&session).await.unwrap();
+    client.watch_session_lifecycle(&session, false).await;
+    registry.disconnect(connection);
+    assert_eq!(
+        next_session_lifecycle(&mut events).await,
+        AgentEvent::SessionExited {
+            session_id: session.to_string(),
+        }
+    );
+    // Proxy registration returns before the app-server can read the thread.
+    server.remove_thread(session.as_str()).await;
+    register_lifecycle_session(&registry, &session);
+    assert_eq!(
+        next_session_lifecycle(&mut events).await,
+        AgentEvent::SessionResumed {
+            session_id: session.to_string(),
+        }
+    );
+    assert!(!client.subscriptions.lock().await.contains(&session));
+}
+
+async fn topic_lifecycle_fixture(
+    id: &str,
+) -> (
+    MockCodexAppServer,
+    CodexClient,
+    crate::ClientRegistry,
+    SessionId,
+) {
+    let server = MockCodexAppServer::start();
+    let session = SessionId::new(id);
+    server
+        .add_thread(MockThread::new(id, "Session topic", "/work"))
+        .await;
+    let registry = crate::ClientRegistry::default();
+    let client = CodexClient::connect_with_registry(
+        server.endpoint(),
+        Path::new("must-not-launch"),
+        Path::new("/tmp"),
+        false,
+        registry.clone(),
+    )
+    .await
+    .unwrap();
+    (server, client, registry, session)
+}
+
+fn register_lifecycle_session(registry: &crate::ClientRegistry, session: &SessionId) -> u64 {
+    let connection = registry.connect(None);
+    registry.client_message(connection, &json!({"id": 1, "method": "thread/resume"}));
+    registry.server_message(
+        connection,
+        &json!({"id": 1, "result": {"thread": {"id": session.as_str()}}}),
+    );
+    connection
+}
+
+async fn next_session_lifecycle(events: &mut broadcast::Receiver<AgentEvent>) -> AgentEvent {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if matches!(
+                event,
+                AgentEvent::SessionExited { .. } | AgentEvent::SessionResumed { .. }
+            ) {
+                return event;
+            }
+        }
+    })
+    .await
+    .expect("the session lifecycle transition should be published")
+}
+
+#[tokio::test]
 async fn offline_proxy_attachment_waits_for_registration_and_recovers() {
     for read_only in [false, true] {
         let server = MockCodexAppServer::start();

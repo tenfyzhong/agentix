@@ -361,6 +361,10 @@ pub enum AgentEvent {
         generation: u64,
         reason: String,
     },
+    SessionTitleChanged {
+        session_id: String,
+        title: String,
+    },
     SessionStatusChanged {
         session_id: String,
         status: SessionStatus,
@@ -383,6 +387,10 @@ pub enum AgentEvent {
         reason: String,
     },
     SessionResumed {
+        session_id: String,
+    },
+    /// A backend connection can reach this session again.
+    SessionAvailable {
         session_id: String,
     },
     QueueChanged {
@@ -442,9 +450,11 @@ impl AgentEvent {
             }
             Self::SessionSwitchStarted { session_id, .. }
             | Self::SessionSwitchFailed { session_id, .. }
+            | Self::SessionTitleChanged { session_id, .. }
             | Self::SessionStatusChanged { session_id, .. }
             | Self::SessionExited { session_id }
             | Self::SessionResumed { session_id }
+            | Self::SessionAvailable { session_id }
             | Self::QueueChanged { session_id }
             | Self::TurnStarted { session_id, .. }
             | Self::UserMessage { session_id, .. }
@@ -465,9 +475,11 @@ impl AgentEvent {
             Self::SessionReplaced { session_id, .. }
             | Self::SessionSwitchStarted { session_id, .. }
             | Self::SessionSwitchFailed { session_id, .. }
+            | Self::SessionTitleChanged { session_id, .. }
             | Self::SessionStatusChanged { session_id, .. }
             | Self::SessionExited { session_id }
             | Self::SessionResumed { session_id }
+            | Self::SessionAvailable { session_id }
             | Self::QueueChanged { session_id }
             | Self::TurnStarted { session_id, .. }
             | Self::UserMessage { session_id, .. }
@@ -636,6 +648,14 @@ pub trait AgentAdapter: Send + Sync {
     async fn canonical_session(&self, session: &SessionId) -> Result<SessionId, AgentError> {
         Ok(session.clone())
     }
+    /// Resolve a native identifier from the backend's current session listing.
+    /// A completed lookup with no match yields `None`. Ambiguity or listing failures are errors.
+    async fn lookup_native_session(
+        &self,
+        session: &SessionId,
+    ) -> Result<Option<SessionId>, AgentError> {
+        self.canonical_session(session).await.map(Some)
+    }
     async fn session_access(&self, session: &SessionId) -> crate::SessionAccess {
         if self.is_read_only(session).await {
             crate::SessionAccess::ReadOnly(crate::ReadOnlyReason::OriginalHostUnavailable)
@@ -733,6 +753,10 @@ pub trait AgentAdapter: Send + Sync {
     ) -> Result<Option<String>, AgentError> {
         Ok(None)
     }
+
+    /// Observe process exit and resume for a saved topic without taking an input subscription.
+    /// Repeated registrations preserve the observer's most recent state.
+    async fn watch_session_lifecycle(&self, _session: &SessionId, _exited: bool) {}
 
     async fn attach(&self, session_id: &SessionId) -> Result<(), AgentError>;
     async fn is_read_only(&self, _session_id: &SessionId) -> bool {

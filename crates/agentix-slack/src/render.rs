@@ -1,8 +1,15 @@
-use agentix_domain::{ActionStyle, ChannelError, OutboundView};
+use agentix_domain::{ActionButton, ActionStyle, ChannelError, OutboundView};
 use serde_json::{Value, json};
 
 fn truncate(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
+}
+
+pub(super) fn header_text(title: &str) -> &str {
+    title
+        .char_indices()
+        .nth(150)
+        .map_or(title, |(end, _)| &title[..end])
 }
 
 fn escaped_char(character: char, buffer: &mut [u8; 4]) -> &str {
@@ -97,13 +104,13 @@ pub fn render_view(view: &OutboundView) -> Result<Value, ChannelError> {
         .filter(|action| !action.disabled)
         .collect();
     if actions.len() > 25
-        || actions
-            .iter()
-            .any(|button| button.token.chars().count() > 2000 || button.token.is_empty())
+        || actions.iter().any(|button| match &button.url {
+            Some(url) => url.is_empty() || url.chars().count() > 3000,
+            None => button.token.is_empty() || button.token.chars().count() > 2000,
+        })
     {
         return Err(ChannelError::InvalidPayload(
-            "Slack supports up to 25 actions with nonempty values of at most 2000 characters"
-                .into(),
+            "Slack supports up to 25 actions with nonempty values of at most 2000 characters or URLs of at most 3000 characters".into(),
         ));
     }
     let title = if view.title.is_empty() {
@@ -112,7 +119,7 @@ pub fn render_view(view: &OutboundView) -> Result<Value, ChannelError> {
         &view.title
     };
     let mut blocks =
-        vec![json!({"type":"header","text":{"type":"plain_text","text":truncate(title,150)}})];
+        vec![json!({"type":"header","text":{"type":"plain_text","text":header_text(title)}})];
     if let Some(subtitle) = view.subtitle.as_deref().filter(|text| !text.is_empty()) {
         blocks.push(json!({"type":"context","elements":[{"type":"plain_text","text":truncate(subtitle,2000)}]}));
     }
@@ -170,19 +177,34 @@ pub fn render_view(view: &OutboundView) -> Result<Value, ChannelError> {
             );
         }
         if !buttons.is_empty() {
-            let elements: Vec<_> = buttons.into_iter().map(|(index, button)| {
-                let mut element = json!({"type":"button","action_id":format!("agentix_{index}"),"text":{"type":"plain_text","text":truncate(&button.label,75)},"value":button.token});
-                match button.style {
-                    ActionStyle::Primary => element["style"] = json!("primary"),
-                    ActionStyle::Danger => element["style"] = json!("danger"),
-                    ActionStyle::Default => {}
-                }
-                element
-            }).collect();
+            let elements: Vec<_> = buttons
+                .into_iter()
+                .map(|(index, button)| render_button(index, button))
+                .collect();
             blocks.push(json!({"type":"actions","elements":elements}));
         }
     }
     Ok(
         json!({"text":fallback(title, &view.body),"blocks":blocks,"unfurl_links":false,"unfurl_media":false,"parse":"none"}),
     )
+}
+
+fn render_button(index: usize, button: &ActionButton) -> Value {
+    let mut element = json!({
+        "type": "button",
+        "text": {"type": "plain_text", "text": truncate(&button.label, 75)}
+    });
+    if let Some(url) = &button.url {
+        element["action_id"] = json!(format!("agentix_url_{index}"));
+        element["url"] = json!(url);
+    } else {
+        element["action_id"] = json!(format!("agentix_{index}"));
+        element["value"] = json!(button.token);
+    }
+    match button.style {
+        ActionStyle::Primary => element["style"] = json!("primary"),
+        ActionStyle::Danger => element["style"] = json!("danger"),
+        ActionStyle::Default => {}
+    }
+    element
 }

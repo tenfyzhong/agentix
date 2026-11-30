@@ -68,6 +68,28 @@ fn closed_threads_do_not_imply_that_the_codex_process_exited() {
 }
 
 #[test]
+fn thread_name_updates_forward_the_title_for_the_named_session() {
+    let decode = |name| {
+        decode_server_frame(&json!({
+            "method": "thread/name/updated",
+            "params": {"threadId": "thr_a", "threadName": name}
+        }))
+        .unwrap()
+    };
+    let ServerMessage::Event(mut event) = decode(Some("Final title")) else {
+        panic!("a new thread name should reach the engine");
+    };
+    event.map_session_id(|id| format!("codex:{id}"));
+    assert_eq!(event.session_id(), Some("codex:thr_a"));
+    assert_eq!(
+        serde_json::to_value(event).unwrap(),
+        json!({"SessionTitleChanged": {"session_id":"codex:thr_a", "title":"Final title"}})
+    );
+    assert_eq!(decode(None), ServerMessage::Ignored);
+    assert_eq!(decode(Some("   ")), ServerMessage::Ignored);
+}
+
+#[test]
 fn queue_changes_keep_the_thread_identity() {
     assert_eq!(
         decode_server_frame(&json!({

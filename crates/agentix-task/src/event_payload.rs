@@ -1,5 +1,6 @@
 //! Versioned notification summaries. Add fields here deliberately when consumers need them.
 use crate::{Job, Project, Task};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 pub(crate) fn project(p: &Project) -> Value {
@@ -18,6 +19,14 @@ pub(crate) fn task(t: &Task) -> Value {
         "phase":t.phase,"reason":t.reason,"completed_at":t.completed_at}),
     )
 }
+
+pub(crate) fn with_previous_status(mut payload: Value, previous: Option<impl Serialize>) -> Value {
+    if let Some(status) = previous {
+        payload["previous_status"] = json!(status);
+    }
+    payload
+}
+
 /// Compatibility projection for historical snapshots and deletion records.
 /// Unknown shapes are explicitly marked, never retained as unbounded blobs.
 pub(crate) fn compact_payload(payload: &Value) -> Value {
@@ -45,6 +54,7 @@ pub(crate) fn compact_payload(payload: &Value) -> Value {
         "title",
         "name",
         "status",
+        "previous_status",
         "phase",
         "reason",
         "review_reason",

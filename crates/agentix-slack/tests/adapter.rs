@@ -50,6 +50,7 @@ async fn issue_controls_send_opaque_tokens_through_the_slack_adapter() {
     .enumerate()
     {
         view.actions.push(ActionButton {
+            url: None,
             label: (*label).into(),
             token: format!("issue-token-{n}"),
             style: if *label == "Cancel" {
@@ -95,6 +96,7 @@ async fn send_update_and_disable_use_bot_token_and_preserve_thread() {
     let conversation = ConversationRef::new(ChannelKind::Slack, "T1:C1:1.000001");
     let mut view = OutboundView::text("Title", "Body");
     view.actions.push(ActionButton {
+        url: None,
         disabled: false,
         label: "Go".into(),
         token: "token".into(),
@@ -682,4 +684,133 @@ async fn malformed_success_response_is_not_a_definite_rejection() {
         .await
         .unwrap_err();
     assert!(matches!(error, agentix_domain::ChannelError::Transport(_)));
+}
+
+#[tokio::test]
+async fn topic_permalink_uses_the_root_timestamp_for_lookup_and_navigation() {
+    let mut server = Server::new(|_| {
+        (
+            200,
+            vec![],
+            json!({"ok":true, "permalink":"https://workspace.slack.com/archives/C1/p1000001"}),
+        )
+    })
+    .await;
+    let link = adapter(&server)
+        .topic_link(&ConversationRef::new(ChannelKind::Slack, "T1:C1:1.000001"))
+        .await
+        .unwrap();
+    assert_eq!(
+        link.as_deref(),
+        Some("https://workspace.slack.com/archives/C1/p1000001?thread_ts=1.000001&cid=C1")
+    );
+    let request = server.requests.recv().await.unwrap();
+    assert!(request.path.starts_with("/api/chat.getPermalink?"));
+    assert!(request.path.contains("channel=C1"));
+    assert!(request.path.contains("message_ts=1.000001"));
+    assert!(request.body.is_null());
+}
+
+#[tokio::test]
+async fn topic_title_comparison_matches_the_visible_slack_header() {
+    let server = Server::new(|_| unreachable!("comparing titles does not call Slack")).await;
+    let adapter = adapter(&server);
+    let short = "Current title";
+    assert!(adapter.topic_root_title_matches(short, short));
+    assert!(!adapter.topic_root_title_matches("Codex · 01a22c4a · Current title", short));
+
+    let title = "Review the café menu. ".repeat(10);
+    let view = OutboundView::text(&title, "Session resumed");
+    let payload = agentix_slack::render_view(&view).unwrap();
+    let header = payload["blocks"][0]["text"]["text"].as_str().unwrap();
+    assert_eq!(header.chars().count(), 150);
+    assert!(adapter.topic_root_title_matches(header, &title));
+
+    let stale_header = format!("{}☕", header.chars().take(149).collect::<String>());
+    assert!(!adapter.topic_root_title_matches(&stale_header, &title));
+    let incomplete_header = header.chars().take(149).collect::<String>();
+    assert!(!adapter.topic_root_title_matches(&incomplete_header, &title));
+}
+
+#[tokio::test]
+async fn legacy_topic_lookup_checks_timestamp_author_and_message_kind() {
+    const ROOT: &str = "1.000001";
+    const BODY: &str = "Session thr_a · Reply in this topic to continue.
+
+Topic reference: 55cd0f00-dbe4-4ae4-8323-65b26b1f10f9";
+    for (timestamp, user, bot, body, expected) in [
+        (ROOT, Some("BOT"), Some("B1"), BODY, true),
+        (ROOT, None, Some("B1"), "Session exited", true),
+        (
+            ROOT,
+            Some("BOT"),
+            None,
+            "Session a&<>b
+
+Topic reference: 55cd0f00-dbe4-4ae4-8323-65b26b1f10f9",
+            true,
+        ),
+        (ROOT, Some("U1"), None, BODY, false),
+        (ROOT, Some("BOT"), Some("B2"), BODY, false),
+        (ROOT, Some("BOT"), Some("B1"), "Turn completed", false),
+        ("0.000001", Some("BOT"), Some("B1"), BODY, false),
+    ] {
+        let mut server = Server::new(move |request| {
+            let result = if request.path == "/api/auth.test" {
+                json!({"ok":true,"user_id":"BOT","bot_id":"B1","team_id":"T1"})
+            } else if request.path.starts_with("/api/conversations.history?") {
+                let view = OutboundView::text("Preview & context", body);
+                let mut message = agentix_slack::render_view(&view).unwrap();
+                message["ts"] = json!(timestamp);
+                message["user"] = json!(user);
+                message["bot_id"] = json!(bot);
+                json!({"ok":true,"messages":[message]})
+            } else {
+                panic!("unexpected request {}", request.path);
+            };
+            (200, vec![], result)
+        })
+        .await;
+        let result = adapter(&server)
+            .existing_topic_root(&ConversationRef::new(ChannelKind::Slack, "T1:C1"), ROOT)
+            .await
+            .unwrap();
+        assert_eq!(
+            result,
+            expected.then(|| OutboundView::text("Preview & context", body))
+        );
+        let first = server.requests.recv().await.unwrap();
+        let second = server.requests.recv().await.unwrap();
+        let history = [first, second]
+            .into_iter()
+            .find(|request| request.path.starts_with("/api/conversations.history?"))
+            .unwrap();
+        assert_eq!(history.authorization, "Bearer xoxb-test");
+        assert!(history.path.contains("channel=C1"));
+        assert!(history.path.contains("latest=1.000001"));
+        assert!(history.path.contains("inclusive=true"));
+        assert!(history.path.contains("limit=1"));
+    }
+}
+
+#[tokio::test]
+async fn lifecycle_contact_is_a_saved_dm_for_a_configured_owner() {
+    let server = Server::new(|_| (200, vec![], json!({}))).await;
+    let channel = adapter(&server);
+    for (address, owner, expected) in [
+        ("T1:D1", Some("U1"), true),
+        ("T1:D1", Some("U2"), false),
+        ("T1:D1", None, false),
+        ("T1:D1:1.000001", Some("U1"), false),
+        ("T1:C1", Some("U1"), false),
+        ("T1:G1", Some("U1"), false),
+        ("D1", Some("U1"), false),
+    ] {
+        let conversation = ConversationRef::new(ChannelKind::Slack, address);
+        assert_eq!(
+            channel.is_direct_chat(&conversation, owner).await.unwrap(),
+            expected,
+            "{address}"
+        );
+    }
 }

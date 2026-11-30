@@ -36,8 +36,8 @@ async fn deliver(socket: &mut WebSocketStream<TcpStream>, event: Value) {
     );
 }
 
-fn message(id: &str, text: &str) -> Value {
-    json!({"type":"events_api","envelope_id":id,"payload":{"team_id":"T1","event":{"type":"message","channel":"D1","user":"U1","ts":format!("{id}.000001"),"text":text}}})
+fn message(channel: &str, id: &str, text: &str) -> Value {
+    json!({"type":"events_api","envelope_id":id,"payload":{"team_id":"T1","event":{"type":"message","channel":channel,"user":"U1","ts":format!("{id}.000001"),"text":text}}})
 }
 
 async fn next_request(
@@ -58,6 +58,15 @@ async fn next_request(
 
 #[tokio::test]
 async fn slack_socket_engine_codex_streaming_and_approval() {
+    slack_round_trip("D1").await;
+}
+
+#[tokio::test]
+async fn slack_group_topic_accepts_owner_reply_without_mention() {
+    slack_round_trip("C1").await;
+}
+
+async fn slack_round_trip(chat: &str) {
     let codex = MockCodexAppServer::start();
     codex
         .add_thread(MockThread::new(
@@ -72,8 +81,14 @@ async fn slack_socket_engine_codex_streaming_and_approval() {
     let counter = AtomicUsize::new(100);
     let approval_message = Arc::new(std::sync::Mutex::new(None));
     let captured = approval_message.clone();
+    let messages = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let posted = messages.clone();
     let mut server = slack_support::Server::new(move |request| {
+        if request.path == "/api/chat.postMessage" {
+            posted.lock().unwrap().push(request.body.clone());
+        }
         let body = match request.path.as_str() {
+            path if path.starts_with("/api/chat.getPermalink?") => permalink_response(path),
             "/api/auth.test" => json!({"ok":true,"team_id":"T1","user_id":"BOT"}),
             "/api/apps.connections.open" => json!({"ok":true,"url":ws_url}),
             _ => {
@@ -106,13 +121,11 @@ async fn slack_socket_engine_codex_streaming_and_approval() {
         .unwrap()
         .unwrap();
     let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-    deliver(&mut socket, message("1", "/attach thr_slack_e2e")).await;
-    next_request(&mut server, |request| {
-        // Attachment may precede optional title metadata. Wait for its confirmation.
-        request.body.to_string().contains("Attached")
-    })
-    .await;
-    deliver(&mut socket, message("2", "run the integration")).await;
+    let root = open_topic(chat, &mut socket, &mut server, &messages).await;
+    assert_scoped_commands(chat, &root, &mut socket, &mut server).await;
+    let mut input = message(chat, "2", "run the integration");
+    input["payload"]["event"]["thread_ts"] = root.clone();
+    deliver(&mut socket, input).await;
     let turn = wait_for_value(|| codex.latest_turn_id("thr_slack_e2e")).await;
     let approval = codex
         .request_command_approval("thr_slack_e2e", &turn, "item_slack", "cargo test")
@@ -131,7 +144,7 @@ async fn slack_socket_engine_codex_streaming_and_approval() {
         .find(|block| block["type"] == "actions")
         .unwrap()["elements"][0]
         .clone();
-    deliver(&mut socket,json!({"type":"interactive","envelope_id":"approval","payload":{"type":"block_actions","team":{"id":"T1"},"user":{"id":"U1"},"channel":{"id":"D1"},"message":{"ts":approval_message.lock().unwrap().clone().unwrap()},"actions":[button]}})).await;
+    deliver(&mut socket,json!({"type":"interactive","envelope_id":"approval","payload":{"type":"block_actions","team":{"id":"T1"},"user":{"id":"U1"},"channel":{"id":chat},"message":{"thread_ts":root,"ts":approval_message.lock().unwrap().clone().unwrap()},"actions":[button]}})).await;
     let answer = timeout(Duration::from_secs(5), approval)
         .await
         .unwrap()
@@ -148,8 +161,151 @@ async fn slack_socket_engine_codex_streaming_and_approval() {
                 .contains("slack integration answer")
     })
     .await;
-    assert_eq!(response.body["channel"], "D1");
+    assert_eq!(response.body["channel"], chat);
     assert_eq!(response.authorization, "Bearer bot-token");
     shutdown.cancel();
     join_stack(tasks).await;
+}
+
+async fn assert_scoped_commands(
+    chat: &str,
+    root: &Value,
+    socket: &mut WebSocketStream<TcpStream>,
+    server: &mut slack_support::Server,
+) {
+    for (index, (command, in_topic)) in [
+        ("/sessions", true),
+        ("/sessions codex", true),
+        ("/current", true),
+        ("/last", true),
+        ("/current", false),
+        ("/last", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = if in_topic {
+            command.to_owned()
+        } else {
+            format!("<@BOT> {command}")
+        };
+        let mut input = message(chat, &(index + 10).to_string(), &text);
+        if in_topic {
+            input["payload"]["event"]["thread_ts"] = root.clone();
+        }
+        deliver(socket, input).await;
+        let response =
+            next_request(server, |request| request.path == "/api/chat.postMessage").await;
+        assert!(
+            response.body.to_string().contains("Invalid command"),
+            "{command} in_topic={in_topic}: {}",
+            response.body
+        );
+        assert_eq!(
+            response.body.get("thread_ts"),
+            in_topic.then_some(root),
+            "{command} in_topic={in_topic}"
+        );
+    }
+}
+
+fn permalink_response(path: &str) -> Value {
+    let url = reqwest::Url::parse(&format!("https://test.invalid{path}")).unwrap();
+    let channel = url
+        .query_pairs()
+        .find(|(key, _)| key == "channel")
+        .unwrap()
+        .1;
+    let root = url
+        .query_pairs()
+        .find(|(key, _)| key == "message_ts")
+        .unwrap()
+        .1;
+    let compact_ts = root.replace('.', "");
+    json!({"ok":true, "permalink":format!("https://test.slack.com/archives/{channel}/p{compact_ts}")})
+}
+
+async fn open_topic(
+    chat: &str,
+    socket: &mut WebSocketStream<TcpStream>,
+    server: &mut slack_support::Server,
+    messages: &std::sync::Mutex<Vec<Value>>,
+) -> Value {
+    deliver(socket, message(chat, "1", "<@BOT> /sessions")).await;
+    let picker = next_request(server, |req| req.body.to_string().contains("Create topic")).await;
+    let button = picker_button(&picker.body);
+    assert_eq!(button["text"]["text"], "Create topic");
+    deliver(socket,json!({"type":"interactive","envelope_id":"create","payload":{"type":"block_actions","team":{"id":"T1"},"user":{"id":"U1"},"channel":{"id":chat},"message":{"ts":"100.000001"},"actions":[button]}})).await;
+    let ready = next_request(server, |req| {
+        req.path == "/api/chat.update" && req.body.to_string().contains("Open topic")
+    })
+    .await;
+    assert_eq!(
+        ready.body["ts"], "100.000001",
+        "creation should edit the original picker"
+    );
+    let root = topic_button_root(chat, picker_button(&ready.body));
+    deliver(socket, message(chat, "3", "<@BOT> /sessions")).await;
+    let picker = next_request(server, |r| {
+        r.path == "/api/chat.postMessage" && r.body.to_string().contains("Open topic")
+    })
+    .await;
+    assert_eq!(topic_button_root(chat, picker_button(&picker.body)), root);
+    {
+        let messages = messages.lock().unwrap();
+        let roots: Vec<_> = messages
+            .iter()
+            .filter(|message| message.to_string().contains("Topic reference:"))
+            .collect();
+        assert_eq!(roots.len(), 1);
+        assert_eq!(roots[0]["blocks"][0]["text"]["text"], "Slack integration");
+        assert!(
+            messages
+                .iter()
+                .all(|message| message.get("thread_ts").is_none()),
+            "opening a topic should not send a welcome card"
+        );
+        assert!(
+            messages
+                .iter()
+                .all(|message| !message.to_string().contains("Session topic")),
+            "opening a topic should not post the destination as a separate card"
+        );
+    }
+    root
+}
+
+fn picker_button(picker: &Value) -> &Value {
+    picker["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|block| {
+            block
+                .get("accessory")
+                .or_else(|| block.get("elements").and_then(|items| items.get(0)))
+                .filter(|value| value["type"] == "button")
+        })
+        .unwrap()
+}
+
+fn topic_button_root(chat: &str, button: &Value) -> Value {
+    assert_eq!(button["text"]["text"], "Open topic");
+    assert!(button.get("value").is_none());
+    let url = reqwest::Url::parse(button["url"].as_str().unwrap()).unwrap();
+    assert_eq!(url.host_str(), Some("test.slack.com"));
+    let root = url
+        .query_pairs()
+        .find(|(key, _)| key == "thread_ts")
+        .unwrap()
+        .1;
+    assert_eq!(
+        url.path(),
+        format!("/archives/{chat}/p{}", root.replace('.', ""))
+    );
+    assert!(
+        url.query_pairs()
+            .any(|(key, value)| key == "cid" && value == chat)
+    );
+    json!(root)
 }

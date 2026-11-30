@@ -22,9 +22,8 @@ impl Engine {
             return result.map(Some).map_err(EngineError::from);
         }
 
-        let label = self.session_label(session).await;
         let mut view = OutboundView::text(
-            format!("{} · {label}", self.agent.session_display_name(session)),
+            self.session_card_title(conversation, session).await,
             markdown_quote(prompt),
         );
         view.subtitle = Some("Sending…".into());

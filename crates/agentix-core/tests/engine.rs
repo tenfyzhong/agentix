@@ -488,6 +488,80 @@ async fn unavailable_backend_does_not_block_healthy_sessions_and_recovers() {
 }
 
 #[tokio::test]
+async fn registry_publishes_authoritative_titles_when_a_backend_reconnects() {
+    use agentix_core::{AgentKind, AgentRegistry};
+    let agent = Arc::new(FakeAgent::new());
+    {
+        let mut sessions = agent.sessions.lock().unwrap();
+        sessions[0].name = Some("  Design review  ".into());
+        sessions[1].name = Some("   ".into());
+        sessions[1].preview = Some("Original prompt".into());
+    }
+    let registry = AgentRegistry::new(vec![(AgentKind::Codex, agent.clone())]).unwrap();
+    let mut events = registry.subscribe();
+    agent
+        .events
+        .send(AgentEvent::Connected { generation: 2 })
+        .unwrap();
+
+    for expected in [
+        AgentEvent::SessionTitleChanged {
+            session_id: "codex:thr_a".into(),
+            title: "Design review".into(),
+        },
+        AgentEvent::SessionAvailable {
+            session_id: "codex:thr_a".into(),
+        },
+        AgentEvent::SessionAvailable {
+            session_id: "codex:thr_b".into(),
+        },
+    ] {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(1), events.recv())
+            .await
+            .expect("reconnect must publish session metadata")
+            .unwrap();
+        assert_eq!(event, expected);
+    }
+}
+
+#[tokio::test]
+async fn registry_replays_saved_lifecycle_interests_when_an_offline_backend_connects() {
+    use agentix_core::{AgentKind, AgentRegistry, DeferredAgent};
+    let ready = tokio_util::sync::CancellationToken::new();
+    let agent = Arc::new(FakeAgent::new());
+    let deferred = DeferredAgent::new("Codex", "/tmp".into(), {
+        let agent = agent.clone();
+        let ready = ready.clone();
+        move || {
+            let agent = agent.clone();
+            let ready = ready.clone();
+            async move {
+                ready.cancelled().await;
+                Ok(agent as Arc<dyn AgentAdapter>)
+            }
+        }
+    });
+    let registry = AgentRegistry::new(vec![(AgentKind::Codex, Arc::new(deferred))]).unwrap();
+    let mut events = registry.subscribe();
+    registry
+        .watch_session_lifecycle(&SessionId::new("codex:thr_a"), true)
+        .await;
+    ready.cancel();
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        while !matches!(
+            events.recv().await.unwrap(),
+            AgentEvent::SessionAvailable { .. } | AgentEvent::SessionResumed { .. }
+        ) {}
+    })
+    .await
+    .expect("the deferred backend should connect");
+    assert_eq!(
+        *agent.lifecycle_watches.lock().unwrap(),
+        [(SessionId::new("thr_a"), true)]
+    );
+}
+
+#[tokio::test]
 async fn registry_isolates_same_native_session_and_interaction_ids() {
     use agentix_core::{AgentKind, AgentRegistry, SessionKey};
     let pi = FakeAgent::new();
@@ -632,11 +706,20 @@ struct FakeAgent {
     history_panics: Option<&'static str>,
     unsubscribe_gate: Arc<Mutex<Option<Arc<tokio::sync::Notify>>>>,
     title_gate: Option<Arc<tokio::sync::Notify>>,
+    next_list_gate: Arc<
+        Mutex<
+            Option<(
+                tokio_util::sync::CancellationToken,
+                tokio_util::sync::CancellationToken,
+            )>,
+        >,
+    >,
     terminal_draft: Arc<Mutex<Option<String>>>,
     terminal_error: Arc<Mutex<Option<String>>>,
     snapshot: Arc<Mutex<MultiplexerSnapshot>>,
     refresh_count: Arc<std::sync::atomic::AtomicUsize>,
     calls: Arc<Mutex<Vec<String>>>,
+    lifecycle_watches: Arc<Mutex<Vec<(SessionId, bool)>>>,
     interaction_decisions: Arc<Mutex<Vec<InteractionDecision>>>,
     history_cursors: Arc<Mutex<Vec<Option<String>>>>,
     history_result_cursors: Arc<Mutex<(Option<String>, Option<String>)>>,
@@ -669,10 +752,12 @@ impl FakeAgent {
             history_failures: Arc::default(),
             unsubscribe_gate: Arc::default(),
             title_gate: None,
+            next_list_gate: Arc::default(),
             terminal_error: Arc::default(),
             snapshot: Arc::new(Mutex::new(multiplexer_snapshot())),
             refresh_count: Arc::default(),
             calls: Arc::new(Mutex::new(Vec::new())),
+            lifecycle_watches: Arc::default(),
             interaction_decisions: Arc::new(Mutex::new(Vec::new())),
             history_cursors: Arc::new(Mutex::new(Vec::new())),
             history_result_cursors: Arc::new(Mutex::new((Some("older".into()), None))),
@@ -827,8 +912,14 @@ impl AgentAdapter for FakeAgent {
         if self.stalled_operation == Some("list") {
             std::future::pending::<()>().await;
         }
+        let sessions = self.sessions.lock().unwrap().clone();
+        let gate = self.next_list_gate.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.cancel();
+            release.cancelled().await;
+        }
         Ok(SessionPage {
-            sessions: self.sessions.lock().unwrap().clone(),
+            sessions,
             next_cursor: None,
         })
     }
@@ -874,6 +965,13 @@ impl AgentAdapter for FakeAgent {
             older_cursor,
             newer_cursor,
         })
+    }
+
+    async fn watch_session_lifecycle(&self, session: &SessionId, exited: bool) {
+        self.lifecycle_watches
+            .lock()
+            .unwrap()
+            .push((session.clone(), exited));
     }
 
     async fn attach(&self, session_id: &SessionId) -> Result<(), AgentError> {
@@ -1165,6 +1263,9 @@ impl SessionControlPort for FakeAgent {
 
 #[derive(Clone, Default)]
 struct FakeChannel {
+    topic_channel: Option<ChannelKind>,
+    legacy_direct_chats: HashSet<ConversationRef>,
+    removed_lifecycle_owners: HashSet<String>,
     bot_identity: Option<String>,
     fail_identity: bool,
     channel_kind: Option<ChannelKind>,
@@ -1174,6 +1275,15 @@ struct FakeChannel {
     disabled_actions: Arc<Mutex<Vec<MessageRef>>>,
     fail_disable_message: Arc<Mutex<Option<String>>>,
     messages: Arc<Mutex<HashMap<MessageRef, OutboundView>>>,
+    topic_root_reads: Arc<Mutex<Vec<MessageRef>>>,
+    next_topic_root_read_gate: Arc<
+        Mutex<
+            Option<(
+                tokio_util::sync::CancellationToken,
+                tokio_util::sync::CancellationToken,
+            )>,
+        >,
+    >,
     session_commands: Arc<Mutex<Vec<(ConversationRef, bool)>>>,
     menus: Arc<Mutex<Vec<CommandMenu>>>,
     synced_menus: Arc<Mutex<Vec<CommandMenu>>>,
@@ -1229,6 +1339,43 @@ impl FakeChannel {
 
 #[async_trait]
 impl ChannelAdapter for FakeChannel {
+    async fn accepts_lifecycle_recipient(&self, owner_id: &str) -> bool {
+        !self.removed_lifecycle_owners.contains(owner_id)
+    }
+
+    async fn is_direct_chat(
+        &self,
+        conversation: &ConversationRef,
+        _owner_id: Option<&str>,
+    ) -> Result<bool, ChannelError> {
+        Ok(self.legacy_direct_chats.contains(conversation))
+    }
+
+    async fn topic_link(&self, topic: &ConversationRef) -> Result<Option<String>, ChannelError> {
+        Ok(topic
+            .topic_parts()
+            .map(|(_, root)| format!("https://example.test/topic/{root}")))
+    }
+
+    async fn existing_topic_root(
+        &self,
+        parent: &ConversationRef,
+        root: &str,
+    ) -> Result<Option<OutboundView>, ChannelError> {
+        let message = MessageRef::new(parent.clone(), root);
+        let view = self.messages.lock().unwrap().get(&message).cloned();
+        self.topic_root_reads.lock().unwrap().push(message);
+        let gate = self.next_topic_root_read_gate.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.cancel();
+            release.cancelled().await;
+        }
+        Ok(view)
+    }
+
+    fn supports_session_topics(&self, chat: &ConversationRef) -> bool {
+        self.topic_channel == Some(chat.channel)
+    }
     async fn identity(&self) -> Result<Option<String>, ChannelError> {
         if self.fail_identity {
             return Err(ChannelError::Transport("identity unavailable".into()));
@@ -1242,7 +1389,9 @@ impl ChannelAdapter for FakeChannel {
     }
 
     fn kind(&self) -> ChannelKind {
-        self.channel_kind.unwrap_or(ChannelKind::Telegram)
+        self.topic_channel
+            .or(self.channel_kind)
+            .unwrap_or(ChannelKind::Telegram)
     }
 
     async fn send(
@@ -1418,6 +1567,12 @@ fn inbound_as(chat: &str, owner: &str, text: &str) -> InboundEnvelope {
 }
 
 async fn task_fixture() -> (tempfile::TempDir, Arc<agentix_task::Service>, String) {
+    task_fixture_in_session(None).await
+}
+
+async fn task_fixture_in_session(
+    original_session: Option<&str>,
+) -> (tempfile::TempDir, Arc<agentix_task::Service>, String) {
     use agentix_task::{Config, DocumentConfig, Service, StorageConfig, WriteOptions};
     use serde_json::json;
     let dir = tempdir().unwrap();
@@ -1446,7 +1601,14 @@ async fn task_fixture() -> (tempfile::TempDir, Arc<agentix_task::Service>, Strin
         .await
         .unwrap()
         .result;
-    let job=service.execute(json!({"command":"job.create","project":project["id"],"title":"Task board","goal":"Ship"}),WriteOptions::default()).await.unwrap().result;
+    let job = service
+        .execute(
+            json!({"command":"job.create","project":project["id"],"title":"Task board","goal":"Ship"}),
+            WriteOptions { session_ref: original_session.map(str::to_owned), ..WriteOptions::default() },
+        )
+        .await
+        .unwrap()
+        .result;
     let task = service
         .execute(
             json!({"command":"task.add","job":job["id"],"title":"Implement task board"}),
@@ -1678,6 +1840,10 @@ async fn task_board_commands_reasons_and_notifications_follow_bound_session() {
         .collect();
     assert_eq!(notifications.len(), 1);
     assert_eq!(notifications[0].0.conversation_id, "chat-a");
+    assert_eq!(
+        notifications[0].1.body,
+        "**Task:** Implement task board\n**Status:** In progress → Blocked\n**Reason:** Need upstream API"
+    );
     let count = channel.sent().len();
     refresh_and_deliver_tasks(&engine).await.unwrap();
     assert_eq!(channel.sent().len(), count);
@@ -1880,10 +2046,22 @@ async fn task_revision_change_rejects_button_without_changing_session_or_lease()
 
 #[tokio::test]
 async fn task_wait_fail_and_job_completion_notify_only_the_bound_session() {
-    for (button, event_type, status) in [
-        ("Wait", "task.waiting_user", "WAITING_USER"),
-        ("Fail", "task.failed", "FAILED"),
-        ("Done", "job.pending_review", "DONE"),
+    for (button, body, status) in [
+        (
+            "Wait",
+            "**Task:** Implement task board\n**Status:** In progress → Waiting user\n**Reason:** Specific acceptance reason",
+            "WAITING_USER",
+        ),
+        (
+            "Fail",
+            "**Task:** Implement task board\n**Status:** In progress → Failed\n**Reason:** Specific acceptance reason",
+            "FAILED",
+        ),
+        (
+            "Done",
+            "**Job:** Task board\n**Status:** Active → Pending review",
+            "DONE",
+        ),
     ] {
         let (_dir, service, id) = task_fixture().await;
         let channel = Arc::new(FakeChannel::default());
@@ -1929,12 +2107,9 @@ async fn task_wait_fail_and_job_completion_notify_only_the_bound_session() {
             .into_iter()
             .filter(|(_, v)| v.title == "Task update")
             .collect();
-        assert_eq!(messages.len(), 1, "{event_type}");
+        assert_eq!(messages.len(), 1, "{button}");
         assert_eq!(messages[0].0.conversation_id, "chat-a");
-        assert!(messages[0].1.body.contains(event_type));
-        if button != "Done" {
-            assert!(messages[0].1.body.contains("Specific acceptance reason"));
-        }
+        assert_eq!(messages[0].1.body, body);
         refresh_and_deliver_tasks(&engine).await.unwrap();
         assert_eq!(
             channel
@@ -1944,6 +2119,153 @@ async fn task_wait_fail_and_job_completion_notify_only_the_bound_session() {
                 .count(),
             1
         );
+    }
+}
+
+#[tokio::test]
+async fn qualified_task_update_reaches_an_exited_topic_without_a_live_binding() {
+    let (_dir, service, id) = task_fixture().await;
+    let state = SqliteState::in_memory().await.unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let agent = Arc::new(
+        agentix_core::AgentRegistry::new(vec![
+            (
+                agentix_core::AgentKind::Pi,
+                Arc::new(FakeAgent::new()) as Arc<dyn AgentAdapter>,
+            ),
+            (
+                agentix_core::AgentKind::Codex,
+                Arc::new(FakeAgent::new()) as Arc<dyn AgentAdapter>,
+            ),
+        ])
+        .unwrap(),
+    );
+    let engine =
+        Engine::new(agent, state.clone(), vec![channel.clone()]).with_task_board(service.clone());
+    let chat = ConversationRef::new(ChannelKind::Slack, "T:C");
+    state.save_conversation_owner(&chat, "owner").await.unwrap();
+    let pi = SessionId::new("pi:thr_a");
+    let codex = SessionId::new("codex:thr_a");
+    for (session, root) in [(&pi, "pi-root"), (&codex, "codex-root")] {
+        state
+            .save_session_topic(&chat, session, root)
+            .await
+            .unwrap();
+    }
+    state.update_topic_lifecycle(&codex, true).await.unwrap();
+
+    let mut options = task_write_options(&service, &id).await;
+    options.actor_ref = "agent:codex".into();
+    service.execute(
+        serde_json::json!({"command":"task.wait","task":id,"reason":"Waiting within the Codex topic"}),
+        options,
+    ).await.unwrap();
+    refresh_and_deliver_tasks(&engine).await.unwrap();
+    let deliveries: Vec<_> = channel
+        .sent()
+        .into_iter()
+        .filter(|(_, card)| card.title == "Task update")
+        .collect();
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0].0, chat.with_topic_root("codex-root"));
+    assert_eq!(
+        state
+            .session_topics_for_session(&codex)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn unqualified_task_update_uses_the_only_saved_topic_when_its_backend_lists_no_sessions() {
+    let (_dir, service, id) = task_fixture().await;
+    let state = SqliteState::in_memory().await.unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let offline = Arc::new(FakeAgent::new());
+    offline.sessions.lock().unwrap().clear();
+    let agent = Arc::new(
+        agentix_core::AgentRegistry::new(vec![
+            (
+                agentix_core::AgentKind::Codex,
+                offline.clone() as Arc<dyn AgentAdapter>,
+            ),
+            (
+                agentix_core::AgentKind::Pi,
+                offline as Arc<dyn AgentAdapter>,
+            ),
+        ])
+        .unwrap(),
+    );
+    let chat = ConversationRef::new(ChannelKind::Slack, "T:known");
+    let revoked = ConversationRef::new(ChannelKind::Slack, "T:unknown-owner");
+    let session = SessionId::new("codex:thr_a");
+    state.save_conversation_owner(&chat, "owner").await.unwrap();
+    for (parent, root) in [(&chat, "known-root"), (&revoked, "skip-root")] {
+        state
+            .save_session_topic(parent, &session, root)
+            .await
+            .unwrap();
+    }
+    state.update_topic_lifecycle(&session, true).await.unwrap();
+    let engine = Engine::new(agent, state, vec![channel.clone()]).with_task_board(service.clone());
+    service
+        .execute(
+            serde_json::json!({"command":"task.wait","task":id,"reason":"Offline task update"}),
+            task_write_options(&service, &id).await,
+        )
+        .await
+        .unwrap();
+    refresh_and_deliver_tasks(&engine).await.unwrap();
+    let deliveries: Vec<_> = channel
+        .sent()
+        .into_iter()
+        .filter(|(_, card)| card.title == "Task update")
+        .collect();
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0].0, chat.with_topic_root("known-root"));
+}
+
+#[tokio::test]
+async fn task_update_uses_saved_flat_binding_only_while_it_still_names_the_session() {
+    for reassigned in [false, true] {
+        let (_dir, service, id) = task_fixture().await;
+        let state = SqliteState::in_memory().await.unwrap();
+        let channel = Arc::new(FakeChannel::default());
+        let chat = ConversationRef::new(ChannelKind::Telegram, "legacy-group");
+        state.save_conversation_owner(&chat, "owner").await.unwrap();
+        state.attach(&chat, &SessionId::new("thr_a")).await.unwrap();
+        if reassigned {
+            state.attach(&chat, &SessionId::new("thr_b")).await.unwrap();
+        }
+        let engine = Engine::new(Arc::new(FakeAgent::new()), state, vec![channel.clone()])
+            .with_task_board(service.clone());
+        service
+            .execute(
+                serde_json::json!({"command":"task.wait","task":id,"reason":"Saved binding"}),
+                task_write_options(&service, &id).await,
+            )
+            .await
+            .unwrap();
+        refresh_and_deliver_tasks(&engine).await.unwrap();
+        let deliveries: Vec<_> = channel
+            .sent()
+            .into_iter()
+            .filter(|(_, card)| card.title == "Task update")
+            .map(|(destination, _)| destination)
+            .collect();
+        if reassigned {
+            assert!(deliveries.is_empty());
+        } else {
+            assert_eq!(deliveries, [chat]);
+        }
     }
 }
 
@@ -2403,9 +2725,90 @@ async fn telegram_session_picker_uses_workspace_then_id_for_unnamed_sessions() {
 }
 
 #[tokio::test]
+async fn existing_session_topic_opens_directly_from_the_picker() {
+    let chat = ConversationRef::new(ChannelKind::Slack, "T:C");
+    let state = SqliteState::in_memory().await.unwrap();
+    state
+        .save_session_topic(&chat, &SessionId::new("thr_a"), "one")
+        .await
+        .unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let engine = Engine::new(Arc::new(FakeAgent::new()), state, vec![channel.clone()]);
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "list",
+            chat.clone(),
+            "owner",
+            "/sessions",
+        ))
+        .await
+        .unwrap();
+    let sent = channel.sent();
+    let picker = &sent.last().unwrap().1;
+    assert_eq!(picker.actions[0].label, "Open topic");
+    assert_eq!(
+        serde_json::to_value(&picker.actions[0]).unwrap()["url"],
+        "https://example.test/topic/one"
+    );
+    assert!(sent.iter().all(|(dest, _)| dest == &chat));
+}
+
+#[tokio::test]
+async fn retrying_topic_creation_updates_the_original_picker_after_a_lost_edit() {
+    let chat = ConversationRef::new(ChannelKind::Feishu, "oc_chat");
+    let state = SqliteState::in_memory().await.unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Feishu),
+        ..Default::default()
+    });
+    let engine = Engine::new(Arc::new(FakeAgent::new()), state, vec![channel.clone()]);
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "list",
+            chat.clone(),
+            "owner",
+            "/sessions",
+        ))
+        .await
+        .unwrap();
+    let (message, picker) = channel
+        .messages
+        .lock()
+        .unwrap()
+        .iter()
+        .next()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .unwrap();
+    let create = |id, index: usize| {
+        InboundEnvelope::action_from_message(
+            id,
+            chat.clone(),
+            "owner",
+            picker.actions[index].token.clone(),
+            message.clone(),
+        )
+    };
+    *channel.next_update_failures.lock().unwrap() = 1;
+    assert!(engine.handle_inbound(create("first", 0)).await.is_err());
+    engine.handle_inbound(create("retry", 0)).await.unwrap();
+    engine.handle_inbound(create("sibling", 1)).await.unwrap();
+    let messages = channel.messages.lock().unwrap();
+    assert_eq!(messages.len(), 3, "one picker and two roots");
+    assert!(
+        messages[&message]
+            .actions
+            .iter()
+            .all(|button| button.label == "Open topic" && button.url.is_some())
+    );
+}
+
+#[tokio::test]
 async fn slack_session_picker_keeps_one_message_with_section_actions() {
     let channel = Arc::new(FakeChannel {
-        channel_kind: Some(ChannelKind::Slack),
+        topic_channel: Some(ChannelKind::Slack),
         ..FakeChannel::default()
     });
     let engine = Engine::new(
@@ -2427,6 +2830,7 @@ async fn slack_session_picker_keeps_one_message_with_section_actions() {
     assert_eq!(sent[0].1.sections.len(), 2);
     assert_eq!(sent[0].1.actions.len(), 2);
     assert_eq!(sent[0].1.title, "Existing Codex sessions");
+    assert_eq!(sent[0].1.actions[0].label, "Create topic");
     assert!(
         sent[0]
             .1
@@ -5231,7 +5635,10 @@ async fn external_plan_resolution_clears_buttons_and_pending_text_reply() {
 #[tokio::test]
 async fn restore_preserves_offline_bindings_and_turns_until_reconnect() {
     let agent = Arc::new(FakeAgent::new());
-    let channel = Arc::new(FakeChannel::default());
+    let channel = Arc::new(FakeChannel {
+        legacy_direct_chats: HashSet::from([ConversationRef::new(ChannelKind::Telegram, "chat-a")]),
+        ..Default::default()
+    });
     let state = SqliteState::in_memory().await.unwrap();
     let conversation = ConversationRef::new(ChannelKind::Telegram, "chat-a");
     let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
@@ -5303,7 +5710,10 @@ async fn restore_preserves_offline_bindings_and_turns_until_reconnect() {
 #[tokio::test]
 async fn restore_reopens_persisted_agent_subscriptions() {
     let agent = Arc::new(FakeAgent::new());
-    let channel = Arc::new(FakeChannel::default());
+    let channel = Arc::new(FakeChannel {
+        legacy_direct_chats: HashSet::from([ConversationRef::new(ChannelKind::Telegram, "chat-a")]),
+        ..Default::default()
+    });
     let state = SqliteState::in_memory().await.unwrap();
     let conversation = ConversationRef::new(ChannelKind::Telegram, "chat-a");
     state
@@ -5404,6 +5814,7 @@ async fn startup_skips_command_cards_and_preserves_explicit_help() {
                 .push(SessionId::new("thr_offline"));
             let channel = Arc::new(FakeChannel {
                 channel_kind: Some(kind),
+                legacy_direct_chats: HashSet::from([ConversationRef::new(kind, "chat-a")]),
                 ..FakeChannel::default()
             });
             let state = SqliteState::in_memory().await.unwrap();
@@ -5449,6 +5860,7 @@ async fn restart_silently_syncs_menus_without_posting_command_cards() {
         let agent = Arc::new(FakeAgent::new());
         let channel = Arc::new(FakeChannel {
             channel_kind: Some(kind),
+            legacy_direct_chats: HashSet::from([ConversationRef::new(kind, "chat-a")]),
             ..FakeChannel::default()
         });
         let state = SqliteState::in_memory().await.unwrap();
@@ -5719,7 +6131,10 @@ async fn shutdown_skips_disabled_channels_and_preserves_their_state() {
 #[tokio::test]
 async fn graceful_shutdown_persists_the_binding_and_detaches_the_im() {
     let agent = Arc::new(FakeAgent::new());
-    let channel = Arc::new(FakeChannel::default());
+    let channel = Arc::new(FakeChannel {
+        legacy_direct_chats: HashSet::from([ConversationRef::new(ChannelKind::Telegram, "chat-a")]),
+        ..Default::default()
+    });
     let state = SqliteState::in_memory().await.unwrap();
     let conversation = ConversationRef::new(ChannelKind::Telegram, "chat-a");
     let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
@@ -5773,7 +6188,10 @@ async fn graceful_shutdown_persists_the_binding_and_detaches_the_im() {
 #[tokio::test]
 async fn restore_discards_an_attachment_when_its_session_is_no_longer_running() {
     let agent = Arc::new(FakeAgent::rejecting_attachment("thr_missing"));
-    let channel = Arc::new(FakeChannel::default());
+    let channel = Arc::new(FakeChannel {
+        legacy_direct_chats: HashSet::from([ConversationRef::new(ChannelKind::Telegram, "chat-a")]),
+        ..Default::default()
+    });
     let state = SqliteState::in_memory().await.unwrap();
     let conversation = ConversationRef::new(ChannelKind::Telegram, "chat-a");
     state
@@ -6984,8 +7402,20 @@ async fn stream_and_working_timer_share_the_channel_interval_but_completion_flus
     assert!(channel.updated().last().unwrap().1.actions.is_empty());
 }
 
+#[path = "support/topic_help.rs"]
+mod topic_help;
+
+#[path = "support/topic_watch.rs"]
+mod topic_watch;
+
+#[path = "support/service_notices.rs"]
+mod service_notices;
+
 #[path = "support/task_board.rs"]
 mod task_board;
+
+#[path = "support/task_notification_routes.rs"]
+mod task_notification_routes;
 
 #[tokio::test]
 async fn registry_attachment_persists_qualified_identity_for_unambiguous_input() {
@@ -8036,6 +8466,11 @@ async fn disabled_multiplexer_has_no_commands_or_workspace_access() {
 
 #[path = "support/workspace_directories.rs"]
 mod workspace_directory_tests;
+#[path = "support/workspace_topics.rs"]
+mod workspace_topics;
+
+#[path = "support/picker_titles.rs"]
+mod picker_titles;
 
 #[tokio::test]
 async fn new_session_waits_through_exit_and_drains_gap_messages_in_order() {
@@ -9581,102 +10016,95 @@ fn last_turn_delta(delta: &str) -> AgentEvent {
 
 #[tokio::test]
 async fn last_reposts_live_card_with_process_content_and_moves_stop_and_updates() {
-    for kind in [
-        ChannelKind::Telegram,
-        ChannelKind::Feishu,
-        ChannelKind::Slack,
-    ] {
-        let agent = Arc::new(FakeAgent::with_history(vec![last_turn_fixture(
-            TurnStatus::InProgress,
-        )]));
-        let channel = Arc::new(FakeChannel {
-            channel_kind: Some(kind),
-            streaming_interval: Some(std::time::Duration::ZERO),
-            ..FakeChannel::default()
-        });
-        let engine = Engine::new(
-            agent.clone(),
-            SqliteState::in_memory().await.unwrap(),
-            vec![channel.clone()],
-        )
-        .with_output(agentix_core::OutputConfig {
-            show_reasoning: true,
-            show_tool_calls: true,
-        });
-        let chat = ConversationRef::new(kind, "chat-last");
+    let agent = Arc::new(FakeAgent::with_history(vec![last_turn_fixture(
+        TurnStatus::InProgress,
+    )]));
+    let channel = Arc::new(FakeChannel {
+        streaming_interval: Some(std::time::Duration::ZERO),
+        ..FakeChannel::default()
+    });
+    let engine = Engine::new(
+        agent.clone(),
+        SqliteState::in_memory().await.unwrap(),
+        vec![channel.clone()],
+    )
+    .with_output(agentix_core::OutputConfig {
+        show_reasoning: true,
+        show_tool_calls: true,
+    });
+    let chat = ConversationRef::new(ChannelKind::Telegram, "chat-last");
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "attach-last",
+            chat.clone(),
+            "owner",
+            "/attach thr_a",
+        ))
+        .await
+        .unwrap();
+    engine
+        .handle_agent_event(last_turn_delta("Unsaved live output"))
+        .await
+        .unwrap();
+    let original = channel.sent().last().unwrap().1.clone();
+    let old_message = visible_stop_messages(&channel)[0].clone();
+    let old_token = original.actions[0].token.clone();
+    let count = channel.messages.lock().unwrap().len();
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "last-live",
+            chat.clone(),
+            "owner",
+            "/last",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(channel.messages.lock().unwrap().len(), count + 1);
+    let repost = channel.sent().last().unwrap().1.clone();
+    assert!(original.body.contains("Trace the first failure"));
+    assert!(original.body.contains("cargo check"));
+    assert_eq!(repost.body, original.body);
+    assert_eq!(repost.sections, original.sections);
+    assert_eq!(repost.status, original.status);
+    assert_eq!(repost.actions.len(), 1);
+    assert_eq!(repost.actions[0].label, "Stop");
+    assert_ne!(repost.actions[0].token, old_token);
+    let new_message = visible_stop_messages(&channel);
+    assert_eq!(new_message.len(), 1);
+    assert_ne!(new_message[0], old_message);
+    assert!(
         engine
-            .handle_inbound(InboundEnvelope::text(
-                "attach-last",
+            .handle_inbound(InboundEnvelope::action(
+                "stale-last-stop",
                 chat.clone(),
                 "owner",
-                "/attach thr_a",
+                old_token
             ))
             .await
-            .unwrap();
-        engine
-            .handle_agent_event(last_turn_delta("Unsaved live output"))
-            .await
-            .unwrap();
-        let original = channel.sent().last().unwrap().1.clone();
-        let old_message = visible_stop_messages(&channel)[0].clone();
-        let old_token = original.actions[0].token.clone();
-        let count = channel.messages.lock().unwrap().len();
-        engine
-            .handle_inbound(InboundEnvelope::text(
-                "last-live",
-                chat.clone(),
-                "owner",
-                "/last",
-            ))
-            .await
-            .unwrap();
-        assert_eq!(channel.messages.lock().unwrap().len(), count + 1);
-        let repost = channel.sent().last().unwrap().1.clone();
-        assert!(original.body.contains("Trace the first failure"));
-        assert!(original.body.contains("cargo check"));
-        assert_eq!(repost.body, original.body);
-        assert_eq!(repost.sections, original.sections);
-        assert_eq!(repost.status, original.status);
-        assert_eq!(repost.actions.len(), 1);
-        assert_eq!(repost.actions[0].label, "Stop");
-        assert_ne!(repost.actions[0].token, old_token);
-        let new_message = visible_stop_messages(&channel);
-        assert_eq!(new_message.len(), 1);
-        assert_ne!(new_message[0], old_message);
-        assert!(
-            engine
-                .handle_inbound(InboundEnvelope::action(
-                    "stale-last-stop",
-                    chat.clone(),
-                    "owner",
-                    old_token
-                ))
-                .await
-                .is_err()
-        );
-        engine
-            .handle_agent_event(last_turn_delta(" continues"))
-            .await
-            .unwrap();
-        assert_eq!(channel.updated().last().unwrap().0, new_message[0]);
-        let token = channel.updated().last().unwrap().1.actions[0].token.clone();
-        engine
-            .handle_inbound(InboundEnvelope::action("last-stop", chat, "owner", token))
-            .await
-            .unwrap();
-        assert!(agent.calls().contains(&"stop:thr_a:turn_last".to_string()));
-        engine
-            .handle_agent_event(AgentEvent::TurnCompleted {
-                session_id: "thr_a".into(),
-                turn_id: "turn_last".into(),
-                status: TurnStatus::Completed,
-                error: None,
-            })
-            .await
-            .unwrap();
-        assert_eq!(channel.updated().last().unwrap().0, new_message[0]);
-        assert!(visible_stop_messages(&channel).is_empty());
-    }
+            .is_err()
+    );
+    engine
+        .handle_agent_event(last_turn_delta(" continues"))
+        .await
+        .unwrap();
+    assert_eq!(channel.updated().last().unwrap().0, new_message[0]);
+    let token = channel.updated().last().unwrap().1.actions[0].token.clone();
+    engine
+        .handle_inbound(InboundEnvelope::action("last-stop", chat, "owner", token))
+        .await
+        .unwrap();
+    assert!(agent.calls().contains(&"stop:thr_a:turn_last".to_string()));
+    engine
+        .handle_agent_event(AgentEvent::TurnCompleted {
+            session_id: "thr_a".into(),
+            turn_id: "turn_last".into(),
+            status: TurnStatus::Completed,
+            error: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(channel.updated().last().unwrap().0, new_message[0]);
+    assert!(visible_stop_messages(&channel).is_empty());
 }
 
 #[tokio::test]
@@ -14281,4 +14709,770 @@ async fn telegram_replacement_restores_from_reopened_database() {
             .body
             .contains("after restart")
     );
+}
+
+#[tokio::test]
+async fn session_topics_open_independently_and_follow_exit_and_resume() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let agent = Arc::new(FakeAgent::new());
+    let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
+    let chat = ConversationRef::new(ChannelKind::Slack, "T:C");
+    for (index, session) in ["thr_a", "thr_b"].into_iter().enumerate() {
+        engine
+            .handle_inbound(InboundEnvelope::text(
+                format!("picker-{index}"),
+                chat.clone(),
+                "owner",
+                "/sessions",
+            ))
+            .await
+            .unwrap();
+        let actions = channel.sent().last().unwrap().1.actions.clone();
+        let id = SessionId::new(session);
+        engine
+            .handle_inbound(InboundEnvelope::action(
+                format!("open-{session}"),
+                chat.clone(),
+                "owner",
+                &actions[index].token,
+            ))
+            .await
+            .unwrap();
+        let root = state.session_topic(&chat, &id).await.unwrap().unwrap();
+        let expected_title = ["Parser cleanup", "Daemon startup"][index];
+        assert!(channel.sent().iter().any(|(dest, view)| dest == &chat
+            && view.body.contains("Topic reference:")
+            && view.title == expected_title));
+        let topic = chat.with_topic_root(&root);
+        assert_eq!(state.current_session(&topic).await.unwrap(), None);
+        engine
+            .handle_inbound(InboundEnvelope::text(
+                format!("prompt-{session}"),
+                topic.clone(),
+                "owner",
+                format!("prompt for {session}"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(state.current_session(&topic).await.unwrap(), Some(id));
+        assert!(
+            agent
+                .calls()
+                .contains(&format!("start:{session}:prompt for {session}"))
+        );
+    }
+    assert_eq!(state.list_bindings().await.unwrap().len(), 2);
+    let root = state
+        .session_topic(&chat, &SessionId::new("thr_a"))
+        .await
+        .unwrap()
+        .unwrap();
+    let root_message = MessageRef::new(chat.clone(), &root);
+    engine
+        .handle_agent_event(AgentEvent::SessionExited {
+            session_id: "thr_a".into(),
+        })
+        .await
+        .unwrap();
+    assert!(state.topic_exited(&chat, &root).await.unwrap());
+    assert_eq!(
+        channel.messages.lock().unwrap()[&root_message].title,
+        "Parser cleanup"
+    );
+    engine
+        .handle_agent_event(AgentEvent::SessionResumed {
+            session_id: "thr_a".into(),
+        })
+        .await
+        .unwrap();
+    assert!(!state.topic_exited(&chat, &root).await.unwrap());
+    assert_eq!(
+        channel.messages.lock().unwrap()[&root_message].title,
+        "Parser cleanup"
+    );
+}
+
+#[tokio::test]
+async fn stale_session_listing_does_not_supersede_a_newer_title_notification() {
+    let channel = Arc::new(FakeChannel::default());
+    let agent = Arc::new(FakeAgent::new());
+    let engine = Engine::new(
+        agent.clone(),
+        SqliteState::in_memory().await.unwrap(),
+        vec![channel.clone()],
+    );
+    let entered = tokio_util::sync::CancellationToken::new();
+    let release = tokio_util::sync::CancellationToken::new();
+    *agent.next_list_gate.lock().unwrap() = Some((entered.clone(), release.clone()));
+
+    let listing = async {
+        engine
+            .handle_inbound(inbound("title-race", "/sessions"))
+            .await
+            .unwrap();
+    };
+    let event = async {
+        entered.cancelled().await;
+        engine
+            .handle_agent_event(AgentEvent::SessionTitleChanged {
+                session_id: "thr_a".into(),
+                title: "New authoritative name".into(),
+            })
+            .await
+            .unwrap();
+        release.cancel();
+    };
+    tokio::join!(listing, event);
+    assert!(
+        channel
+            .sent()
+            .iter()
+            .any(|(_, view)| view.title.contains("New authoritative name"))
+    );
+}
+
+async fn await_root_title(
+    state: &SqliteState,
+    session: &SessionId,
+    channel: &FakeChannel,
+    message: &MessageRef,
+    expected: &str,
+) -> (OutboundView, agentix_storage::StoredSessionTopic) {
+    // Wait for the acknowledgement to be persisted as well as applied remotely.
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let roots = state.session_topics_for_session(session).await.unwrap();
+            if let [topic] = roots.as_slice()
+                && topic.rendered_title.as_deref() == Some(expected)
+            {
+                let view = channel.messages.lock().unwrap()[message].clone();
+                assert_eq!(view.title, expected);
+                return (view, topic.clone());
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the existing root must use the discovered session name")
+}
+
+#[tokio::test]
+async fn session_topic_titles_follow_rename_events_after_backend_reload() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Feishu),
+        ..Default::default()
+    });
+    let session = SessionId::new("thr_a");
+    let parent = ConversationRef::new(ChannelKind::Feishu, "oc_group");
+    let original = OutboundView::text("Codex · thr_a · Original title", "Original body");
+    let message = channel.send(&parent, &original).await.unwrap();
+    state
+        .save_session_topic(&parent, &session, &message.message_id)
+        .await
+        .unwrap();
+    let topic = &state.session_topics_for_session(&session).await.unwrap()[0];
+    state
+        .mark_topic_rendered(topic, &session, &original.title, &original.body)
+        .await
+        .unwrap();
+
+    let backend = Arc::new(FakeAgent::new());
+    let previous_backend = Arc::downgrade(&backend);
+    let engine = Engine::new(backend, state.clone(), vec![channel.clone()]);
+    let replacement = Arc::new(agentix_core::DeferredAgent::new(
+        "Replacement",
+        String::new(),
+        std::future::pending,
+    ));
+    let mut reloaded = Engine::new(replacement, state.clone(), vec![channel.clone()]);
+    reloaded.inherit_runtime(&engine);
+    drop(engine);
+    assert!(
+        previous_backend.upgrade().is_none(),
+        "topic titles must release the previous backend"
+    );
+
+    reloaded
+        .handle_agent_event(AgentEvent::SessionTitleChanged {
+            session_id: session.to_string(),
+            title: "Updated title".into(),
+        })
+        .await
+        .unwrap();
+    let (view, _) = await_root_title(&state, &session, &channel, &message, "Updated title").await;
+    assert_eq!(view.body, original.body);
+}
+
+#[tokio::test]
+async fn startup_reconciles_titles_for_offline_and_unbound_saved_topics() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("saved-topics.sqlite");
+    let state = SqliteState::open(&path).await.unwrap();
+    let agent = Arc::new(FakeAgent::new());
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Feishu),
+        ..FakeChannel::default()
+    });
+    let parent = ConversationRef::new(ChannelKind::Feishu, "oc_group");
+    let offline = SessionId::new("thr_a");
+    let unbound = SessionId::new("thr_b");
+    let mut messages = Vec::new();
+    for session in [&offline, &unbound] {
+        let root = channel
+            .send(
+                &parent,
+                &OutboundView::text("Temporary title", "Original body"),
+            )
+            .await
+            .unwrap();
+        state
+            .save_session_topic(&parent, session, &root.message_id)
+            .await
+            .unwrap();
+        let topic = state.session_topics_for_session(session).await.unwrap();
+        assert!(
+            state
+                .mark_topic_rendered(&topic[0], session, "Temporary title", "Original body")
+                .await
+                .unwrap()
+        );
+        messages.push(root);
+    }
+    let offline_topic = parent.with_topic_root(&messages[0].message_id);
+    state.attach(&offline_topic, &offline).await.unwrap();
+    agent
+        .unavailable_attachments
+        .lock()
+        .unwrap()
+        .push(offline.clone());
+    drop(state);
+
+    let state = SqliteState::open(&path).await.unwrap();
+    let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
+    assert_eq!(engine.restore_bindings().await.unwrap(), 1);
+    for (session, message, title) in [
+        (&offline, &messages[0], "Parser cleanup"),
+        (&unbound, &messages[1], "Daemon startup"),
+    ] {
+        let (view, topic) = await_root_title(&state, session, &channel, message, title).await;
+        assert_eq!(view.body, "Original body");
+        assert_eq!(topic.root, message.message_id);
+    }
+    assert_eq!(
+        state.list_bindings().await.unwrap(),
+        vec![(offline_topic, offline)]
+    );
+}
+
+#[tokio::test]
+async fn session_topic_root_reconciles_a_late_title_on_the_original_message() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let agent = Arc::new(FakeAgent::new());
+    let session = SessionId::new("thr_a");
+    {
+        let mut sessions = agent.sessions.lock().unwrap();
+        let summary = sessions.iter_mut().find(|s| s.id == session).unwrap();
+        summary.name = None;
+        summary.preview = Some("Provisional preview".into());
+    }
+    let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
+    let parent = ConversationRef::new(ChannelKind::Slack, "T:C");
+    let list = |event| InboundEnvelope::text(event, parent.clone(), "owner", "/sessions");
+    engine.handle_inbound(list("picker")).await.unwrap();
+    let action = channel.sent().last().unwrap().1.actions[0].token.clone();
+    engine
+        .handle_inbound(InboundEnvelope::action(
+            "create",
+            parent.clone(),
+            "owner",
+            action,
+        ))
+        .await
+        .unwrap();
+    let root = state
+        .session_topic(&parent, &session)
+        .await
+        .unwrap()
+        .unwrap();
+    let message = MessageRef::new(parent.clone(), &root);
+    let initial = channel.messages.lock().unwrap()[&message].clone();
+    assert_eq!(initial.title, "Provisional preview");
+    agent
+        .sessions
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .find(|summary| summary.id == session)
+        .unwrap()
+        .name = Some("Canonical name".into());
+    *channel.next_update_failures.lock().unwrap() = 1;
+    engine.handle_inbound(list("title-acquired")).await.unwrap();
+    let canonical = "Canonical name";
+    assert_eq!(
+        await_root_title(&state, &session, &channel, &message, canonical)
+            .await
+            .0
+            .body,
+        initial.body
+    );
+    assert_eq!(*channel.next_update_failures.lock().unwrap(), 0);
+
+    engine
+        .handle_agent_event(AgentEvent::SessionExited {
+            session_id: session.to_string(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(channel.messages.lock().unwrap()[&message].title, canonical);
+    assert_eq!(
+        channel.messages.lock().unwrap()[&message].body,
+        "Session exited"
+    );
+    engine
+        .handle_agent_event(AgentEvent::SessionTitleChanged {
+            session_id: session.to_string(),
+            title: "Canonical name after exit".into(),
+        })
+        .await
+        .unwrap();
+    let (updated, stored) = await_root_title(
+        &state,
+        &session,
+        &channel,
+        &message,
+        "Canonical name after exit",
+    )
+    .await;
+    assert_eq!(updated.body, "Session exited");
+    assert_eq!(stored.root, root);
+    assert!(stored.exited);
+    assert_eq!(
+        channel
+            .messages
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(message, view)| {
+                message.conversation == parent
+                    && (view.body == initial.body || view.body == "Session exited")
+            })
+            .count(),
+        1,
+        "title updates must never publish a replacement topic"
+    );
+}
+
+#[tokio::test]
+async fn new_session_relocates_the_topic_and_drains_queued_input_once() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let agent = Arc::new(FakeAgent::new());
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let engine = Engine::new(agent.clone(), state.clone(), vec![channel]);
+    let parent = ConversationRef::new(ChannelKind::Slack, "T:C");
+    let old = parent.with_topic_root("old");
+    state
+        .save_session_topic(&parent, &SessionId::new("thr_a"), "old")
+        .await
+        .unwrap();
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "create",
+            old.clone(),
+            "owner",
+            "/new",
+        ))
+        .await
+        .unwrap();
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "queued",
+            old.clone(),
+            "owner",
+            "first",
+        ))
+        .await
+        .unwrap();
+    engine
+        .handle_agent_event(AgentEvent::SessionReplaced {
+            session_id: "thr_a".into(),
+            replacement_session_id: "thr_b".into(),
+            client_id: "host".into(),
+        })
+        .await
+        .unwrap();
+    let root = state
+        .session_topic(&parent, &SessionId::new("thr_b"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(root, "old");
+    assert_eq!(state.current_session(&old).await.unwrap(), None);
+    assert_eq!(
+        state
+            .current_session(&parent.with_topic_root(&root))
+            .await
+            .unwrap(),
+        Some(SessionId::new("thr_b"))
+    );
+    assert_eq!(
+        agent
+            .calls()
+            .iter()
+            .filter(|c| c.as_str() == "start:thr_b:first")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn topic_input_from_another_chat_requires_explicit_takeover() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let agent = Arc::new(FakeAgent::new());
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
+    let session = SessionId::new("thr_a");
+    let first = ConversationRef::new(ChannelKind::Slack, "T:C");
+    let second = ConversationRef::new(ChannelKind::Slack, "T:D");
+    for chat in [&first, &second] {
+        state
+            .save_session_topic(chat, &session, "root")
+            .await
+            .unwrap();
+    }
+    let first = first.with_topic_root("root");
+    let second = second.with_topic_root("root");
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "claim",
+            first.clone(),
+            "owner",
+            "/history",
+        ))
+        .await
+        .unwrap();
+    let mut request = user_input_request("transfer", &serde_json::json!([]));
+    request.kind = InteractionKind::CommandApproval;
+    request.session_id = "thr_a".into();
+    request.title = "Approve transfer test".into();
+    request.available_decisions = vec!["accept".into(), "decline".into()];
+    engine
+        .handle_agent_event(AgentEvent::InteractionRequested(request))
+        .await
+        .unwrap();
+    let old_approval = channel.sent().last().unwrap().1.actions[0].token.clone();
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "conflict",
+            second.clone(),
+            "owner",
+            "private prompt",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        state.current_session(&first).await.unwrap(),
+        Some(session.clone())
+    );
+    let button = channel.sent().last().unwrap().1.actions[0].clone();
+    assert_eq!(button.label, "Take control");
+    assert!(
+        !agent
+            .calls()
+            .iter()
+            .any(|call| call.contains("private prompt"))
+    );
+    engine
+        .handle_inbound(InboundEnvelope::action(
+            "take",
+            second.clone(),
+            "owner",
+            button.token,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(state.current_session(&second).await.unwrap(), Some(session));
+    assert_eq!(state.current_session(&first).await.unwrap(), None);
+    assert!(!channel.sent().iter().any(|(chat, view)| chat == &first
+        && view.body == "This session was attached from another IM conversation."));
+    assert!(matches!(
+        engine
+            .handle_inbound(InboundEnvelope::action(
+                "old-approval",
+                first,
+                "owner",
+                old_approval
+            ))
+            .await,
+        Err(EngineError::InvalidAction)
+    ));
+    assert!(channel.sent().iter().any(|(chat, view)| chat == &second
+        && view.title.contains("Approve transfer test")
+        && !view.actions.is_empty()));
+}
+
+#[tokio::test]
+async fn background_approval_and_concurrent_pickers_share_one_session_topic() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let engine = Engine::new(
+        Arc::new(FakeAgent::new()),
+        state.clone(),
+        vec![channel.clone()],
+    );
+    let chat = ConversationRef::new(ChannelKind::Slack, "T:C");
+    let mut tokens = Vec::new();
+    for i in 0..2 {
+        engine
+            .handle_inbound(InboundEnvelope::text(
+                format!("picker-{i}"),
+                chat.clone(),
+                "owner",
+                "/sessions",
+            ))
+            .await
+            .unwrap();
+        tokens.push(channel.sent().last().unwrap().1.actions[0].token.clone());
+    }
+    let open = |i: usize| {
+        engine.handle_inbound(InboundEnvelope::action(
+            format!("open-{i}"),
+            chat.clone(),
+            "owner",
+            tokens[i].clone(),
+        ))
+    };
+    let request = InteractionRequest {
+        rpc_id: serde_json::json!("background-approval"),
+        method: "item/commandExecution/requestApproval".into(),
+        session_id: "thr_a".into(),
+        turn_id: "turn-1".into(),
+        item_id: None,
+        kind: InteractionKind::CommandApproval,
+        title: "Run command?".into(),
+        detail: "cargo test".into(),
+        available_decisions: vec!["accept".into(), "decline".into()],
+        payload: serde_json::json!({}),
+        auto_resolution_ms: None,
+    };
+    let (first, second, approval) = tokio::join!(
+        open(0),
+        open(1),
+        engine.handle_agent_event(AgentEvent::InteractionRequested(request))
+    );
+    first.unwrap();
+    second.unwrap();
+    approval.unwrap();
+    let sent = channel.sent();
+    assert_eq!(
+        sent.iter()
+            .filter(|(dest, v)| dest == &chat && v.body.contains("Topic reference:"))
+            .count(),
+        1
+    );
+    let root = state
+        .session_topic(&chat, &SessionId::new("thr_a"))
+        .await
+        .unwrap()
+        .unwrap();
+    let topic = chat.with_topic_root(&root);
+    let review = sent
+        .iter()
+        .filter(|(dest, _)| dest == &topic)
+        .flat_map(|(_, v)| &v.actions)
+        .find(|button| button.label == "Review request")
+        .expect("background approval should offer review inside its topic");
+    assert!(state.current_session(&topic).await.unwrap().is_none());
+    engine
+        .handle_inbound(InboundEnvelope::action(
+            "review",
+            topic.clone(),
+            "owner",
+            review.token.clone(),
+        ))
+        .await
+        .unwrap();
+    assert!(
+        channel.sent().iter().any(|(dest, v)| dest == &topic
+            && v.body.contains("cargo test")
+            && !v.actions.is_empty())
+    );
+}
+
+#[tokio::test]
+async fn restored_slack_thread_is_reused_and_legacy_chat_moves_on_first_output() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let agent = Arc::new(FakeAgent::new());
+    let parent = ConversationRef::new(ChannelKind::Slack, "T:C");
+    let legacy_thread = parent.with_topic_root("123.000001");
+    let a = SessionId::new("thr_a");
+    let b = SessionId::new("thr_b");
+    for (chat, session) in [(&legacy_thread, &a), (&parent, &b)] {
+        state.attach(chat, session).await.unwrap();
+        state.save_conversation_owner(chat, "owner").await.unwrap();
+    }
+    let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
+    engine.restore_bindings_deferred().await.unwrap();
+    assert_eq!(
+        state.session_topic(&parent, &a).await.unwrap().as_deref(),
+        Some("123.000001")
+    );
+    assert!(state.session_topic(&parent, &b).await.unwrap().is_none());
+    for session in [&a, &b] {
+        engine
+            .handle_agent_event(AgentEvent::TurnStarted {
+                session_id: session.to_string(),
+                turn_id: format!("turn-{session}"),
+            })
+            .await
+            .unwrap();
+        engine
+            .handle_agent_event(AgentEvent::AgentMessageDelta {
+                session_id: session.to_string(),
+                turn_id: format!("turn-{session}"),
+                item_id: "answer".into(),
+                delta: format!("Output from {session}"),
+            })
+            .await
+            .unwrap();
+    }
+    let root = state.session_topic(&parent, &b).await.unwrap().unwrap();
+    let b_topic = parent.with_topic_root(&root);
+    assert_ne!(b_topic, legacy_thread);
+    assert_eq!(state.current_session(&parent).await.unwrap(), None);
+    assert!(!channel.sent().iter().any(|(chat, view)| chat == &parent
+        && view.body == "This session was attached from another IM conversation."));
+    let views = state.list_turn_views().await.unwrap();
+    for (session, topic) in [(&a, &legacy_thread), (&b, &b_topic)] {
+        assert!(
+            views
+                .iter()
+                .any(|v| &v.session_id == session && &v.message.conversation == topic)
+        );
+    }
+    engine
+        .handle_inbound(InboundEnvelope::text("stop-b", b_topic, "owner", "/stop"))
+        .await
+        .unwrap();
+    assert!(agent.calls().contains(&"stop:thr_b:turn-thr_b".to_string()));
+    assert!(
+        !agent
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("stop:thr_a:"))
+    );
+}
+
+#[tokio::test]
+async fn session_topic_completes_and_replays_on_the_original_named_card() {
+    for (kind, chat_id) in [
+        (ChannelKind::Feishu, "oc_chat"),
+        (ChannelKind::Slack, "T:C"),
+    ] {
+        let parent = ConversationRef::new(kind, chat_id);
+        let topic = parent.with_topic_root("root");
+        let state = SqliteState::in_memory().await.unwrap();
+        let channel = Arc::new(FakeChannel {
+            topic_channel: Some(kind),
+            ..Default::default()
+        });
+        let engine = Engine::new(
+            Arc::new(FakeAgent::new()),
+            state.clone(),
+            vec![channel.clone()],
+        );
+        state
+            .save_session_topic(&parent, &SessionId::new("thr_a"), "root")
+            .await
+            .unwrap();
+        engine
+            .handle_inbound(InboundEnvelope::text(
+                "claim",
+                topic.clone(),
+                "owner",
+                "/history",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(channel.sent().last().unwrap().1.title, "Parser cleanup");
+        engine
+            .handle_agent_event(AgentEvent::AgentMessageDelta {
+                session_id: "thr_a".into(),
+                turn_id: "turn_one".into(),
+                item_id: "response".into(),
+                delta: "hello".into(),
+            })
+            .await
+            .unwrap();
+        let original = state
+            .list_turn_views()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|v| v.turn_id == "turn_one")
+            .unwrap()
+            .message;
+        assert_eq!(
+            channel.messages.lock().unwrap()[&original].title,
+            "Parser cleanup"
+        );
+        *channel.next_update_failures.lock().unwrap() = 1;
+        for _ in 0..2 {
+            engine
+                .handle_agent_event(AgentEvent::TurnCompleted {
+                    session_id: "thr_a".into(),
+                    turn_id: "turn_one".into(),
+                    status: TurnStatus::Completed,
+                    error: None,
+                })
+                .await
+                .unwrap();
+        }
+        let cards: Vec<_> = channel
+            .messages
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(message, v)| {
+                message.conversation == topic
+                    && v.subtitle
+                        .as_deref()
+                        .is_some_and(|s| s.starts_with("Turn turn_one"))
+            })
+            .map(|(message, _)| message.clone())
+            .collect();
+        assert_eq!(
+            cards.len(),
+            1,
+            "stream and completion must share one message in {kind}"
+        );
+        assert_eq!(cards[0], original);
+        let updates = channel.updated();
+        let (message, view) = updates.last().unwrap();
+        assert_eq!(message, &original);
+        assert_eq!(view.title, "Parser cleanup");
+        assert_eq!(view.status, agentix_core::ViewStatus::Success);
+        assert!(view.body.contains("hello"));
+    }
 }

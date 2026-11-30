@@ -1,5 +1,5 @@
 //! Inbound delivery and owner bootstrap. Socket ACKs run independently.
-use crate::{SlackAdapter, events, normalize_event, socket};
+use crate::{SlackAdapter, events, socket};
 use agentix_domain::{ChannelAdapter, ChannelError, InboundEnvelope, OutboundView};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -109,7 +109,12 @@ impl SlackAdapter {
                         continue;
                     }
                     let owners = self.owners.lock().await;
-                    let envelope = normalize_event(&event, team, bot, &owners);
+                    let topics = self.topics.lock().await;
+                    let envelope =
+                        events::normalize_with_topics(&event, team, bot, &owners, |topic| {
+                            topics.contains(topic)
+                        });
+                    drop(topics);
                     drop(owners);
                     if let Some(envelope) = envelope {
                         self.messages

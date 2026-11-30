@@ -254,9 +254,10 @@ impl Request {
             buffer.merge_summary(history, self.output);
         }
         buffer.set_status(self.status.clone());
+        let name = self.agent.session_display_name(&self.session);
         let mut view = live_turn_view(
-            self.agent.session_display_name(&self.session),
-            label,
+            name,
+            &format!("{name} · {label}"),
             &self.turn,
             &buffer,
             if self.draining {
@@ -359,6 +360,7 @@ impl Request {
         drop(actions);
         drop(cached_token);
         let button = ActionButton {
+            url: None,
             disabled: attached || consumed,
             label: if attached { "Attached" } else { "Attach" }.into(),
             token,
@@ -406,6 +408,48 @@ impl Request {
             .await;
     }
 
+    async fn destination(
+        &self,
+        recipient: &Recipient,
+    ) -> Result<ConversationRef, super::EngineError> {
+        if self.draining
+            || !recipient
+                .channel
+                .supports_session_topics(&recipient.conversation)
+        {
+            return Ok(recipient.conversation.clone());
+        }
+        let label = self.sessions.topic_title(&self.session).await;
+        self.sessions
+            .ensure_topic(
+                self.agent.as_ref(),
+                recipient.channel.as_ref(),
+                &recipient.conversation,
+                &self.session,
+                &label,
+            )
+            .await
+    }
+
+    async fn recipient_view(
+        &self,
+        recipient: &Recipient,
+        destination: &ConversationRef,
+        mut view: OutboundView,
+    ) -> (u64, OutboundView) {
+        if destination.topic_parts().is_some() {
+            view.title = self.sessions.topic_title(&self.session).await;
+        }
+        let epoch = if recipient.channel.supports_session_topics(destination) {
+            self.sessions.epoch(&recipient.conversation).await
+        } else {
+            let (epoch, button) = self.attachment_button(recipient).await;
+            view.actions.push(button);
+            epoch
+        };
+        (epoch, view)
+    }
+
     async fn publish_one(
         &self,
         recipient: &Recipient,
@@ -432,9 +476,21 @@ impl Request {
         if after_loading && message.is_none() {
             return None;
         }
-        let mut view = view.clone();
-        let (epoch, button) = self.attachment_button(recipient).await;
-        view.actions.push(button);
+        let destination = match self.destination(recipient).await {
+            Ok(chat) => chat,
+            Err(error) => {
+                tracing::warn!(%error, "could not deliver to session topic");
+                return None;
+            }
+        };
+        let original_view = view;
+        let (epoch, view) = self
+            .recipient_view(recipient, &destination, view.clone())
+            .await;
+        let still_current = || async {
+            self.valid(recipient).await
+                && self.sessions.epoch(&recipient.conversation).await == epoch
+        };
         let send = async {
             if let (Some(message), Some(revision)) = (message, revision) {
                 if self
@@ -442,12 +498,9 @@ impl Request {
                     .update_if(
                         recipient.channel.as_ref(),
                         revision,
-                        &recipient.conversation,
+                        &destination,
                         &view,
-                        || async {
-                            self.valid(recipient).await
-                                && self.sessions.epoch(&recipient.conversation).await == epoch
-                        },
+                        still_current,
                     )
                     .await?
                 {
@@ -457,13 +510,7 @@ impl Request {
                 }
             } else {
                 let message = agentix_domain::DeliveryAttempt::default()
-                    .run_if(
-                        recipient.channel.send(&recipient.conversation, &view),
-                        || async {
-                            self.valid(recipient).await
-                                && self.sessions.epoch(&recipient.conversation).await == epoch
-                        },
-                    )
+                    .run_if(recipient.channel.send(&destination, &view), still_current)
                     .await?;
                 let revision = self.writes.reserve(&message);
                 Ok(Some((message, revision)))
@@ -484,6 +531,18 @@ impl Request {
                 Some(card)
             }
             Ok(Ok(None)) => None,
+            Ok(Err(crate::ChannelError::TopicsUnsupported))
+                if message.is_none() && !self.draining && destination != recipient.conversation =>
+            {
+                if let Err(error) = self
+                    .sessions
+                    .record_flat_chat(&recipient.conversation)
+                    .await
+                {
+                    tracing::warn!(%error, "could not persist chat topic capability");
+                }
+                Box::pin(self.publish_one(recipient, original_view, None, false)).await
+            }
             Ok(Err(error)) => {
                 tracing::warn!(%error, "background completion delivery failed");
                 None
@@ -570,6 +629,9 @@ impl Engine {
         let owners = self.interactions.owners.lock().await.clone();
         let mut recipients = Vec::new();
         for (conversation, owner) in owners {
+            if draining.is_none() && conversation.topic_parts().is_some() {
+                continue;
+            }
             if draining.is_some_and(|target| target != &conversation)
                 || self
                     .turns

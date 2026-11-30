@@ -56,6 +56,8 @@ impl From<&UiAction> for ActionRoute {
                 session_id: session,
                 ..
             }
+            | UiAction::ReviewTopic(session)
+            | UiAction::CreateTopic { session, .. }
             | UiAction::Attach(session)
             | UiAction::AttachFromPicker {
                 session_id: session,
@@ -134,6 +136,7 @@ impl EngineDispatchSnapshot {
     }
 
     #[must_use]
+    #[allow(clippy::too_many_lines)] // Keep the resource reservations for each work type together.
     pub fn scope(&self, work: &EngineWork) -> DispatchScope<EngineResource> {
         let mut shared = Vec::new();
         let mut exclusive = Vec::new();
@@ -193,6 +196,9 @@ impl EngineDispatchSnapshot {
                 let current = self.bindings.current_session(&envelope.conversation);
                 if let Some(session) = current {
                     self.reserve_session(session, &mut shared, &mut exclusive);
+                } else if envelope.conversation.topic_parts().is_some() {
+                    // First input may claim a session currently controlled in another chat.
+                    return DispatchScope::Global;
                 }
                 // A reply may target a draining interaction after the user
                 // switches sessions. Reserve that target as well as the binding.

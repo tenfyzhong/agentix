@@ -34,6 +34,7 @@ pub struct SlackAdapter {
     command_sync: Option<SlackCommandSync>,
     command_affixes: CommandAffixes,
     owner_claimer: Option<Arc<dyn SlackOwnerClaimer>>,
+    topics: Arc<Mutex<std::collections::HashSet<ConversationRef>>>,
     owners: Arc<Mutex<Vec<String>>>,
     messages: MessageCenter,
     views: Arc<Mutex<cache::ViewCache>>,
@@ -55,6 +56,7 @@ impl SlackAdapter {
             ));
         }
         Ok(Self {
+            topics: Arc::default(),
             owner_claimer: None,
             command_sync: None,
             command_affixes: CommandAffixes::default(),
@@ -138,6 +140,145 @@ fn destination(conversation: &ConversationRef, body: &mut Value) -> Result<(), C
 
 #[async_trait]
 impl ChannelAdapter for SlackAdapter {
+    fn supports_session_topics(&self, _: &ConversationRef) -> bool {
+        true
+    }
+    async fn topic_link(&self, topic: &ConversationRef) -> Result<Option<String>, ChannelError> {
+        let Some((parent, root)) = topic.topic_parts() else {
+            return Ok(None);
+        };
+        let (_, channel) = parent
+            .conversation_id
+            .split_once(':')
+            .ok_or_else(|| ChannelError::InvalidPayload("invalid Slack chat".into()))?;
+        let result = self
+            .api
+            .call(
+                "chat.getPermalink",
+                &json!({"channel":channel,"message_ts":root}),
+            )
+            .await?;
+        let Some(permalink) = result["permalink"].as_str() else {
+            return Ok(None);
+        };
+        let mut link = Url::parse(permalink)
+            .map_err(|_| ChannelError::InvalidPayload("invalid Slack permalink".into()))?;
+        // A parent permalink locates the message in its channel. Include the
+        // thread coordinates so Slack opens it in the thread view.
+        let other_params = link
+            .query_pairs()
+            .filter(|(key, _)| key != "thread_ts" && key != "cid")
+            .map(|(key, value)| (key.into_owned(), value.into_owned()))
+            .collect::<Vec<_>>();
+        link.query_pairs_mut()
+            .clear()
+            .extend_pairs(other_params)
+            .append_pair("thread_ts", root)
+            .append_pair("cid", channel);
+        Ok(Some(link.into()))
+    }
+    async fn recover_topic_root(
+        &self,
+        parent: &ConversationRef,
+        receipt: &str,
+    ) -> Result<Option<String>, ChannelError> {
+        let (_, channel) = parent
+            .conversation_id
+            .split_once(':')
+            .ok_or_else(|| ChannelError::InvalidPayload("invalid Slack chat".into()))?;
+        let auth = self.api.call("auth.test", &json!({})).await?;
+        let user = auth["user_id"]
+            .as_str()
+            .ok_or_else(|| ChannelError::Transport("Slack omitted bot identity".into()))?;
+        let page = self
+            .api
+            .call(
+                "conversations.history",
+                &json!({"channel":channel,"limit":100}),
+            )
+            .await?;
+        Ok(page["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|m| m["user"] == user && m.to_string().contains(receipt))
+            .and_then(|m| m["ts"].as_str())
+            .map(str::to_owned))
+    }
+    async fn existing_topic_root(
+        &self,
+        parent: &ConversationRef,
+        root: &str,
+    ) -> Result<Option<OutboundView>, ChannelError> {
+        let Some((team, channel)) = parent.conversation_id.split_once(':') else {
+            return Err(ChannelError::InvalidPayload("invalid Slack chat".into()));
+        };
+        if parent.channel != ChannelKind::Slack
+            || team.is_empty()
+            || channel.is_empty()
+            || channel.contains(':')
+        {
+            return Err(ChannelError::InvalidPayload("invalid Slack chat".into()));
+        }
+        let auth = self.api.call("auth.test", &json!({})).await?;
+        if auth["team_id"] != team {
+            return Ok(None);
+        }
+        let user = auth["user_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| {
+                ChannelError::InvalidPayload("Slack auth.test omitted bot identity".into())
+            })?;
+        let page = self
+            .api
+            .call(
+                "conversations.history",
+                &json!({"channel":channel,"latest":root,"inclusive":true,"limit":1}),
+            )
+            .await?;
+        Ok(page["messages"].as_array().and_then(|messages| {
+            let message = messages.first()?;
+            if message["ts"] != root || message["thread_ts"].as_str().is_some_and(|ts| ts != root) {
+                return None;
+            }
+            let message_user = message["user"].as_str();
+            let bot_matches = match (auth["bot_id"].as_str(), message["bot_id"].as_str()) {
+                (Some(expected), Some(actual)) => {
+                    !expected.is_empty()
+                        && expected == actual
+                        && message_user.is_none_or(|author| author == user)
+                }
+                _ => message_user == Some(user),
+            };
+            if !bot_matches {
+                return None;
+            }
+            let [header, section] = message["blocks"].as_array()?.as_slice() else {
+                return None;
+            };
+            if header["type"] != "header"
+                || header["text"]["type"] != "plain_text"
+                || section["type"] != "section"
+                || section["text"]["type"] != "mrkdwn"
+            {
+                return None;
+            }
+            // Slack escaped these three characters in the original Markdown block.
+            let body = section["text"]["text"]
+                .as_str()?
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&amp;", "&");
+            OutboundView::from_session_topic_root(header["text"]["text"].as_str()?, &body)
+        }))
+    }
+    fn topic_root_title_matches(&self, rendered: &str, expected: &str) -> bool {
+        rendered == render::header_text(expected)
+    }
+    async fn register_session_topic(&self, topic: &ConversationRef) {
+        self.topics.lock().await.insert(topic.clone());
+    }
     async fn prepare_connection(&self) -> Result<(), ChannelError> {
         self.identity().await?;
         let response = self.api.call("apps.connections.open", &json!({})).await?;
@@ -151,6 +292,31 @@ impl ChannelAdapter for SlackAdapter {
 
     async fn replace_owners(&self, owners: &[String]) {
         *self.owners.lock().await = owners.to_vec();
+    }
+
+    async fn accepts_lifecycle_recipient(&self, owner_id: &str) -> bool {
+        self.owners
+            .lock()
+            .await
+            .iter()
+            .any(|owner| owner == owner_id)
+    }
+
+    async fn is_direct_chat(
+        &self,
+        conversation: &ConversationRef,
+        owner_id: Option<&str>,
+    ) -> Result<bool, ChannelError> {
+        let address = conversation.conversation_id.split_once(':');
+        let Some(owner) = owner_id.filter(|_| {
+            conversation.channel == ChannelKind::Slack
+                && address.is_some_and(|(team, channel)| {
+                    !team.is_empty() && events::is_direct_channel(channel)
+                })
+        }) else {
+            return Ok(false);
+        };
+        Ok(self.accepts_lifecycle_recipient(owner).await)
     }
 
     async fn identity(&self) -> Result<Option<String>, ChannelError> {

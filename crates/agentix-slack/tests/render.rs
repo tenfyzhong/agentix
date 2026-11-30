@@ -5,6 +5,7 @@ use agentix_slack::render_view;
 fn blocks_preserve_code_and_escape_mentions_and_offer_buttons() {
     let mut view = OutboundView::text("Title <&>", "**Bold**\n```rust\nlet x = 1;\n```\n<@U1>");
     view.actions.push(ActionButton {
+        url: None,
         disabled: false,
         label: "Choose".into(),
         token: "token".into(),
@@ -37,6 +38,7 @@ fn large_unicode_views_remain_within_slack_block_limits() {
 fn invalid_action_tokens_are_rejected_instead_of_silently_corrupted() {
     let mut view = OutboundView::text("Title", "Body");
     view.actions.push(ActionButton {
+        url: None,
         disabled: false,
         label: "Go".into(),
         token: "x".repeat(2001),
@@ -122,6 +124,7 @@ fn structured_entry_buttons_follow_descriptions_and_footer_comes_last() {
         ("ACTIVE", "filter", ActionStyle::Primary),
     ] {
         view.actions.push(ActionButton {
+            url: None,
             disabled: false,
             label: label.into(),
             token: token.into(),
@@ -149,6 +152,7 @@ fn section_layout_deduplicates_tokens_and_keeps_unplaced_actions_at_the_end() {
     let mut view = OutboundView::text("Jobs", "Fallback");
     for (token, disabled) in [("a", false), ("disabled", true), ("unplaced", false)] {
         view.actions.push(ActionButton {
+            url: None,
             disabled,
             label: token.into(),
             token: token.into(),
@@ -181,6 +185,7 @@ fn section_layout_reserves_space_for_every_footer_control() {
     for index in 0..8 {
         let token = format!("token-{index}");
         view.actions.push(ActionButton {
+            url: None,
             disabled: false,
             label: token.clone(),
             token: token.clone(),
@@ -210,6 +215,7 @@ fn excessive_sections_keep_the_flat_fallback_and_all_controls() {
         })
         .collect();
     view.actions.push(ActionButton {
+        url: None,
         disabled: false,
         label: "Job".into(),
         token: "job".into(),
@@ -227,4 +233,19 @@ fn excessive_sections_keep_the_flat_fallback_and_all_controls() {
         payload["blocks"].as_array().unwrap().last().unwrap()["elements"][0]["value"],
         "job"
     );
+}
+
+#[test]
+fn topic_navigation_uses_a_native_slack_url_button() {
+    let url = "https://workspace.slack.com/archives/C1/p1000001?thread_ts=1.000001&cid=C1";
+    let view: OutboundView = serde_json::from_value(serde_json::json!({
+        "title":"Sessions", "body":"Choose a session.", "status":"info",
+        "actions":[{"label":"Open topic","token":"topic","style":"primary","url":url}],
+        "sections":[{"title":"Session","body":"Active","collapsible":false,"action_tokens":["topic"]}]
+    }))
+    .unwrap();
+    let payload = render_view(&view).unwrap();
+    let button = &payload["blocks"].as_array().unwrap().last().unwrap()["elements"][0];
+    assert_eq!(button["url"], url);
+    assert!(button.get("value").is_none());
 }

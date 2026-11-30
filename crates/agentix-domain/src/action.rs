@@ -86,14 +86,15 @@ impl<T> ActionRegistry<T> {
             .map(|(token, action)| (token.as_str(), &action.value))
     }
 
-    pub fn consume(
-        &mut self,
+    /// Check action scope without consuming a token needed for a retryable edit.
+    pub fn authorized(
+        &self,
         token: &str,
         conversation: &ConversationRef,
         owner_id: &str,
         connection_generation: u64,
         binding_epoch: u64,
-    ) -> Result<T, ActionTokenError> {
+    ) -> Result<&T, ActionTokenError> {
         let registered = self.actions.get(token).ok_or(ActionTokenError::Unknown)?;
         if &registered.scope.conversation != conversation || registered.scope.owner_id != owner_id {
             return Err(ActionTokenError::RouteMismatch);
@@ -104,14 +105,34 @@ impl<T> ActionRegistry<T> {
         if registered.scope.binding_epoch != binding_epoch {
             return Err(ActionTokenError::StaleBinding);
         }
-        let group_id = registered.scope.group_id.clone();
-        let value = self
+        Ok(&registered.value)
+    }
+
+    pub fn remove(&mut self, token: &str) {
+        self.actions.remove(token);
+    }
+
+    pub fn consume(
+        &mut self,
+        token: &str,
+        conversation: &ConversationRef,
+        owner_id: &str,
+        connection_generation: u64,
+        binding_epoch: u64,
+    ) -> Result<T, ActionTokenError> {
+        self.authorized(
+            token,
+            conversation,
+            owner_id,
+            connection_generation,
+            binding_epoch,
+        )?;
+        let registered = self
             .actions
             .remove(token)
-            .map(|registered| registered.value)
             .ok_or(ActionTokenError::Unknown)?;
-        self.revoke_group(&group_id);
-        Ok(value)
+        self.revoke_group(&registered.scope.group_id);
+        Ok(registered.value)
     }
 
     pub fn revoke_group(&mut self, group_id: &str) {

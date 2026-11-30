@@ -3,6 +3,7 @@ use crate::bridge::{Connection, Reader, Writer, read_frame};
 use crate::{BridgeKind, wire};
 use agentix_domain::{AgentError, AgentEvent, SessionId, SessionStatus};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,22 +15,73 @@ struct Backend {
     root: PathBuf,
     events: broadcast::Sender<AgentEvent>,
 }
+type RegistrationKey = (String, SessionId);
+
+enum Lifecycle {
+    Exited { instance: Option<String> },
+    ResumePublished,
+}
+
+#[derive(Default)]
+struct Registrations {
+    connections: HashMap<RegistrationKey, Arc<Connection>>,
+    lifecycle: HashMap<RegistrationKey, Lifecycle>,
+}
+
+impl Registrations {
+    fn mark_resumed(&mut self, key: &RegistrationKey, instance: &str) -> bool {
+        let Some(lifecycle @ Lifecycle::Exited { .. }) = self.lifecycle.get_mut(key) else {
+            return false;
+        };
+        if matches!(lifecycle, Lifecycle::Exited { instance: Some(exited) } if exited == instance) {
+            return false;
+        }
+        *lifecycle = Lifecycle::ResumePublished;
+        true
+    }
+}
+
 pub(super) struct State {
     multiplexer: Option<agentix_domain::MultiplexerKind>,
-    registrations: Mutex<std::collections::HashMap<(String, SessionId), Arc<Connection>>>,
+    registrations: Mutex<Registrations>,
     pending_registrations: std::sync::Mutex<std::collections::HashSet<(String, SessionId)>>,
     closed: AtomicBool,
     backends: std::sync::Mutex<std::collections::HashMap<String, Backend>>,
 }
 impl State {
+    pub(super) async fn record_session_exit(
+        &self,
+        agent: &str,
+        session: &str,
+        instance: &str,
+    ) -> bool {
+        let key = (agent.to_owned(), SessionId::new(session));
+        let mut entries = self.registrations.lock().await;
+        if entries
+            .connections
+            .get(&key)
+            .is_some_and(|connection| connection.instance == instance)
+        {
+            entries.lifecycle.insert(
+                key,
+                Lifecycle::Exited {
+                    instance: Some(instance.to_owned()),
+                },
+            );
+            return true;
+        }
+        false
+    }
+
     pub(super) async fn disconnected(&self, agent: &str, session: &SessionId, instance: &str) {
         let mut entries = self.registrations.lock().await;
         let key = (agent.to_owned(), session.clone());
         if entries
+            .connections
             .get(&key)
             .is_some_and(|connection| connection.instance == instance)
         {
-            let connection = entries.remove(&key).unwrap();
+            let connection = entries.connections.remove(&key).unwrap();
             connection.online.store(false, Ordering::Release);
             if let Some(backend) = self.backends.lock().unwrap().get(agent) {
                 let _ = backend.events.send(AgentEvent::SessionStatusChanged {
@@ -104,7 +156,7 @@ impl BridgeHub {
     }
     pub async fn shutdown(&self) {
         self.state.closed.store(true, Ordering::Release);
-        let connections: Vec<_> = self.state.registrations.lock().await.drain().collect();
+        let connections = std::mem::take(&mut self.state.registrations.lock().await.connections);
         for ((agent, session), connection) in connections {
             connection.shutdown().await;
             if let Some(backend) = self.state.backends.lock().unwrap().get(&agent) {
@@ -132,6 +184,27 @@ impl BridgeHub {
             .events
             .clone()
     }
+    pub(super) async fn restore_exited_session(&self, flavor: BridgeKind, session: &SessionId) {
+        let key = (flavor.as_str().to_owned(), session.clone());
+        let mut entries = self.state.registrations.lock().await;
+        entries
+            .lifecycle
+            .entry(key.clone())
+            .or_insert(Lifecycle::Exited { instance: None });
+        let live = entries
+            .connections
+            .get(&key)
+            .filter(|connection| connection.online.load(Ordering::Acquire))
+            .cloned();
+        if let Some(connection) = live
+            && entries.mark_resumed(&key, &connection.instance)
+        {
+            let _ = self.events(flavor).send(AgentEvent::SessionResumed {
+                session_id: session.to_string(),
+            });
+        }
+    }
+
     pub(super) async fn connection(
         &self,
         flavor: BridgeKind,
@@ -141,6 +214,7 @@ impl BridgeHub {
             .registrations
             .lock()
             .await
+            .connections
             .get(&(flavor.as_str().into(), session.clone()))
             .filter(|connection| connection.online.load(Ordering::Acquire))
             .cloned()
@@ -150,6 +224,7 @@ impl BridgeHub {
             .registrations
             .lock()
             .await
+            .connections
             .iter()
             .filter(|((agent, _), connection)| {
                 agent == flavor.as_str() && connection.online.load(Ordering::Acquire)
@@ -222,6 +297,7 @@ async fn inspect(state: &State, frame: &Value, writer: &mut Writer) -> Result<()
         .registrations
         .lock()
         .await
+        .connections
         .iter()
         .filter(|((backend, _), connection)| {
             configured && backend == agent && connection.online.load(Ordering::Acquire)
@@ -294,7 +370,7 @@ async fn accept(
         if state.closed.load(Ordering::Acquire) {
             return Err(unavailable("Agentix is shutting down"));
         }
-        if entries.contains_key(&key) {
+        if entries.connections.contains_key(&key) {
             return Err(unavailable("another live instance owns this session"));
         }
     }
@@ -309,6 +385,7 @@ async fn accept(
     if state.closed.load(Ordering::Acquire) {
         return Err(unavailable("Agentix is shutting down"));
     }
+    let resumed = entries.mark_resumed(&key, &record.instance);
     let connection = Connection::new(
         &record,
         reader,
@@ -316,7 +393,16 @@ async fn accept(
         events.clone(),
         Arc::downgrade(&state),
     );
-    entries.insert(key, connection);
+    entries.connections.insert(key, connection);
+    publish_registration_events(&events, record, resumed);
+    Ok(())
+}
+
+fn publish_registration_events(
+    events: &broadcast::Sender<AgentEvent>,
+    record: wire::Registration,
+    resumed: bool,
+) {
     if let (Some(previous), Some(client)) = (record.previous_session_id, record.client_id)
         && previous != record.session_id
     {
@@ -330,10 +416,19 @@ async fn accept(
             client_id: client,
         });
     }
-    let _ = events.send(AgentEvent::SessionResumed {
-        session_id: record.session_id,
-    });
-    Ok(())
+    if let Some(event) = crate::protocol::session_title_event(&record.snapshot.session) {
+        let _ = events.send(event);
+    }
+    let event = if resumed {
+        AgentEvent::SessionResumed {
+            session_id: record.session_id,
+        }
+    } else {
+        AgentEvent::SessionAvailable {
+            session_id: record.session_id,
+        }
+    };
+    let _ = events.send(event);
 }
 
 #[cfg(test)]
@@ -354,6 +449,121 @@ mod tests {
                 "snapshot": snapshot
             }
         })
+    }
+
+    #[tokio::test]
+    async fn transport_reconnect_and_actual_session_resume_emit_distinct_events() {
+        async fn next_event(events: &mut broadcast::Receiver<AgentEvent>) -> AgentEvent {
+            tokio::time::timeout(Duration::from_secs(1), events.recv())
+                .await
+                .expect("expected a bridge event")
+                .unwrap()
+        }
+
+        let hub = BridgeHub::new();
+        hub.configure(BridgeKind::Pi, Path::new("/tmp"));
+        let mut events = hub.events(BridgeKind::Pi).subscribe();
+        let frame = registration("native");
+        let available = AgentEvent::SessionAvailable {
+            session_id: "native".into(),
+        };
+        let offline = AgentEvent::SessionStatusChanged {
+            session_id: "native".into(),
+            status: SessionStatus::Offline,
+        };
+
+        let (stream, peer) = tokio::io::duplex(4096);
+        hub.accept(frame.clone(), stream).await.unwrap();
+        assert!(matches!(
+            next_event(&mut events).await,
+            AgentEvent::SessionTitleChanged { .. }
+        ));
+        assert_eq!(next_event(&mut events).await, available);
+        drop(peer);
+        assert_eq!(next_event(&mut events).await, offline);
+
+        let (stream, mut peer) = tokio::io::duplex(4096);
+        hub.accept(frame.clone(), stream).await.unwrap();
+        assert!(matches!(
+            next_event(&mut events).await,
+            AgentEvent::SessionTitleChanged { .. }
+        ));
+        assert_eq!(next_event(&mut events).await, available);
+        let exit_frame = json!({
+            "instance": frame["params"]["instance"],
+            "seq": frame["params"]["snapshot"]["seq"].as_u64().unwrap() + 1,
+            "event": {"SessionExited": {"session_id": "native"}},
+        });
+        peer.write_all(format!("{exit_frame}\n").as_bytes())
+            .await
+            .unwrap();
+        assert_eq!(
+            next_event(&mut events).await,
+            AgentEvent::SessionExited {
+                session_id: "native".into(),
+            }
+        );
+        drop(peer);
+        assert_eq!(next_event(&mut events).await, offline);
+
+        let (stream, peer) = tokio::io::duplex(4096);
+        hub.accept(frame.clone(), stream).await.unwrap();
+        assert!(matches!(
+            next_event(&mut events).await,
+            AgentEvent::SessionTitleChanged { .. }
+        ));
+        assert_eq!(next_event(&mut events).await, available);
+        drop(peer);
+        assert_eq!(next_event(&mut events).await, offline);
+
+        let mut resumed = frame;
+        resumed["params"]["instance"] = json!("new-instance");
+        resumed["params"]["snapshot"]["instance"] = json!("new-instance");
+        let (stream, _peer) = tokio::io::duplex(4096);
+        hub.accept(resumed, stream).await.unwrap();
+        assert!(matches!(
+            next_event(&mut events).await,
+            AgentEvent::SessionTitleChanged { .. }
+        ));
+        assert_eq!(
+            next_event(&mut events).await,
+            AgentEvent::SessionResumed {
+                session_id: "native".into(),
+            }
+        );
+        hub.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn restored_exit_is_reported_once_on_both_sides_of_registration() {
+        use crate::BridgeAdapter;
+        use agentix_domain::AgentAdapter;
+
+        for watch_first in [false, true] {
+            let hub = Arc::new(BridgeHub::new());
+            let bridge = BridgeAdapter::new(BridgeKind::Pi, hub.clone(), Path::new("/tmp"));
+            let session = SessionId::new("native");
+            let mut events = bridge.subscribe();
+            let (stream, _peer) = tokio::io::duplex(4096);
+            if watch_first {
+                bridge.watch_session_lifecycle(&session, true).await;
+                assert!(events.is_empty());
+            }
+            hub.accept(registration("native"), stream).await.unwrap();
+            if !watch_first {
+                while events.try_recv().is_ok() {}
+                bridge.watch_session_lifecycle(&session, true).await;
+            }
+            assert_eq!(
+                std::iter::from_fn(|| events.try_recv().ok())
+                    .filter(|event| matches!(event, AgentEvent::SessionResumed { .. }))
+                    .count(),
+                1
+            );
+            bridge.watch_session_lifecycle(&session, true).await;
+            assert!(events.is_empty());
+            hub.shutdown().await;
+        }
     }
 
     #[tokio::test]

@@ -114,10 +114,41 @@ pub struct ConversationRef {
 
 impl ConversationRef {
     #[must_use]
+    pub fn with_topic_root(&self, root: &str) -> Self {
+        Self::new(self.channel, format!("{}:{root}", self.conversation_id))
+    }
+
+    #[must_use]
+    pub fn topic_parts(&self) -> Option<(Self, &str)> {
+        let (parent, root) = self.conversation_id.rsplit_once(':')?;
+        let valid_parent = match self.channel {
+            ChannelKind::Slack => parent.split_once(':').is_some(),
+            ChannelKind::Feishu => !parent.contains(':'),
+            ChannelKind::Telegram => false,
+        };
+        (valid_parent && !root.is_empty()).then(|| (Self::new(self.channel, parent), root))
+    }
+
+    #[must_use]
     pub fn new(channel: ChannelKind, conversation_id: impl Into<String>) -> Self {
         Self {
             channel,
             conversation_id: conversation_id.into(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod topic_tests {
+    use super::*;
+
+    #[test]
+    fn topic_addresses_round_trip_platform_parent_and_root() {
+        for (kind, id) in [(ChannelKind::Slack, "T:C"), (ChannelKind::Feishu, "oc_1")] {
+            let parent = ConversationRef::new(kind, id);
+            let topic = parent.with_topic_root("root");
+            assert_eq!(topic.topic_parts(), Some((parent.clone(), "root")));
+            assert_eq!(parent.topic_parts(), None);
         }
     }
 }

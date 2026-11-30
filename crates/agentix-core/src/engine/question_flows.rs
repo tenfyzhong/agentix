@@ -33,16 +33,63 @@ impl Engine {
             return Ok(());
         }
         let recipients = self.interactions.owners.lock().await.clone();
-        let label = self.session_label(&session).await;
         for (conversation, owner) in recipients {
+            if conversation.topic_parts().is_some() {
+                continue;
+            }
+            let parent = conversation.clone();
+            let conversation = if self.topic_mode(&conversation) {
+                self.sessions
+                    .ensure_topic(
+                        self.agent.as_ref(),
+                        self.channel(conversation.channel)?.as_ref(),
+                        &conversation,
+                        &session,
+                        &self.sessions.topic_title(&session).await,
+                    )
+                    .await?
+            } else {
+                conversation
+            };
             let mut view = OutboundView::text(
-                format!("{} · {label}", self.agent.session_display_name(&session)),
+                self.session_card_title(&conversation, &session).await,
                 "This session is waiting for your answer. Attach to view and answer the question.",
             );
             view.status = ViewStatus::Waiting;
-            view.actions
-                .push(self.attach_action(&conversation, &owner, &session).await);
-            let message = self.send_view(&conversation, &view).await?;
+            let action = if self.topic_mode(&conversation) {
+                view.body = format!("{} · Open this request to respond.", request.title);
+                let token = self
+                    .issue_action(
+                        &conversation,
+                        &owner,
+                        &uuid::Uuid::new_v4().to_string(),
+                        super::UiAction::ReviewTopic(session.clone()),
+                    )
+                    .await;
+                crate::ActionButton {
+                    url: None,
+                    token,
+                    label: "Review request".into(),
+                    style: crate::ActionStyle::Primary,
+                    disabled: false,
+                }
+            } else {
+                self.attach_action(&conversation, &owner, &session).await
+            };
+            view.actions.push(action);
+            let message = match self.send_view(&conversation, &view).await {
+                Ok(message) => message,
+                Err(EngineError::Channel(crate::ChannelError::TopicsUnsupported)) => {
+                    view.title = self.session_card_title(&parent, &session).await;
+                    view.body = format!("{} · Attach to respond.", request.title);
+                    view.actions = vec![self.attach_action(&parent, &owner, &session).await];
+                    self.send_view(&parent, &view).await?
+                }
+                Err(error) => {
+                    tracing::warn!(%error, ?conversation, "could not deliver the pending request");
+                    continue;
+                }
+            };
             if let Some(question) = self
                 .interactions
                 .questions
@@ -77,6 +124,7 @@ impl Engine {
             if let Some(existing) = existing {
                 if existing.message.conversation == *conversation
                     && !existing.view.actions.is_empty()
+                    && request.kind == crate::InteractionKind::UserInput
                 {
                     // Reissue controls after attach because its binding epoch changed.
                     self.revoke_action_group(&existing.action_group).await;

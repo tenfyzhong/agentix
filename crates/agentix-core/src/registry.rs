@@ -173,6 +173,13 @@ impl AgentAdapter for AgentRegistry {
     fn subscribe(&self) -> broadcast::Receiver<AgentEvent> {
         self.events.subscribe()
     }
+    async fn watch_session_lifecycle(&self, session: &SessionId, exited: bool) {
+        if let Ok((key, agent)) = self.target(session) {
+            agent
+                .watch_session_lifecycle(key.native_id.adapter_id(), exited)
+                .await;
+        }
+    }
     fn queued_prompts(&self) -> Option<&dyn QueuedPromptPort> {
         Some(self)
     }
@@ -231,6 +238,14 @@ impl AgentAdapter for AgentRegistry {
             self.target(&key.encode())?;
             return Ok(key.encode());
         }
+        self.lookup_native_session(session)
+            .await?
+            .ok_or_else(|| AgentError::Rejected("unknown session".into()))
+    }
+    async fn lookup_native_session(
+        &self,
+        session: &SessionId,
+    ) -> Result<Option<SessionId>, AgentError> {
         let mut found = None;
         for (&kind, agent) in &self.agents {
             let mut cursor = None;
@@ -251,7 +266,7 @@ impl AgentAdapter for AgentRegistry {
                 }
             }
         }
-        found.ok_or_else(|| AgentError::Rejected("unknown session".into()))
+        Ok(found)
     }
     async fn list_sessions(
         &self,
@@ -648,9 +663,19 @@ fn spawn_backend(
                     if let Ok(page) = agent.list_sessions(None, u32::MAX).await {
                         for session in page.sessions {
                             known.lock().unwrap().insert(session.id.clone().into());
-                            let _ = events.send(AgentEvent::SessionResumed {
-                                session_id: SessionRef::new(kind, session.id).encode().to_string(),
-                            });
+                            let session_id = SessionRef::new(kind, session.id).encode().to_string();
+                            if let Some(title) = session
+                                .name
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|title| !title.is_empty())
+                            {
+                                let _ = events.send(AgentEvent::SessionTitleChanged {
+                                    session_id: session_id.clone(),
+                                    title: title.to_owned(),
+                                });
+                            }
+                            let _ = events.send(AgentEvent::SessionAvailable { session_id });
                         }
                     }
                 }

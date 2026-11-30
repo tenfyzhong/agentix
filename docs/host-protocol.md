@@ -129,6 +129,8 @@ An event has no RPC ID:
 
 `seq` increases by one per emitted event, beginning after the registration snapshot's sequence. Duplicate/older sequences and foreign instances are ignored. A gap, malformed payload, or foreign session invalidates the connection. Reconnect establishes a fresh metadata baseline; history reconciles missed output. The service also reconciles active bindings if its internal event broadcast lags, invalidating stale interactive actions first.
 
+The host emits `SessionExited` when the native session ends. Routine bridge reconnects restore session availability. A registration for the same session after a confirmed exit can also signal a session resume.
+
 Only signal completion after the host settles. Pi uses `agent_settled`; OMP intermediate `agent_end` events with `willContinue=true` or `isTerminal=false` do not finish a turn. Tool and text events may precede the response to a prompt request.
 
 Delivery state belongs to the extension's original native session. The Pi/OMP implementation appends `agentix.bridge` custom entries containing incremental queue mutations, pause/in-flight state, receipts, and turn association. It can replay older full checkpoints followed by incremental records. Append must succeed before acknowledging a delivery or emitting its start. A failed append leaves queue ownership and receipts unchanged; native storage controls the physical durability guarantee.

@@ -19,7 +19,7 @@ impl ClientRegistry {
         let key = id.to_string();
         remember_resolution(&mut state, key.clone());
         if let Some(question) = state.questions.remove(&key) {
-            publish(&mut state, resolved(&question.request));
+            state.publish(resolved(&question.request));
         }
         drop(state);
         self.changed
@@ -127,7 +127,7 @@ impl ClientRegistry {
             if count > 0 && question.answered.len() == count {
                 let question = state.questions.remove(&key).unwrap();
                 remember_resolution(&mut state, key);
-                publish(&mut state, resolved(&question.request));
+                state.publish(resolved(&question.request));
                 changed = true;
             }
         }
@@ -191,7 +191,7 @@ impl ClientRegistry {
             }
             _ => return,
         };
-        publish(&mut state, event);
+        state.publish(event);
         drop(state);
         self.changed
             .send_modify(|version| *version = version.wrapping_add(1));
@@ -216,7 +216,7 @@ impl ClientRegistry {
         }
         let question = state.questions.remove(&key).unwrap();
         remember_resolution(&mut state, key);
-        publish(&mut state, resolved(&question.request));
+        state.publish(resolved(&question.request));
         drop(state);
         self.changed
             .send_modify(|version| *version = version.wrapping_add(1));
@@ -286,14 +286,6 @@ fn resolved(request: &agentix_domain::InteractionRequest) -> AgentEvent {
             .rpc_id
             .as_str()
             .map_or_else(|| request.rpc_id.to_string(), str::to_owned),
-    }
-}
-
-fn publish(state: &mut State, event: AgentEvent) {
-    state.sequence += 1;
-    state.lifecycle.push_back((state.sequence, event));
-    while state.lifecycle.len() > 1024 {
-        state.lifecycle.pop_front();
     }
 }
 

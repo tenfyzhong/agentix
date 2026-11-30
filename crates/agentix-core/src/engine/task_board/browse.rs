@@ -245,6 +245,7 @@ impl TaskBoardView<'_> {
                 .await;
             view.sections[index].action_tokens.push(token.clone());
             view.actions.push(ActionButton {
+                url: None,
                 disabled: false,
                 label: short(&label),
                 token,
@@ -274,6 +275,7 @@ impl TaskBoardView<'_> {
             .await;
         view.sections[index].action_tokens.push(token.clone());
         view.actions.push(ActionButton {
+            url: None,
             disabled: false,
             label: short(&label),
             token,
@@ -346,7 +348,17 @@ impl TaskBoardView<'_> {
         self.tasks_service()?;
         let session = self.ui.sessions().current(conversation).await;
         if session.is_none() {
-            self.ui.send_view(conversation, &OutboundView::text("Task board", "Attach a session first with /sessions or /attach <thread-id>. Use /dashboard to browse projects.")).await?;
+            let guidance = match conversation.channel {
+                crate::ChannelKind::Telegram => {
+                    "Attach a session first with /sessions or /attach <thread-id>. Use /dashboard to browse projects."
+                }
+                crate::ChannelKind::Feishu | crate::ChannelKind::Slack => {
+                    "Reply in a session topic to connect to it. Use /sessions in the main chat to choose a session or /dashboard to browse projects."
+                }
+            };
+            self.ui
+                .send_view(conversation, &OutboundView::text("Task board", guidance))
+                .await?;
         }
         Ok(session)
     }

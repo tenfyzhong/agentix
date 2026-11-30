@@ -16,6 +16,7 @@ fn accepts_owner_dms_and_mentions_with_thread_isolation() {
     );
     let input = normalize_event(&dm, "T1", "BOT", &["U1".into()]).unwrap();
     assert_eq!(input.owner_id, "U1");
+    assert!(input.direct_chat);
     assert_eq!(input.conversation.channel.to_string(), "slack");
     assert_eq!(input.conversation.conversation_id, "T1:D1");
     assert_eq!(input.event_id, "T1:1.000001:D1");
@@ -25,6 +26,7 @@ fn accepts_owner_dms_and_mentions_with_thread_isolation() {
     );
     let input = normalize_event(&mention, "T1", "BOT", &["U1".into()]).unwrap();
     assert_eq!(input.conversation.conversation_id, "T1:C1:1.000001");
+    assert!(!input.direct_chat);
     assert_eq!(input.payload, InboundPayload::Text("/sessions".into()));
 }
 
@@ -51,6 +53,7 @@ fn edited_requirement_uses_original_message_identity_and_microsecond_version() {
         json!({"type":"message","subtype":"message_changed","channel":"D1","channel_type":"im","message":{"user":"U1","text":"/issue new edited &amp; kept","ts":"1.000001","edited":{"ts":"2.000002"}}}),
     );
     let input = normalize_event(&edited, "T1", "BOT", &["U1".into()]).unwrap();
+    assert!(input.direct_chat);
     assert_eq!(
         input.payload,
         InboundPayload::TextEdited {
@@ -126,12 +129,9 @@ fn native_slash_commands_translate_to_unified_commands_without_arguments() {
     ] {
         let envelope = json!({"type":"slash_commands","envelope_id":"native","payload":{
             "team_id":"T1","user_id":"U1","channel_id":"D1","command":command,"text":text}});
-        assert_eq!(
-            normalize_event(&envelope, "T1", "BOT", &["U1".into()])
-                .unwrap()
-                .payload,
-            InboundPayload::Text(expected.into())
-        );
+        let input = normalize_event(&envelope, "T1", "BOT", &["U1".into()]).unwrap();
+        assert!(input.direct_chat);
+        assert_eq!(input.payload, InboundPayload::Text(expected.into()));
         assert!(normalize_event(&envelope, "T2", "BOT", &["U1".into()]).is_none());
         assert!(normalize_event(&envelope, "T1", "BOT", &["U2".into()]).is_none());
     }

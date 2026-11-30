@@ -1,7 +1,7 @@
 //! Bounded Engine admission and owned workers. No remote I/O runs on admission.
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, Weak},
     time::Duration,
 };
 
@@ -92,6 +92,8 @@ pub async fn run_engine_loop_with_config(
     let (mut inbound_open, mut events_open) = (true, true);
     let mut configuration_open = true;
     let mut recover_pending = false;
+    let mut watched_engine = Weak::new();
+    let mut topic_watches = None;
     loop {
         let engine = snapshots.borrow_and_update().clone();
         let next_agent = engine.agent_adapter();
@@ -109,6 +111,16 @@ pub async fn run_engine_loop_with_config(
         }
         if shutdown.is_cancelled() {
             break;
+        }
+        if !std::ptr::eq(watched_engine.as_ptr(), Arc::as_ptr(&engine)) {
+            watched_engine = Arc::downgrade(&engine);
+            // Subscribe first: a restored watch can immediately emit a genuine resume.
+            let engine = engine.clone();
+            topic_watches = Some(AbortOnDropHandle::new(tokio::spawn(async move {
+                if let Err(error) = engine.watch_saved_topic_lifecycles().await {
+                    tracing::warn!(%error, "failed to restore session topic lifecycle watches");
+                }
+            })));
         }
         pool.start_ready(&engine, &shutdown).await;
         if !inbound_open && !events_open && pool.queue.is_empty() {
@@ -165,6 +177,7 @@ pub async fn run_engine_loop_with_config(
             }
         }
     }
+    drop(topic_watches);
     let engine = snapshots.borrow().clone();
     let stage_started = std::time::Instant::now();
     engine.cancel_input_recovery();
@@ -252,7 +265,8 @@ async fn notify_shutdown(
                 break;
             };
             match completed {
-                Ok(Ok(())) => notified += 1,
+                Ok(Ok(true)) => notified += 1,
+                Ok(Ok(false)) => {}
                 Ok(Err(error)) => {
                     tracing::warn!(%error, "failed to notify IM conversation during shutdown");
                 }

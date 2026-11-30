@@ -101,6 +101,26 @@ async fn job_review_requires_human_approval_and_preserves_rejected_work() {
     assert!(events.iter().any(
         |e| e.event_type == "job.rejected" && e.payload["review_reason"] == "Acceptance failed"
     ));
+    for (kind, previous, status) in [
+        ("task.done", "IN_PROGRESS", "DONE"),
+        ("job.pending_review", "ACTIVE", "PENDING_REVIEW"),
+        ("job.rejected", "PENDING_REVIEW", "ACTIVE"),
+        ("job.completed", "PENDING_REVIEW", "COMPLETED"),
+    ] {
+        let event = events
+            .iter()
+            .find(|event| event.event_type == kind)
+            .unwrap();
+        assert_eq!(event.payload["previous_status"], previous, "{kind}");
+        assert_eq!(event.payload["status"], status, "{kind}");
+    }
+    for kind in ["job.create", "task.add", "task.update"] {
+        let event = events
+            .iter()
+            .find(|event| event.event_type == kind)
+            .unwrap();
+        assert!(event.payload.get("previous_status").is_none(), "{kind}");
+    }
 }
 
 #[tokio::test]

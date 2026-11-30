@@ -137,31 +137,47 @@ impl TaskBoardView<'_> {
         conversation: &ConversationRef,
         owner: &str,
         view: &mut OutboundView,
-        id: &str,
+        event: &agentix_task::TaskEvent,
     ) -> Result<(), EngineError> {
+        let issue_event = event.event_type == "issue.pending_review";
+        let id_field = if issue_event { "id" } else { "issue_id" };
+        let Some(id) = event.payload[id_field].as_str() else {
+            return Ok(());
+        };
         let item = match self.tasks_service()?.store().issue_record(id).await {
             Ok(item) => item,
             Err(failure) if failure.to_string().starts_with("not_found:") => return Ok(()),
             Err(failure) => return Err(error(failure)),
         };
-        view.body.push_str(&format!("\n\n**Issue:** {} (`{}`)\nIssue remains {}. Job review and Issue acceptance are separate.",escape(&item.title),item.id,issue_status_label(item.status)));
-        self.add_action_section(
-            conversation,
-            owner,
-            view,
-            "Issue",
-            vec![(
-                "Open Issue".into(),
-                TaskBrowse::Issue {
+        if !issue_event {
+            view.body.push_str(&format!(
+                "\n\n**Issue:** {} (`{}`)\nIssue remains {}. Job review and Issue acceptance are separate.",
+                escape(&item.title),
+                item.id,
+                issue_status_label(item.status)
+            ));
+        }
+        let token = self
+            .ui
+            .issue_action(
+                conversation,
+                owner,
+                &format!("task-browse:{}", uuid::Uuid::new_v4()),
+                UiAction::TaskBrowse(TaskBrowse::Issue {
                     id: item.id.clone(),
                     status: None,
                     milestone: None,
                     page: 0,
-                },
-                ActionStyle::Primary,
-            )],
-        )
-        .await;
+                }),
+            )
+            .await;
+        view.actions.push(ActionButton {
+            label: "Open Issue".into(),
+            token,
+            style: ActionStyle::Primary,
+            disabled: false,
+            url: None,
+        });
         if item.archived_at.is_none() && item.status == IssueStatus::PendingReview {
             self.add_issue_action(
                 conversation,
@@ -791,6 +807,7 @@ impl TaskBoardView<'_> {
             )
             .await;
         view.actions.push(ActionButton {
+            url: None,
             disabled: false,
             label: label.into(),
             token,

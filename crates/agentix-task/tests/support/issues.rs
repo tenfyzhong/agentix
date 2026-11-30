@@ -193,6 +193,13 @@ async fn issue_requires_every_job_terminal_and_human_acceptance() {
     let f = Fixture::new().await;
     let item = issue(&f).await;
     let id = item["id"].as_str().unwrap();
+    f.service
+        .execute(
+            json!({"command":"issue.update","issue":id,"title":"Verify acceptance"}),
+            WriteOptions::default(),
+        )
+        .await
+        .unwrap();
     link(&f, &f.job, id).await;
     let second = f
         .service
@@ -264,6 +271,25 @@ async fn issue_requires_every_job_terminal_and_human_acceptance() {
         .result;
     assert_eq!(done["status"], "COMPLETED");
     assert!(done["completed_at"].is_i64());
+    let events = f.service.store().events(None, 0, 100).await.unwrap();
+    for (kind, previous, status) in [
+        ("issue.pending_review", "ACTIVE", "PENDING_REVIEW"),
+        ("issue.completed", "PENDING_REVIEW", "COMPLETED"),
+    ] {
+        let event = events
+            .iter()
+            .find(|event| event.event_type == kind)
+            .unwrap();
+        assert_eq!(event.payload["previous_status"], previous, "{kind}");
+        assert_eq!(event.payload["status"], status, "{kind}");
+    }
+    for kind in ["issue.create", "issue.update"] {
+        let event = events
+            .iter()
+            .find(|event| event.event_type == kind)
+            .unwrap();
+        assert!(event.payload.get("previous_status").is_none(), "{kind}");
+    }
 }
 
 #[tokio::test]
@@ -1241,6 +1267,13 @@ async fn milestone_events_include_status_without_loading_goal_text() {
     let stage = f.service.execute(json!({"command":"milestone.create","project":f.project,"title":"Release","goal":"Private goal text"}), WriteOptions::default()).await.unwrap().result;
     f.service
         .execute(
+            json!({"command":"milestone.update","milestone":stage["id"],"title":"Release update"}),
+            WriteOptions::default(),
+        )
+        .await
+        .unwrap();
+    f.service
+        .execute(
             json!({"command":"milestone.start","milestone":stage["id"]}),
             WriteOptions::default(),
         )
@@ -1252,7 +1285,15 @@ async fn milestone_events_include_status_without_loading_goal_text() {
         .find(|event| event.event_type == "milestone.start")
         .unwrap();
     assert_eq!(event.payload["status"], "ACTIVE");
+    assert_eq!(event.payload["previous_status"], "PLANNED");
     assert!(event.payload.get("goal").is_none());
+    for kind in ["milestone.create", "milestone.update"] {
+        let event = events
+            .iter()
+            .find(|event| event.event_type == kind)
+            .unwrap();
+        assert!(event.payload.get("previous_status").is_none(), "{kind}");
+    }
 }
 
 #[tokio::test]

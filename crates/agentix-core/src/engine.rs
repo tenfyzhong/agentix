@@ -1,7 +1,7 @@
 mod background_completions;
 mod card_writes;
 pub use background_completions::BackgroundCompletionStatistics;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -31,6 +31,7 @@ mod session_service;
 mod session_switch;
 mod startup;
 mod subscription_cleanup;
+mod topic_titles;
 pub use subscription_cleanup::Reattachment;
 mod issue_flows;
 mod task_board;
@@ -55,6 +56,7 @@ use task_board::{
 
 use coordinator::{InteractionCoordinator, MultiplexerController, TurnCoordinator};
 
+use crate::command::supports_session_inspection_commands;
 use crate::{
     ActionButton, ActionScope, ActionStyle, AgentAdapter, AgentCommand, AgentError, AgentEvent,
     AttachOutcome, ChannelAdapter, ChannelError, ChannelKind, ConversationRef, DeliveryClass,
@@ -166,6 +168,11 @@ enum UiAction {
     Task(TaskAction),
     Issue(IssueAction),
     TaskBrowse(TaskBrowse),
+    CreateTopic {
+        session: SessionId,
+        picker: workspace_picker::Picker,
+    },
+    ReviewTopic(SessionId),
     Attach(SessionId),
     AttachFromPicker {
         session_id: SessionId,
@@ -204,6 +211,10 @@ impl UiAction {
             Self::WorkspacePicker { action, .. } => action.targets_session(session_id),
             Self::TerminalInput {
                 session_id: target, ..
+            }
+            | Self::ReviewTopic(target)
+            | Self::CreateTopic {
+                session: target, ..
             }
             | Self::Attach(target)
             | Self::AttachFromPicker {
@@ -308,16 +319,19 @@ enum PendingSessionInput {
 
 /// IM updates prepared during durable state restoration.
 /// Deliver these after starting the service to keep IM latency off the startup path.
+#[derive(Default)]
 pub struct RestoredBindings {
     bindings: Vec<RestoredBinding>,
+    topic_sessions: HashSet<SessionId>,
     turns: Vec<RestoredTurn>,
 }
 
 /// Owned IM effects prepared after durable shutdown state has been saved.
 pub struct ShutdownNotification {
     conversation: ConversationRef,
+    reset_binding: bool,
     turn_views: Vec<(MessageRef, OutboundView)>,
-    offline_view: OutboundView,
+    offline_notice: Option<(startup::ServiceRecipient, OutboundView)>,
 }
 
 struct RestoredBinding {
@@ -407,18 +421,21 @@ impl Engine {
                 )
             })
             .collect();
+        let transports: HashMap<_, _> = channels
+            .into_iter()
+            .map(|channel| (channel.kind(), channel))
+            .collect();
+        let engine_state = state.clone();
+        let sessions = SessionService::new(state).with_topic_channels(transports.clone());
         Self {
             card_writes,
             delivery_channels,
-            tasks: TaskBoardService::new(None, state.clone()),
+            tasks: TaskBoardService::new(None, engine_state.clone()),
             operations: crate::SessionOperations::new(agent.clone()),
             agent,
-            state: state.clone(),
-            transports: channels
-                .into_iter()
-                .map(|channel| (channel.kind(), channel))
-                .collect(),
-            sessions: Arc::new(SessionService::new(state)),
+            state: engine_state,
+            transports,
+            sessions: Arc::new(sessions),
             menus: Arc::new(command_menus::CommandMenus::default()),
             turns: Arc::new(TurnCoordinator::default()),
             background: Arc::default(),
@@ -436,8 +453,7 @@ impl Engine {
         self.agent.clone()
     }
 
-    /// Share live coordination state with a new configuration snapshot. The caller
-    /// must retain the same storage, channels and agent transports.
+    /// Share live coordination state with a new configuration snapshot that uses the same storage.
     pub fn inherit_runtime(&mut self, previous: &Self) {
         self.card_writes = previous.card_writes.clone();
         self.delivery_channels = self
@@ -468,6 +484,9 @@ impl Engine {
             previous.background.cancel();
         }
         self.sessions = previous.sessions.clone();
+        self.sessions
+            .topic_titles
+            .replace_channels(self.transports.clone());
         self.menus = previous.menus.clone();
         self.turns = previous.turns.clone();
         self.interactions = previous.interactions.clone();
@@ -498,9 +517,26 @@ impl Engine {
             return Ok(());
         }
         let result = async {
+            let topic = envelope.conversation.topic_parts();
+            if let Some((parent, _)) = &topic {
+                self.state
+                    .save_conversation_owner(parent, &envelope.owner_id)
+                    .await?;
+                self.interactions
+                    .owners
+                    .lock()
+                    .await
+                    .insert(parent.clone(), envelope.owner_id.clone());
+            }
             self.state
                 .save_conversation_owner(&envelope.conversation, &envelope.owner_id)
                 .await?;
+            if envelope.direct_chat {
+                let direct = topic
+                    .as_ref()
+                    .map_or(&envelope.conversation, |(parent, _)| parent);
+                self.state.mark_direct_conversation(direct).await?;
+            }
             self.interactions
                 .owners
                 .lock()
@@ -567,7 +603,14 @@ impl Engine {
         text: &str,
         event_id: &str,
     ) -> Result<(), EngineError> {
-        if !text.trim_start().starts_with('/')
+        let is_command = text.trim_start().starts_with('/');
+        let parsed_command = is_command.then(|| parse_input(text));
+        if let Some(Ok(ParsedInput::Command(command))) = &parsed_command
+            && let Some(reason) = self.unavailable_command(conversation, command).await?
+        {
+            return self.show_invalid_command(conversation, reason).await;
+        }
+        if !is_command
             && let Some(pending) = self
                 .tasks
                 .take_owned_issue_input(conversation, owner_id)
@@ -585,7 +628,6 @@ impl Engine {
         {
             return Ok(());
         }
-        let is_command = text.trim_start().starts_with('/');
         if !is_command
             && self
                 .enqueue_switch_prompt(conversation, event_id, text)
@@ -625,7 +667,7 @@ impl Engine {
                 .answer_input(conversation, owner_id, &interaction, text)
                 .await;
         }
-        let input = match parse_input(text) {
+        let input = match parsed_command.unwrap_or_else(|| parse_input(text)) {
             Ok(input) => input,
             Err(error) => {
                 return self
@@ -633,12 +675,57 @@ impl Engine {
                     .await;
             }
         };
+        if self.topic_mode(conversation)
+            && matches!(
+                &input,
+                ParsedInput::Prompt(_)
+                    | ParsedInput::Command(
+                        AgentCommand::Session(_)
+                            | AgentCommand::Stop
+                            | AgentCommand::HistoryRecent
+                            | AgentCommand::HistoryOlder
+                            | AgentCommand::HistoryNewer
+                            | AgentCommand::Queue
+                            | AgentCommand::QueueControl(_)
+                            | AgentCommand::Steer(_)
+                    )
+            )
+            && !self.prepare_topic_input(conversation, owner_id).await?
+        {
+            return Ok(());
+        }
         match input {
             ParsedInput::Prompt(prompt) => self.send_prompt(conversation, &prompt).await,
             ParsedInput::Command(command) => {
                 self.handle_command(conversation, owner_id, command, event_id)
                     .await
             }
+        }
+    }
+
+    async fn unavailable_command(
+        &self,
+        conversation: &ConversationRef,
+        command: &AgentCommand,
+    ) -> Result<Option<&'static str>, EngineError> {
+        match command {
+            AgentCommand::Current | AgentCommand::Last
+                if !supports_session_inspection_commands(conversation.channel) =>
+            {
+                Ok(Some("This command is unavailable in this chat."))
+            }
+            AgentCommand::Sessions | AgentCommand::SessionsBackend(_)
+                if self.topic_mode(conversation)
+                    && conversation.topic_parts().is_some()
+                    && self
+                        .sessions
+                        .session_for_command_context(conversation, true)
+                        .await?
+                        .is_some() =>
+            {
+                Ok(Some("Use /sessions in the main chat to browse sessions."))
+            }
+            _ => Ok(None),
         }
     }
 
@@ -728,6 +815,13 @@ impl Engine {
                 } else {
                     self.show_multiplexer_root(conversation, owner_id).await?;
                 }
+            }
+            AgentCommand::Attach(_) | AgentCommand::Detach if self.topic_mode(conversation) => {
+                self.show_invalid_command(
+                    conversation,
+                    "Use /sessions in the main chat and reply inside the session topic.",
+                )
+                .await?;
             }
             AgentCommand::Attach(session_id) => {
                 self.attach(conversation, owner_id, SessionId::new(session_id))
@@ -871,6 +965,12 @@ impl Engine {
                 self.turns.stop_actions.lock().await.clear();
                 return Ok(());
             }
+            AgentEvent::SessionTitleChanged { session_id, title } => {
+                self.sessions
+                    .set_session_title(&SessionId::new(session_id), title.clone())
+                    .await;
+                return Ok(());
+            }
             AgentEvent::SessionStatusChanged {
                 session_id,
                 status: SessionStatus::Offline,
@@ -886,6 +986,11 @@ impl Engine {
                 tasks.task_session_event("session.start", session_id).await;
                 return self
                     .handle_session_resume(&SessionId::new(session_id))
+                    .await;
+            }
+            AgentEvent::SessionAvailable { session_id } => {
+                return self
+                    .reconcile_available_session(&SessionId::new(session_id))
                     .await;
             }
             AgentEvent::TurnStarted {
@@ -925,10 +1030,16 @@ impl Engine {
         conversation: &ConversationRef,
         view: &OutboundView,
     ) -> Result<MessageRef, EngineError> {
-        self.channel(conversation.channel)?
+        let result = self
+            .channel(conversation.channel)?
             .send(conversation, view)
-            .await
-            .map_err(EngineError::from)
+            .await;
+        if matches!(result, Err(crate::ChannelError::TopicsUnsupported))
+            && let Some((parent, _)) = conversation.topic_parts()
+        {
+            self.state.record_flat_chat(&parent).await?;
+        }
+        result.map_err(EngineError::from)
     }
 
     async fn update_card_revision(
@@ -945,6 +1056,12 @@ impl Engine {
             .update(channel.as_ref(), revision, conversation, view)
             .await
             .map_err(EngineError::from)
+    }
+
+    fn topic_mode(&self, chat: &ConversationRef) -> bool {
+        self.transports
+            .get(&chat.channel)
+            .is_some_and(|c| c.supports_session_topics(chat))
     }
 
     fn channel(&self, kind: ChannelKind) -> Result<&Arc<dyn ChannelAdapter>, EngineError> {
@@ -999,13 +1116,21 @@ impl TaskBoardUi for Engine {
     fn sessions(&self) -> &SessionService {
         &self.sessions
     }
-    async fn conversation_owner(&self, conversation: &ConversationRef) -> Option<String> {
-        self.interactions
-            .owners
-            .lock()
-            .await
-            .get(conversation)
-            .cloned()
+    async fn task_notification_recipients(
+        &self,
+        event: &agentix_task::TaskEvent,
+    ) -> Result<Vec<(ConversationRef, Option<String>)>, EngineError> {
+        let sessions = self.task_session_destinations(event).await?;
+        if !sessions.is_empty() {
+            return Ok(sessions);
+        }
+        let chats = self
+            .task_notification_direct_chats(task_board::notification_actor_owner(event))
+            .await?;
+        Ok(chats
+            .into_iter()
+            .map(|(chat, owner)| (chat, Some(owner)))
+            .collect())
     }
     async fn send_view(
         &self,
@@ -1110,10 +1235,22 @@ impl Engine {
     ) -> Result<(), EngineError> {
         // The deadline is shorter than the lease, so live workers cannot overlap
         // after lease expiry. Sending and acknowledging cannot be atomic with IM.
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(20),
-            self.send_view(&notification.conversation, &notification.view),
-        )
+        let result = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            if let Some(owner) = notification.owner_id.as_deref()
+                && !self
+                    .task_notification_owner_valid(&notification.conversation, owner)
+                    .await?
+            {
+                tracing::debug!(
+                    sequence = notification.sequence,
+                    "discarding task notification with an obsolete recipient"
+                );
+                return Ok(());
+            }
+            self.send_view(&notification.conversation, &notification.view)
+                .await
+                .map(|_| ())
+        })
         .await
         .map_err(|_| {
             EngineError::Channel(crate::ChannelError::Transport(
@@ -1128,7 +1265,51 @@ impl Engine {
             .await?;
         tracing::debug!(target: "agentix::telemetry", sequence = notification.sequence,
             attempt = notification.attempts, acknowledged, success = result.is_ok(), "task notification delivery");
-        result.map(|_| ())
+        result
+    }
+
+    async fn task_notification_owner_valid(
+        &self,
+        conversation: &ConversationRef,
+        expected_owner: &str,
+    ) -> Result<bool, EngineError> {
+        let channel = self
+            .transports
+            .get(&conversation.channel)
+            .ok_or(EngineError::MissingChannel(conversation.channel))?;
+        if !channel.accepts_lifecycle_recipient(expected_owner).await {
+            return Ok(false);
+        }
+        if let Some(owner) = self.task_conversation_owner(conversation).await? {
+            return Ok(owner == expected_owner);
+        }
+        if let Some((parent, _)) = conversation.topic_parts() {
+            let owner = self.task_conversation_owner(&parent).await?;
+            return Ok(owner.as_deref() == Some(expected_owner));
+        }
+        // A flat legacy address can inherit a topic's owner only if the provider
+        // confirms the address is a direct chat. Lookup errors remain retryable.
+        let owner = self.state.first_topic_owner(conversation).await?;
+        Ok(owner.as_deref() == Some(expected_owner)
+            && channel
+                .is_direct_chat(conversation, owner.as_deref())
+                .await?)
+    }
+
+    async fn task_conversation_owner(
+        &self,
+        conversation: &ConversationRef,
+    ) -> Result<Option<String>, EngineError> {
+        if let Some(owner) = self.state.conversation_owner(conversation).await? {
+            return Ok(Some(owner));
+        }
+        Ok(self
+            .interactions
+            .owners
+            .lock()
+            .await
+            .get(conversation)
+            .cloned())
     }
 }
 
@@ -1142,7 +1323,7 @@ mod architecture_tests {
     #[tokio::test]
     async fn session_service_commits_exclusive_bindings_without_engine_or_channels() {
         let state = SqliteState::in_memory().await.unwrap();
-        let sessions = session_service::SessionService::new(state.clone());
+        let sessions = SessionService::new(state.clone());
         let first = ConversationRef::new(ChannelKind::Telegram, "one");
         let second = ConversationRef::new(ChannelKind::Feishu, "two");
         let pi = SessionId::new("pi:same");

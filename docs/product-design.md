@@ -62,30 +62,37 @@ Running turn status includes a working duration that advances every five seconds
 
 ### Discover and attach
 
-1. The owner sends `/sessions`.
+1. The owner sends `/sessions` to discover running sessions. In Slack and Feishu, this command is available in the parent chat.
 2. Agentix lists each running session in a numbered quote block with a title, visual status, and monospace workspace path. Paths inside the current user's Home directory use `~`; internal session IDs are hidden from the picker.
-3. The owner taps a button labeled with the session title or sends `/attach <id>`.
+3. In Slack and Feishu, a session without a topic in the current chat shows **Create topic**. Creation sends a root card and updates that session's button in place to **Open topic**. The client uses **Open topic** to navigate directly to the existing topic from the picker. An owner's first reply takes control and submits the input. If another chat controls the session, the owner must first select **Take control** and resend the input. Flat chats use **Attach** or `/attach <id>`.
 4. Agentix subscribes upstream, atomically persists the binding, and loads only the latest turn. If it is still running, it becomes the live turn card with a fresh Stop action. `/history` remains the explicit way to load older turns.
-5. If that session was attached elsewhere, the old conversation receives a “session moved” notice.
+5. Transferring control between two flat conversations sends a “session moved” notice to the previous conversation.
 
-### Attached session exits
+### Session lifecycle notifications
 
-When the underlying Codex process exits, Agentix marks any visible running turn as interrupted, removes its stale controls, sends a warning to the attached IM conversation, and temporarily detaches it. The desired binding remains durable. If `codex resume` starts the same session again, Agentix restores the subscription and IM attachment automatically and sends a success notification. Later duplicate exit or resume notifications do not produce duplicate IM messages.
+Starting a session locally makes it available in `/sessions`. **Create topic** and background delivery use the same topic for a session in the current chat. Existing topics receive a status reply when Agentix observes the session exit or resume, even before an owner has replied or taken control. Agentix updates the root card in place and preserves its history. Repeated events for the same status are deduplicated.
+
+In Feishu and Slack, a named session's root card shows only the session title, such as `Design review`. A session without a name uses its preview or short ID until a name becomes available. Agentix edits that card in place when the name becomes available or changes. `/sessions` displays the list while Agentix checks the root cards for listed sessions with a name and an existing topic in the current chat. Agentix corrects mismatched titles in place in the background. On startup it also checks saved topics whose sessions have no active IM attachment. Feishu allows edits for 14 days after a card is sent. In a Feishu private chat, the client labels the thread window separately and its public API exposes no setting for that heading. [Feishu card updates](https://open.feishu.cn/document/server-docs/im-v1/message-card/patch) and [thread API overview](https://open.feishu.cn/document/im-v1/message/thread-introduction).
+
+When the underlying Codex process exits, Agentix marks any visible running turn as interrupted, removes its stale controls, and temporarily detaches the controlling conversation. The desired binding remains durable. If `codex resume` starts the same session again, Agentix restores the saved subscription and IM attachment automatically. Users can request the topic command list with `/help`.
+
+The `agentix serve` online and offline notices go only to authorized private chats.
 
 ### Background completion
 
-When a turn finishes outside the currently attached session, Agentix identifies the completed session by title and short ID and offers a one-tap Attach action. A session that is draining after a switch updates its existing turn card; another unbound session creates one notification containing the completed turn's prompt and response for each authenticated conversation known to the running service. Codex subagent sessions do not generate standalone notices; parent sessions and existing attached or draining turn cards continue updating normally. The standalone notices can be disabled with `notifications.background_turns = false`; existing cards still finish in place. Replayed terminal events are deduplicated. Completion in the current session remains part of its normal turn card and does not create a second notification.
+When a turn finishes outside the currently attached session, Agentix delivers the result in its topic using the session title. Flat chats offer a one-tap Attach action. A session that is draining after a switch updates its existing turn card; another unbound session creates one notification containing the completed turn's prompt and response for each authenticated conversation known to the running service. Codex subagent sessions do not generate standalone notices; parent sessions and existing attached or draining turn cards continue updating normally. The standalone notices can be disabled with `notifications.background_turns = false`; existing cards still finish in place. Replayed terminal events are deduplicated. Completion in the current session remains part of its normal turn card and does not create a second notification.
 
 ### Prompt, queue, and steer
 
 - If the selected session is idle, ordinary text starts a new turn.
 - A Telegram or Feishu reply prefixes the new prompt with the earlier visible message content. Telegram prefers a manually selected quote over the full replied-to text or caption; Feishu resolves the parent message through OpenAPI. Only that earlier content is blockquoted, the new input stays ordinary prompt text, and slash commands do not include reply context.
-- Unknown or malformed slash commands produce an IM warning containing the parsing error and the `/help` command list for the conversation's current attachment state. They are treated as handled input rather than retryable engine failures.
+- Inside a session topic, `/help` lists session commands and enabled Project commands. It uses the topic's session even before the first reply takes control. Telegram provides `/current` for checking the attached session and `/last` for resending its latest turn.
+- Unknown or malformed slash commands produce an IM warning containing the parsing error and the same command list as `/help`. They are treated as handled input rather than retryable engine failures.
 - If a Codex session has an active turn, ordinary text is persisted in its app-server FIFO queue as a separate follow-up turn. Agentix immediately returns the queue position, and `/queue` reads the current ordered queue.
 - The Codex CLI Tab queue is independent from the app-server queue. Neither side synchronizes or deduplicates the other. When both contain pending input, they may both submit after the active turn ends, producing back-to-back turns with no shared ordering guarantee; users should not operate both queues concurrently for one session.
 - Backends without persistent queue support continue to send ordinary text through their steering operation while a turn is active.
 - Codex automatically starts the next queued message after a completed or failed turn. Interrupting a turn leaves its queue paused until Codex resumes it.
-- During streaming, the turn card is updated at most once every five seconds on Telegram and once per second on Feishu, and once every two seconds on Slack. Completion bypasses that refresh interval. Telegram completes a live turn by updating its existing card, including retries, so a successful response does not leave duplicate cards. Feishu and Slack send the full response in a fresh card at the bottom of the conversation, like `/last`, after a bounded best-effort final update of the streaming card. Repeated completion events and late content updates reuse the final card. Telegram outbound pacing and cooldowns still apply.
+- During streaming, the turn card is updated at most once every five seconds on Telegram and once per second on Feishu, and once every two seconds on Slack. Completion bypasses that refresh interval. Telegram chats, Feishu topics, and Slack threads complete a live turn by updating its existing card, including retries. Turn cards inside a session topic use the session title, falling back to its preview or short ID. In flat conversations, Feishu and Slack send the full response in a fresh card at the bottom of the conversation after a bounded best-effort final update of the streaming card. Repeated completion events and late content updates reuse the final card. Telegram outbound pacing and cooldowns still apply.
 
 ### Approval and input
 
@@ -100,7 +107,7 @@ When a turn finishes outside the currently attached session, Agentix identifies 
 
 ### Switch while running
 
-The old session becomes draining and the new session becomes current. Old stream deltas are hidden. Its completion, failure, or urgent interaction is still delivered with a background-session label. A terminal update adds an Attach button before Agentix unsubscribes the old session.
+The old session becomes draining and the new session becomes current. Old stream deltas are hidden. Its completion, failure, or urgent interaction is still delivered with a background-session label. In flat chats, a terminal update adds an Attach button before Agentix unsubscribes the old session.
 
 ## 5. Channel presentation
 
@@ -123,8 +130,8 @@ Status colors are semantic: blue for running, orange for waiting/warning, green 
 
 - Two simultaneous sessions cannot cross-post deltas or overwrite each other's message.
 - A switch during an active turn shows only critical old-session events.
-- Graceful shutdown checkpoints durable bindings, removes IM controls, shows the detached menu, and announces that the service is offline without stopping the agent session.
-- Restart announces that the service is online, restores still-running sessions and in-progress turn messages with fresh Stop actions, and discards saved bindings whose sessions are no longer attachable.
+- Graceful shutdown checkpoints durable bindings, removes IM controls, shows the detached menu, and sends one offline notice per authorized Agentix private chat.
+- Restart sends one online notice per authorized Agentix private chat, restores still-running sessions and in-progress turn messages with fresh Stop actions, and discards saved bindings whose sessions are no longer attachable.
 - Transport loss and a confirmed local Codex process exit do not remove a durable binding. Manual detach, replacement by another attachment, or a rejected startup reattachment does.
 - A stale, repeated, cross-chat, or cross-owner button action is rejected.
 - A transport reconnect reinitializes the protocol and restores subscriptions.

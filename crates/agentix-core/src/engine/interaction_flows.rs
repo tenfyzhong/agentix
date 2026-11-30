@@ -186,6 +186,7 @@ impl Engine {
                     )
                     .await;
                 actions.push(ActionButton {
+                    url: None,
                     disabled: false,
                     label: "Answer".into(),
                     token,
@@ -270,6 +271,7 @@ impl Engine {
                 )
                 .await;
             actions.push(ActionButton {
+                url: None,
                 disabled: false,
                 label: decision_label(decision),
                 token,
@@ -296,13 +298,21 @@ impl Engine {
         let tasks = self.tasks.view(self);
         let generation = self.agent.generation();
         let binding_epoch = self.sessions.epoch(conversation).await;
-        let action = self
-            .interactions
-            .actions
-            .lock()
-            .await
+        let mut registry = self.interactions.actions.lock().await;
+        if let Ok(UiAction::CreateTopic { session, picker }) =
+            registry.authorized(token, conversation, owner_id, generation, binding_epoch)
+        {
+            let (session, picker) = (session.clone(), picker.clone());
+            drop(registry);
+            self.create_picker_topic(conversation, &session, &picker, token)
+                .await?;
+            self.interactions.actions.lock().await.remove(token);
+            return Ok(());
+        }
+        let action = registry
             .consume(token, conversation, owner_id, generation, binding_epoch)
             .map_err(|_| EngineError::InvalidAction)?;
+        drop(registry);
         let (action, picker) = match action {
             UiAction::WorkspacePicker { action, picker } => (*action, Some(picker)),
             action => (action, None),
@@ -319,7 +329,9 @@ impl Engine {
             self.disable_consumed_actions(conversation, message).await?;
         }
         match action {
-            UiAction::WorkspacePicker { .. } => return Err(EngineError::InvalidAction),
+            UiAction::WorkspacePicker { .. } | UiAction::CreateTopic { .. } => {
+                return Err(EngineError::InvalidAction);
+            }
             UiAction::TerminalInput {
                 session_id,
                 client_id,
@@ -349,6 +361,13 @@ impl Engine {
             }
             UiAction::TaskBrowse(action) => {
                 tasks.browse_tasks(conversation, owner_id, action).await?;
+            }
+            UiAction::ReviewTopic(session) => {
+                if self.sessions.current(conversation).await.as_ref() == Some(&session) {
+                    self.show_queued_questions(conversation, &session).await?;
+                } else {
+                    self.prepare_topic_input(conversation, owner_id).await?;
+                }
             }
             UiAction::Attach(session) => self.attach(conversation, owner_id, session).await?,
             UiAction::AttachFromPicker {
@@ -530,6 +549,7 @@ impl Engine {
                 )
                 .await;
             actions.push(ActionButton {
+                url: None,
                 disabled: false,
                 label: if progress.answers[progress.current]
                     .as_ref()
@@ -553,6 +573,7 @@ impl Engine {
                 )
                 .await;
             actions.push(ActionButton {
+                url: None,
                 disabled: false,
                 label: if question.options.is_empty() {
                     "Answer…".into()
@@ -576,6 +597,7 @@ impl Engine {
                 )
                 .await;
             actions.push(ActionButton {
+                url: None,
                 disabled: false,
                 label: if question.multiple { "Submit" } else { "Skip" }.into(),
                 token,
@@ -598,6 +620,7 @@ impl Engine {
                 )
                 .await;
             actions.push(ActionButton {
+                url: None,
                 disabled: false,
                 label: "Reject".into(),
                 token,

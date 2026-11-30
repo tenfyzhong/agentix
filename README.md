@@ -90,12 +90,14 @@ codex --remote unix://
 
 For Pi, OMP, Claude Code, OpenCode, or Antigravity, start the configured host with its bridge loaded and keep the original terminal running.
 
-1. Send `/sessions` to the bot and choose **Attach** for your session.
-2. Send an ordinary message to prompt the agent and follow its replies in chat.
-3. Use `/last` for the latest turn, `/history` for earlier turns, and `/detach` to disconnect. Use `/exit` to request agent exit where supported (Codex requires its original CLI in the configured rmux, tmux, or Rex).
-4. Send `/help` for the commands supported by the current session.
+1. Send `/sessions` in the parent Slack or Feishu chat. If the session has no topic in this chat, choose **Create topic**. The button becomes **Open topic** in the same list. Select **Open topic** to jump directly to the topic. In Telegram or a flat chat, choose **Attach**.
+2. Reply in the session topic to send input. Opening a topic preserves its current owner. If another chat controls the session, select **Take control** before sending input there.
+3. Use `/history` to browse turns. On Telegram, use `/current` to check the attached session or `/last` to resend its latest turn. Flat chats support `/detach`. Use `/exit` to request agent exit where supported (Codex requires its original CLI in the configured rmux, tmux, or Rex).
+4. Send `/help` to see available commands. Inside a topic it lists session commands and, when the Taskix board is enabled, project commands.
 
-Mention the bot in group chats. If another Codex process owns the session's writer, the attachment is read-only; send prompts through the original process.
+Starting a session in the terminal makes it visible in `/sessions`. **Create topic** and the first eligible background notification share the same topic for that session in the chat. When the session exits, its topic keeps the history and shows the exit status. Resuming the same session reuses that topic. Running `/new` inside a topic creates a new one when the agent confirms the replacement and forwards queued input in order.
+
+Mention the bot outside a session topic in group chats. Inside a topic, authorized owners can reply directly when the bot receives ordinary group messages. Feishu requires `im:message.group_msg` for these replies. Slack requires `message.channels` and `message.groups` for public and private channels respectively. If another Codex process owns the session's writer, the attachment is read-only; send prompts through the original process.
 
 Agentix and Taskix automatically load `agentix.env` and `taskix.env` beside their
 TOML configurations. Plugins cache these defaults per process; global shell

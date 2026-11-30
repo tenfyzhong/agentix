@@ -5,7 +5,7 @@ use std::time::Duration;
 use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinSet;
 
-use super::{Engine, SessionService};
+use super::{Engine, EngineError, SessionService, supports_session_inspection_commands};
 use crate::{AgentAdapter, ChannelAdapter, ChannelCommand, ConversationRef, MultiplexerKind};
 
 const MAX_MENU_WORKERS: usize = 128;
@@ -41,6 +41,7 @@ struct MenuContext {
     multiplexer_kind: MultiplexerKind,
     multiplexer_enabled: bool,
     has_tasks: bool,
+    topic_mode: bool,
 }
 
 impl CommandMenus {
@@ -110,6 +111,13 @@ async fn run(state: Weak<Mutex<State>>, conversation: ConversationRef) {
             () = changed.notified() => continue,
             menu = request.context.build(&conversation, request.attached) => menu,
         };
+        let menu = match menu {
+            Ok(menu) => menu,
+            Err(error) => {
+                tracing::warn!(%error, ?conversation, "failed to build command menu");
+                continue;
+            }
+        };
         let result = if request.sync {
             request
                 .channel
@@ -145,6 +153,7 @@ impl Engine {
                     multiplexer_kind: self.multiplexer_kind,
                     multiplexer_enabled: self.multiplexer_enabled,
                     has_tasks: self.tasks.backend.is_some(),
+                    topic_mode: self.topic_mode(conversation),
                 },
                 channel: channel.clone(),
                 attached,
@@ -157,7 +166,11 @@ impl Engine {
 }
 
 impl MenuContext {
-    async fn build(&self, conversation: &ConversationRef, attached: bool) -> crate::CommandMenu {
+    async fn build(
+        &self,
+        conversation: &ConversationRef,
+        attached: bool,
+    ) -> Result<crate::CommandMenu, EngineError> {
         let mut menu = super::command_menu_for(
             attached && self.agent.capabilities().session_control,
             self.multiplexer_enabled.then_some(self.multiplexer_kind),
@@ -217,11 +230,28 @@ impl MenuContext {
                 ]);
             }
         }
+        if self.topic_mode {
+            menu.commands
+                .retain(|command| !matches!(command.name.as_str(), "attach" | "detach"));
+            if conversation.topic_parts().is_some()
+                && self
+                    .sessions
+                    .session_for_command_context(conversation, true)
+                    .await?
+                    .is_some()
+            {
+                menu.commands.retain(|command| command.name != "sessions");
+            }
+        }
+        if !supports_session_inspection_commands(conversation.channel) {
+            menu.commands
+                .retain(|command| !matches!(command.name.as_str(), "current" | "last"));
+        }
         menu.commands.sort_by(|left, right| {
             left.contextual
                 .cmp(&right.contextual)
                 .then_with(|| left.name.cmp(&right.name))
         });
-        menu
+        Ok(menu)
     }
 }

@@ -28,7 +28,7 @@ impl Node {
             (Self::Thread, "id" | "ephemeral") => Self::Leaf,
             (Self::Thread, "source") => Self::Source,
             (Self::Source, "subAgent") => Self::Leaf,
-            (Self::Params, "threadId" | "ephemeral") => Self::Leaf,
+            (Self::Params, "threadId" | "threadName" | "ephemeral") => Self::Leaf,
             (Self::Params, "clientInfo") => Self::Client,
             (Self::Client, "name") => Self::Leaf,
             _ => Self::Skip,

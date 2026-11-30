@@ -68,7 +68,7 @@ impl Engine {
         &self,
         conversation: &ConversationRef,
     ) -> Result<(), EngineError> {
-        let body = self.available_commands(conversation).await;
+        let body = self.available_commands(conversation).await?;
         self.send_view(conversation, &OutboundView::text("Agentix commands", body))
             .await?;
         Ok(())
@@ -79,7 +79,7 @@ impl Engine {
         conversation: &ConversationRef,
         error: &str,
     ) -> Result<(), EngineError> {
-        let commands = self.available_commands(conversation).await;
+        let commands = self.available_commands(conversation).await?;
         self.send_view(
             conversation,
             &OutboundView {
@@ -96,8 +96,17 @@ impl Engine {
     }
 
     #[allow(clippy::too_many_lines)] // Present both command levels and capability-specific help together.
-    pub(super) async fn available_commands(&self, conversation: &ConversationRef) -> String {
-        let session = self.sessions.current(conversation).await;
+    async fn available_commands(
+        &self,
+        conversation: &ConversationRef,
+    ) -> Result<String, EngineError> {
+        let topic_mode = self.topic_mode(conversation);
+        let session = self
+            .sessions
+            .session_for_command_context(conversation, topic_mode)
+            .await?;
+        let in_session_topic =
+            topic_mode && conversation.topic_parts().is_some() && session.is_some();
         let read_only = if let Some(session) = &session {
             !self.agent.session_access(session).await.can_write()
         } else {
@@ -125,8 +134,22 @@ impl Engine {
                 ),
             );
         }
+        let mut secondary_commands = Vec::new();
+        if in_session_topic {
+            commands.clear();
+            secondary_commands.push(("/cancel", "Cancel the pending command input."));
+        }
         if self.tasks.backend.is_some() {
-            commands.extend([
+            let project_commands = if in_session_topic {
+                &mut secondary_commands
+            } else {
+                commands.push((
+                    "/dashboard",
+                    "Browse projects; click a project to open its board.",
+                ));
+                &mut commands
+            };
+            project_commands.extend([
                 (
                     "/issues [STATUS] [--milestone ID]",
                     "Browse Project issues; choose a Project when unattached.",
@@ -137,22 +160,21 @@ impl Engine {
                 ),
                 ("/milestones", "Browse Project milestones and their Issues."),
             ]);
-            commands.push((
-                "/dashboard",
-                "Browse projects; click a project to open its board.",
-            ));
         }
-        let mut secondary_commands = Vec::new();
         if session.is_some() {
+            if super::supports_session_inspection_commands(conversation.channel) {
+                secondary_commands.extend([
+                    (
+                        "/current",
+                        "Show the session attached to this conversation.",
+                    ),
+                    (
+                        "/last",
+                        "Show the latest turn again, including its live controls.",
+                    ),
+                ]);
+            }
             secondary_commands.extend([
-                (
-                    "/current",
-                    "Show the session attached to this conversation.",
-                ),
-                (
-                    "/last",
-                    "Show the latest turn again, including its live controls.",
-                ),
                 (
                     "/history [recent|older|newer]",
                     "Browse the attached session history.",
@@ -187,6 +209,10 @@ impl Engine {
                 ]);
             }
         }
+        if topic_mode {
+            commands.retain(|(usage, _)| !usage.starts_with("/attach "));
+            secondary_commands.retain(|(usage, _)| *usage != "/detach");
+        }
         let mut lines = Vec::new();
         for (heading, group) in [
             ("First-level commands", commands),
@@ -198,7 +224,7 @@ impl Engine {
         if read_only {
             lines.push("\nThis session is connected read-only.".into());
         }
-        lines.join("\n")
+        Ok(lines.join("\n"))
     }
 
     async fn append_command_help(
@@ -245,13 +271,15 @@ impl Engine {
             .await
     }
 
+    #[allow(clippy::too_many_lines)] // The picker shares one action group across the platform-specific cards.
     pub(super) async fn show_sessions_filtered(
         &self,
         conversation: &ConversationRef,
         owner_id: &str,
         kind: Option<crate::AgentKind>,
     ) -> Result<(), EngineError> {
-        let page = self
+        let title_revision = self.sessions.title_revision();
+        let mut page = self
             .sessions
             .filtered_sessions(self.agent.as_ref(), kind)
             .await?;
@@ -262,22 +290,26 @@ impl Engine {
         let mut telegram_cards = Vec::new();
         let picker_messages = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
         let action_group = Uuid::new_v4().simple().to_string();
-        let mut sessions = self.sessions.cache.lock().await;
-        for (index, session) in page.into_iter().enumerate() {
+        let topic_picker = super::workspace_picker::Picker::default();
+        let topic_mode = self.topic_mode(conversation);
+        for (index, session) in page.iter_mut().enumerate() {
+            self.sessions
+                .remember_session_summary(session, title_revision)
+                .await;
             let title = format!(
                 "{} · {}",
                 self.agent.session_display_name(&session.id),
-                session_display_label(&session)
+                session_display_label(session)
             );
             let is_current = current_session.as_ref() == Some(&session.id);
             let (status_icon, status_label) = session_status_label(&session.status);
             if !body.is_empty() {
                 body.push_str("\n\n");
             }
-            let location = session_picker_location(&session);
+            let location = session_picker_location(session);
             let telegram_card = (conversation.channel == crate::ChannelKind::Telegram).then(|| {
                 telegram_session_card(
-                    &session,
+                    session,
                     self.agent.session_display_name(&session.id),
                     &location,
                     is_current,
@@ -288,31 +320,33 @@ impl Engine {
                 index + 1,
             ));
             body.push_str(&item);
-            let token = if is_current {
-                format!("disabled-{}", Uuid::new_v4().simple())
+            let action = if topic_mode {
+                self.topic_picker_button(conversation, owner_id, &session.id, &topic_picker)
+                    .await?
             } else {
-                self.issue_action(
-                    conversation,
-                    owner_id,
-                    &action_group,
-                    if conversation.channel == crate::ChannelKind::Telegram {
+                let token = if is_current {
+                    format!("disabled-{}", Uuid::new_v4().simple())
+                } else {
+                    let action = if telegram_card.is_some() {
                         UiAction::AttachFromPicker {
                             session_id: session.id.clone(),
                             messages: picker_messages.clone(),
                         }
                     } else {
                         UiAction::Attach(session.id.clone())
-                    },
-                )
-                .await
+                    };
+                    self.issue_action(conversation, owner_id, &action_group, action)
+                        .await
+                };
+                ActionButton {
+                    url: None,
+                    label: if is_current { "Attached" } else { "Attach" }.into(),
+                    token,
+                    style: ActionStyle::Default,
+                    disabled: is_current,
+                }
             };
-            let action_tokens = vec![token.clone()];
-            let action = ActionButton {
-                label: if is_current { "Attached" } else { "Attach" }.into(),
-                token,
-                style: ActionStyle::Default,
-                disabled: is_current,
-            };
+            let action_tokens = vec![action.token.clone()];
             if let Some(mut card) = telegram_card {
                 if !is_current {
                     card.actions.push(action.clone());
@@ -327,26 +361,27 @@ impl Engine {
                 expanded: None,
                 action_tokens,
             });
-            sessions.insert(session.id.clone(), session);
         }
-        drop(sessions);
+        let view = OutboundView {
+            sections,
+            title: format!("Existing {} sessions", self.agent.display_name()),
+            subtitle: None,
+            body,
+            status: ViewStatus::Info,
+            actions,
+        };
         if !telegram_cards.is_empty() {
             self.send_telegram_picker(conversation, telegram_cards, &picker_messages)
                 .await?;
-            return Ok(());
+        } else if topic_mode {
+            self.send_picker_view(conversation, &topic_picker, &view)
+                .await?;
+        } else {
+            self.send_view(conversation, &view).await?;
         }
-        self.send_view(
-            conversation,
-            &OutboundView {
-                sections,
-                title: format!("Existing {} sessions", self.agent.display_name()),
-                subtitle: None,
-                body,
-                status: ViewStatus::Info,
-                actions,
-            },
-        )
-        .await?;
+        self.sessions
+            .schedule_listed_topic_titles(&page, topic_mode.then_some(conversation))
+            .await;
         Ok(())
     }
 
@@ -365,11 +400,129 @@ impl Engine {
         Ok(())
     }
 
+    pub(super) async fn topic_for_session(
+        &self,
+        conversation: &ConversationRef,
+        owner: &str,
+        session: &SessionId,
+    ) -> Result<ConversationRef, EngineError> {
+        if !self.topic_mode(conversation) {
+            return Ok(conversation.clone());
+        }
+        let label = self.sessions.topic_title(session).await;
+        let topic = self
+            .sessions
+            .ensure_topic(
+                self.agent.as_ref(),
+                self.channel(conversation.channel)?.as_ref(),
+                conversation,
+                session,
+                &label,
+            )
+            .await?;
+        match self
+            .send_view(
+                &topic,
+                &OutboundView::text(label, "Reply in this topic to continue."),
+            )
+            .await
+        {
+            Ok(_) => {}
+            Err(EngineError::Channel(crate::ChannelError::TopicsUnsupported)) => {
+                return Ok(topic.topic_parts().expect("session topic has a root").0);
+            }
+            Err(error) => return Err(error),
+        }
+        self.state.save_conversation_owner(&topic, owner).await?;
+        self.interactions
+            .owners
+            .lock()
+            .await
+            .insert(topic.clone(), owner.into());
+        Ok(topic)
+    }
+
+    pub(super) async fn prepare_topic_input(
+        &self,
+        conversation: &ConversationRef,
+        owner: &str,
+    ) -> Result<bool, EngineError> {
+        let Some((parent, root)) = conversation.topic_parts() else {
+            self.send_view(
+                conversation,
+                &OutboundView::text(
+                    "Session topics",
+                    "Open a session with /sessions and reply inside its topic.",
+                ),
+            )
+            .await?;
+            return Ok(false);
+        };
+        if self.state.topic_exited(&parent, root).await? {
+            self.send_view(
+                conversation,
+                &OutboundView::text(
+                    "Session exited",
+                    "Resume this session in its agent to continue.",
+                ),
+            )
+            .await?;
+            return Ok(false);
+        }
+        if self.sessions.current(conversation).await.is_some() {
+            return Ok(true);
+        }
+        let Some(session) = self.state.topic_session(&parent, root).await? else {
+            self.send_view(
+                conversation,
+                &OutboundView::text("Session topics", "Choose a session with /sessions."),
+            )
+            .await?;
+            return Ok(false);
+        };
+        if self
+            .sessions
+            .bound_conversation(&session)
+            .await
+            .is_some_and(|chat| chat != parent)
+            || self
+                .sessions
+                .cleanup
+                .attachment_conversations(&session)
+                .iter()
+                .any(|chat| chat != conversation)
+        {
+            let mut view = OutboundView::text(
+                "Session controlled in another chat",
+                "Take control here, then resend your input.",
+            );
+            let mut button = self.attach_action(conversation, owner, &session).await;
+            button.label = "Take control".into();
+            view.actions.push(button);
+            self.send_view(conversation, &view).await?;
+            return Ok(false);
+        }
+        self.attach_with_delivery(conversation, owner, session.clone(), false)
+            .await?;
+        Ok(self.sessions.current(conversation).await.as_ref() == Some(&session))
+    }
+
     pub(super) async fn attach(
         &self,
         conversation: &ConversationRef,
         owner_id: &str,
         session_id: SessionId,
+    ) -> Result<(), EngineError> {
+        self.attach_with_delivery(conversation, owner_id, session_id, true)
+            .await
+    }
+
+    async fn attach_with_delivery(
+        &self,
+        conversation: &ConversationRef,
+        owner_id: &str,
+        session_id: SessionId,
+        deferred: bool,
     ) -> Result<(), EngineError> {
         self.cancel_reattachment(conversation);
         let session_id = self.agent.canonical_session(&session_id).await?;
@@ -388,16 +541,10 @@ impl Engine {
             .current_session(conversation)
             .is_some_and(|current| current == &session_id);
         if already_attached {
-            let session_label = self.session_label(&session_id).await;
+            let card_title = self.session_card_title(conversation, &session_id).await;
             self.send_view(
                 conversation,
-                &OutboundView::text(
-                    format!(
-                        "{} · {session_label}",
-                        self.agent.session_display_name(&session_id)
-                    ),
-                    "This session is already attached.",
-                ),
+                &OutboundView::text(card_title, "This session is already attached."),
             )
             .await?;
             self.show_queued_questions(conversation, &session_id)
@@ -405,12 +552,12 @@ impl Engine {
             return Ok(());
         }
         if self
-            .defer_subscription_cleanup(conversation, &session_id, owner_id)
+            .defer_subscription_cleanup(conversation, &session_id, owner_id, deferred)
             .await?
         {
             return Ok(());
         }
-        if super::pending_prompts::Delivery::current().is_some() {
+        if deferred && super::pending_prompts::Delivery::current().is_some() {
             return self
                 .begin_attachment(conversation, owner_id, session_id)
                 .await;
@@ -507,7 +654,7 @@ impl Engine {
                 sections: Vec::new(),
                 title: format!("{} · Attach failed", self.agent.display_name()),
                 subtitle: Some(session.to_string()),
-                body: format!("{error}\n\nRetry below or use /sessions to choose another session."),
+                body: format!("{error}\n\nRetry below or use /sessions in the main chat to choose another session."),
                 status: ViewStatus::Error,
                 actions: vec![retry],
             },
@@ -562,15 +709,12 @@ impl Engine {
             .cloned()
             .ok_or(EngineError::NoCurrentSession)?;
         let active = self.turns.active.lock().await.get(&session).cloned();
-        let session_label = self.session_label(&session).await;
+        let card_title = self.session_card_title(conversation, &session).await;
         self.send_view(
             conversation,
             &OutboundView {
                 sections: Vec::new(),
-                title: format!(
-                    "{} · {session_label}",
-                    self.agent.session_display_name(&session)
-                ),
+                title: card_title,
                 subtitle: active.as_ref().map(|turn| format!("Turn {turn} · running")),
                 body: active.map_or_else(
                     || "Session is idle.".into(),
@@ -672,10 +816,10 @@ impl Engine {
         history: &HistoryPage,
         presentation: HistoryPresentation,
     ) -> Result<(), EngineError> {
-        let session_label = self.session_label(session_id).await;
+        let card_title = self.session_card_title(conversation, session_id).await;
         let mut views = history_views(
             self.agent.session_display_name(session_id),
-            &session_label,
+            &card_title,
             history,
             presentation,
             self.output,
@@ -918,6 +1062,7 @@ impl Engine {
                 .task_session_event("session.pre-compact", session.as_str())
                 .await;
         }
+        let mut destination = conversation.clone();
         let target_session = if let Some(replacement) = result.replacement_session {
             let replacement_id = replacement.id.clone();
             let old_active = self.turns.active.lock().await.contains_key(&session);
@@ -926,7 +1071,12 @@ impl Engine {
                 .lock()
                 .await
                 .insert(replacement_id.clone(), replacement);
-            self.bind_subscribed_session(conversation, &replacement_id, old_active)
+            if self.topic_mode(conversation) {
+                destination = self
+                    .topic_for_session(conversation, owner_id, &replacement_id)
+                    .await?;
+            }
+            self.bind_subscribed_session(&destination, &replacement_id, old_active)
                 .await
                 .map_err(|error| AgentError::Uncertain(format!(
                     "Session command created {replacement_id}, but the local binding failed: {error}. Use /attach {replacement_id} after recovery."
@@ -935,10 +1085,9 @@ impl Engine {
         } else {
             session
         };
-        if let Some(name) = renamed_to
-            && let Some(summary) = self.sessions.cache.lock().await.get_mut(&target_session)
-        {
-            summary.name = Some(name);
+        let conversation = &destination;
+        if let Some(name) = renamed_to {
+            self.sessions.set_session_title(&target_session, name).await;
         }
         if let Some(turn_id) = &result.active_turn {
             self.turns
@@ -1000,6 +1149,7 @@ impl Engine {
                 )
                 .await;
             actions.push(ActionButton {
+                url: None,
                 disabled: false,
                 label: choice.label,
                 token,
@@ -1064,24 +1214,26 @@ impl Engine {
                 .await;
         }
         if let Some(displaced) = outcome.displaced_conversation {
-            let session_label = self.session_label(session_id).await;
             self.update_command_menu_best_effort(&displaced, false)
                 .await;
-            if let Err(error) = self
-                .send_view(
-                    &displaced,
-                    &OutboundView {
-                        sections: Vec::new(),
-                        title: format!("{} session moved", self.agent.display_name()),
-                        subtitle: Some(session_label),
-                        body: "This session was attached from another IM conversation.".into(),
-                        status: ViewStatus::Muted,
-                        actions: Vec::new(),
-                    },
-                )
-                .await
-            {
-                tracing::warn!(%error, ?displaced, "failed to notify a displaced conversation");
+            if conversation.topic_parts().is_none() && displaced.topic_parts().is_none() {
+                let session_label = self.session_label(session_id).await;
+                if let Err(error) = self
+                    .send_view(
+                        &displaced,
+                        &OutboundView {
+                            sections: Vec::new(),
+                            title: format!("{} session moved", self.agent.display_name()),
+                            subtitle: Some(session_label),
+                            body: "This session was attached from another IM conversation.".into(),
+                            status: ViewStatus::Muted,
+                            actions: Vec::new(),
+                        },
+                    )
+                    .await
+                {
+                    tracing::warn!(%error, ?displaced, "failed to notify a displaced conversation");
+                }
             }
         }
         self.sync_command_menu_best_effort(conversation, true).await;
@@ -1307,7 +1459,7 @@ impl Engine {
         if !self.agent.session_access(&session).await.can_write() {
             return self.show_read_only_notice(conversation).await;
         }
-        let session_label = self.session_label(&session).await;
+        let card_title = self.session_card_title(conversation, &session).await;
         let Some(queue) = self.agent.queued_prompts() else {
             self.send_view(
                 conversation,
@@ -1364,6 +1516,7 @@ impl Engine {
                     )
                     .await;
                 actions.push(ActionButton {
+                    url: None,
                     disabled: false,
                     label: label.into(),
                     token,
@@ -1375,10 +1528,7 @@ impl Engine {
             conversation,
             &OutboundView {
                 sections: Vec::new(),
-                title: format!(
-                    "{} · {session_label}",
-                    self.agent.session_display_name(&session)
-                ),
+                title: card_title,
                 subtitle: Some(format!(
                     "Queue · {count} {}",
                     if count == 1 { "message" } else { "messages" }
@@ -1422,6 +1572,24 @@ impl Engine {
             .ok_or(EngineError::NoCurrentSession)
     }
 
+    pub(super) async fn session_card_title(
+        &self,
+        conversation: &ConversationRef,
+        session: &SessionId,
+    ) -> String {
+        if conversation.topic_parts().is_some() {
+            return self.sessions.topic_title(session).await;
+        }
+        let cache = self.sessions.cache.lock().await;
+        super::presentation::qualified_session_title(
+            self.agent.session_display_name(session),
+            session,
+            cache
+                .get(session)
+                .and_then(super::presentation::session_title),
+        )
+    }
+
     pub(super) async fn session_label(&self, session_id: &SessionId) -> String {
         self.sessions
             .cache
@@ -1450,6 +1618,7 @@ impl Engine {
             )
             .await;
         ActionButton {
+            url: None,
             disabled: false,
             label: "Attach".into(),
             token,

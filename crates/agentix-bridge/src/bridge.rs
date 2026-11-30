@@ -137,6 +137,12 @@ impl Connection {
                         last_seq = frame.seq;
                         usage.record(agentix_metrics::global(), frame.token_usage.as_ref());
                         match &event {
+                            AgentEvent::SessionExited { .. } => {
+                                let Some(state) = state.upgrade() else { break };
+                                if !state.record_session_exit(&agent, &session, &instance).await {
+                                    break;
+                                }
+                            }
                             AgentEvent::InteractionRequested(request) => {
                                 if let Some(id) = request.rpc_id.as_str() {
                                     interactions.lock().unwrap().insert(id.to_owned());
@@ -390,6 +396,13 @@ impl AgentAdapter for BridgeAdapter {
     fn subscribe(&self) -> broadcast::Receiver<AgentEvent> {
         self.events.subscribe()
     }
+    async fn watch_session_lifecycle(&self, session: &SessionId, exited: bool) {
+        if exited {
+            self.server
+                .restore_exited_session(self.flavor, session)
+                .await;
+        }
+    }
     async fn terminal_input(
         &self,
         session: &SessionId,
@@ -469,6 +482,7 @@ impl AgentAdapter for BridgeAdapter {
                 let Some(connection) = connections.next() else {
                     break;
                 };
+                let events = self.events.clone();
                 pending.spawn(async move {
                     let Ok(value) = connection.request("info", json!({})).await else {
                         return Ok(None);
@@ -483,8 +497,16 @@ impl AgentAdapter for BridgeAdapter {
                             "Bridge metadata changed connection identity".into(),
                         ));
                     }
-                    let summary: SessionSummary = info.session.clone().into();
-                    *connection.snapshot.lock().unwrap() = info;
+                    let mut snapshot = connection.snapshot.lock().unwrap();
+                    if info.seq >= snapshot.seq {
+                        if info.session.name != snapshot.session.name
+                            && let Some(event) = crate::protocol::session_title_event(&info.session)
+                        {
+                            let _ = events.send(event);
+                        }
+                        *snapshot = info;
+                    }
+                    let summary: SessionSummary = snapshot.session.clone().into();
                     Ok::<_, AgentError>(Some((connection.pid, summary)))
                 });
             }

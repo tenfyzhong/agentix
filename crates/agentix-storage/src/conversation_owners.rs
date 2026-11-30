@@ -28,6 +28,19 @@ impl SqliteState {
         Ok(())
     }
 
+    pub async fn conversation_owner(
+        &self,
+        conversation: &ConversationRef,
+    ) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT owner_id FROM conversation_owners WHERE channel=? AND conversation_id=?",
+        )
+        .bind(conversation.channel.to_string())
+        .bind(&conversation.conversation_id)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
     pub async fn list_conversation_owners(
         &self,
     ) -> Result<Vec<(ConversationRef, String)>, sqlx::Error> {
@@ -48,6 +61,62 @@ impl SqliteState {
                     ConversationRef::new(channel, row.get::<String, _>("conversation_id")),
                     row.get("owner_id"),
                 ))
+            })
+            .collect()
+    }
+
+    /// Legacy private chats may have an owner stored only on a topic address.
+    pub async fn first_topic_owner(
+        &self,
+        parent: &ConversationRef,
+    ) -> Result<Option<String>, sqlx::Error> {
+        if parent.channel == ChannelKind::Telegram || parent.topic_parts().is_some() {
+            return Ok(None);
+        }
+        let prefix = format!("{}:", parent.conversation_id);
+        // The exclusive upper bound increments the last byte of the colon prefix.
+        let end = format!("{};", parent.conversation_id);
+        sqlx::query_scalar(
+            "SELECT owner_id FROM conversation_owners
+             WHERE channel = ?1 AND conversation_id > ?2 AND conversation_id < ?3
+             AND instr(substr(conversation_id, length(?2) + 1), ':') = 0
+             ORDER BY conversation_id LIMIT 1",
+        )
+        .bind(parent.channel.to_string())
+        .bind(prefix)
+        .bind(end)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    pub async fn mark_direct_conversation(
+        &self,
+        conversation: &ConversationRef,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO direct_conversations (channel, conversation_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+        )
+        .bind(conversation.channel.to_string())
+        .bind(&conversation.conversation_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn list_direct_conversations(&self) -> Result<Vec<ConversationRef>, sqlx::Error> {
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT channel, conversation_id FROM direct_conversations")
+                .fetch_all(&self.pool)
+                .await?;
+        rows.into_iter()
+            .map(|(kind, id)| {
+                let channel = kind.parse::<ChannelKind>().map_err(|error| {
+                    sqlx::Error::Decode(Box::new(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        error,
+                    )))
+                })?;
+                Ok(ConversationRef::new(channel, id))
             })
             .collect()
     }
@@ -76,6 +145,7 @@ mod tests {
             .save_conversation_owner(&feishu, "old-owner")
             .await
             .unwrap();
+        state.mark_direct_conversation(&feishu).await.unwrap();
         state
             .save_conversation_owner(&feishu, "new-owner")
             .await
@@ -88,7 +158,11 @@ mod tests {
         let state = SqliteState::open(&path).await.unwrap();
         let owners = state.list_conversation_owners().await.unwrap();
         assert_eq!(owners.len(), 2);
-        assert!(owners.contains(&(feishu, "new-owner".into())));
+        assert!(owners.contains(&(feishu.clone(), "new-owner".into())));
+        assert_eq!(
+            state.list_direct_conversations().await.unwrap(),
+            vec![feishu]
+        );
         state
             .reconcile_channel_identity(ChannelKind::Feishu, "bot-a")
             .await
@@ -102,5 +176,6 @@ mod tests {
             state.list_conversation_owners().await.unwrap(),
             vec![(telegram, "telegram-owner".into())]
         );
+        assert!(state.list_direct_conversations().await.unwrap().is_empty());
     }
 }

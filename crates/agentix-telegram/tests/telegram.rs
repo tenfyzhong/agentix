@@ -637,6 +637,7 @@ async fn private_claim_persists_the_telegram_owner_and_authorizes_follow_up_mess
         .unwrap()
         .unwrap();
     assert_eq!(message.event_id, "7:18");
+    assert!(message.direct_chat);
     assert_eq!(message.owner_id, "7");
     assert_eq!(
         message.payload,
@@ -702,6 +703,7 @@ async fn telegram_mock_long_polling_answers_callbacks_and_forwards_actions() {
         .unwrap()
         .unwrap_or_else(|| panic!("adapter stopped before callback delivery"));
     assert_eq!(envelope.event_id, "callback-1");
+    assert!(envelope.direct_chat);
     assert_eq!(
         envelope.payload,
         agentix_domain::InboundPayload::Action {
@@ -829,12 +831,14 @@ async fn telegram_mock_api_errors_are_channel_transport_errors() {
 fn callback_keyboards_only_expose_opaque_tokens() {
     let keyboard = render_keyboard(&[
         ActionButton {
+            url: None,
             disabled: false,
             label: "Allow once".into(),
             token: "0123456789abcdef".into(),
             style: ActionStyle::Primary,
         },
         ActionButton {
+            url: None,
             disabled: false,
             label: "Decline".into(),
             token: "fedcba9876543210".into(),
@@ -1160,6 +1164,7 @@ async fn telegram_forwards_authorized_message_edits_with_original_identity() {
     task.await.unwrap().unwrap();
     let envelope = result.expect("edited message was not forwarded").unwrap();
     assert_ne!(envelope.event_id, "42:11");
+    assert!(envelope.direct_chat);
     assert_eq!(
         serde_json::to_value(envelope.payload).unwrap(),
         serde_json::json!({"TextEdited":{"original_event_id":"42:11","version":301,"text":"/issue new Revised"}})
@@ -1290,6 +1295,7 @@ async fn issue_controls_send_opaque_tokens_through_the_telegram_adapter() {
     .enumerate()
     {
         view.actions.push(ActionButton {
+            url: None,
             label: (*label).into(),
             token: format!("issue-token-{n}"),
             style: if *label == "Cancel" {
@@ -1341,6 +1347,7 @@ async fn sectioned_task_board_sends_descriptions_with_their_buttons_before_foote
         ("Status", "status", ActionStyle::Primary),
     ] {
         view.actions.push(ActionButton {
+            url: None,
             disabled: false,
             label: title.into(),
             token: token.into(),
@@ -1390,4 +1397,26 @@ async fn sectioned_task_board_sends_descriptions_with_their_buttons_before_foote
             .unwrap()
             .starts_with("🔵")
     );
+}
+
+#[tokio::test]
+async fn lifecycle_contact_is_a_positive_private_chat_of_a_configured_owner() {
+    let channel = TelegramAdapter::new("test-token", [42]);
+    for (address, owner, expected) in [
+        ("42", Some("42"), true),
+        ("42", None, true),
+        ("42", Some("43"), false),
+        ("43", None, false),
+        ("-42", Some("42"), false),
+        ("-100123", Some("42"), false),
+        ("0", None, false),
+        ("unknown", None, false),
+    ] {
+        let conversation = ConversationRef::new(ChannelKind::Telegram, address);
+        assert_eq!(
+            channel.is_direct_chat(&conversation, owner).await.unwrap(),
+            expected,
+            "{address}"
+        );
+    }
 }

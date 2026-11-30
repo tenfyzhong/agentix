@@ -7,6 +7,36 @@ use larksuite_oapi_sdk_rs::card::v2::{
 };
 use std::collections::HashSet;
 
+pub(super) fn session_topic_root(content: &str) -> Option<OutboundView> {
+    let card: serde_json::Value = serde_json::from_str(content).ok()?;
+    if let Some(title) = card
+        .pointer("/header/title/content")
+        .and_then(|value| value.as_str())
+    {
+        let [markdown] = card.pointer("/body/elements")?.as_array()?.as_slice() else {
+            return None;
+        };
+        if markdown["tag"] != "markdown" {
+            return None;
+        }
+        return OutboundView::from_session_topic_root(title, markdown["content"].as_str()?);
+    }
+    // The default get-message response represents card paragraphs as rows of text runs.
+    let title = card["title"].as_str()?;
+    let mut lines = Vec::new();
+    for row in card["elements"].as_array()? {
+        let mut line = String::new();
+        for run in row.as_array()? {
+            if run["tag"] != "text" {
+                return None;
+            }
+            line.push_str(run["text"].as_str()?);
+        }
+        lines.push(line);
+    }
+    OutboundView::from_session_topic_root(title, &lines.join("\n"))
+}
+
 pub(super) fn view_body(view: &OutboundView, actions_disabled: bool) -> Body {
     let mut placed_actions = HashSet::new();
     let elements = if view.sections.is_empty() {

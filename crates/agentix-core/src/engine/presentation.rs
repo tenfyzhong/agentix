@@ -191,7 +191,7 @@ pub fn command_menu_for(
 
 pub(super) fn history_views(
     agent_name: &str,
-    session_label: &str,
+    card_title: &str,
     history: &HistoryPage,
     presentation: HistoryPresentation,
     output: crate::OutputConfig,
@@ -218,7 +218,7 @@ pub(super) fn history_views(
     };
     let mut views = vec![OutboundView {
         sections: Vec::new(),
-        title: format!("{agent_name} · {session_label}"),
+        title: card_title.to_owned(),
         subtitle: Some(subtitle.into()),
         body,
         status: ViewStatus::Info,
@@ -228,14 +228,14 @@ pub(super) fn history_views(
         history
             .turns
             .iter()
-            .map(|turn| history_turn_view(agent_name, session_label, turn, output)),
+            .map(|turn| history_turn_view(agent_name, card_title, turn, output)),
     );
     views
 }
 
 pub(super) fn history_turn_view(
     agent_name: &str,
-    session_label: &str,
+    card_title: &str,
     turn: &TurnSummary,
     output: crate::OutputConfig,
 ) -> OutboundView {
@@ -244,7 +244,7 @@ pub(super) fn history_turn_view(
 
     OutboundView {
         sections: buffer.view_sections(agent_name),
-        title: format!("{agent_name} · {session_label}"),
+        title: card_title.to_owned(),
         subtitle: Some(format!(
             "Turn {} · {}",
             short_identifier(&turn.id),
@@ -276,14 +276,14 @@ pub(super) fn live_turn_body(
 
 pub(super) fn live_turn_view(
     agent_name: &str,
-    session_label: &str,
+    card_title: &str,
     turn_id: &str,
     buffer: &TurnBuffer,
     delivery: DeliveryClass,
 ) -> OutboundView {
     OutboundView {
         sections: buffer.view_sections(agent_name),
-        title: format!("{agent_name} · {session_label}"),
+        title: card_title.to_owned(),
         subtitle: Some(format!(
             "{} {} · {}",
             if delivery == DeliveryClass::Draining {
@@ -433,25 +433,39 @@ pub(super) fn session_status_label(status: &SessionStatus) -> (&'static str, &'s
     }
 }
 
-pub(super) fn session_title(session: &SessionSummary) -> Option<&str> {
+pub(super) fn session_name(session: &SessionSummary) -> Option<&str> {
     session
         .name
         .as_deref()
         .map(str::trim)
         .filter(|title| !title.is_empty())
-        .or_else(|| {
-            session
-                .preview
-                .as_deref()
-                .map(str::trim)
-                .filter(|title| !title.is_empty())
-        })
+}
+
+pub(super) fn session_title(session: &SessionSummary) -> Option<&str> {
+    session_name(session).or_else(|| {
+        session
+            .preview
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+    })
 }
 
 pub(super) fn session_display_label(session: &SessionSummary) -> String {
-    let native = session.id.native_str();
-    let short = short_identifier(native);
-    session_title(session).map_or_else(|| short.to_owned(), |title| format!("{short} · {title}"))
+    session_label(&session.id, session_title(session))
+}
+
+pub(super) fn qualified_session_title(
+    agent_name: &str,
+    session: &SessionId,
+    title: Option<&str>,
+) -> String {
+    format!("{agent_name} · {}", session_label(session, title))
+}
+
+fn session_label(session: &SessionId, title: Option<&str>) -> String {
+    let short = short_identifier(session.native_str());
+    title.map_or_else(|| short.to_owned(), |title| format!("{short} · {title}"))
 }
 
 pub(super) fn input_questions(request: &InteractionRequest) -> Vec<InputQuestion> {
