@@ -273,6 +273,9 @@ impl ChannelAdapter for SlackAdapter {
             OutboundView::from_session_topic_root(header["text"]["text"].as_str()?, &body)
         }))
     }
+    fn topic_root_title_matches(&self, rendered: &str, expected: &str) -> bool {
+        rendered == render::header_text(expected)
+    }
     async fn register_session_topic(&self, topic: &ConversationRef) {
         self.topics.lock().await.insert(topic.clone());
     }

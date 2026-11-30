@@ -5,6 +5,13 @@ fn truncate(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
 
+pub(super) fn header_text(title: &str) -> &str {
+    title
+        .char_indices()
+        .nth(150)
+        .map_or(title, |(end, _)| &title[..end])
+}
+
 fn escaped_char(character: char, buffer: &mut [u8; 4]) -> &str {
     match character {
         '&' => "&amp;",
@@ -112,7 +119,7 @@ pub fn render_view(view: &OutboundView) -> Result<Value, ChannelError> {
         &view.title
     };
     let mut blocks =
-        vec![json!({"type":"header","text":{"type":"plain_text","text":truncate(title,150)}})];
+        vec![json!({"type":"header","text":{"type":"plain_text","text":header_text(title)}})];
     if let Some(subtitle) = view.subtitle.as_deref().filter(|text| !text.is_empty()) {
         blocks.push(json!({"type":"context","elements":[{"type":"plain_text","text":truncate(subtitle,2000)}]}));
     }

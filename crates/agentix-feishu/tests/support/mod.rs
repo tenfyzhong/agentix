@@ -209,6 +209,10 @@ async fn serve_request(
     let method = request.method.clone();
     let chat_send = method == "POST" && target.contains("?receive_id_type=");
     let sent_message = chat_send.then(|| serde_json::from_str::<Value>(&request.body).unwrap());
+    let patched_content = (method == "PATCH")
+        .then(|| serde_json::from_str::<Value>(&request.body).ok())
+        .flatten()
+        .and_then(|patch| patch.get("content").cloned());
     let request_index = {
         let mut requests = requests.lock().await;
         let index = requests.len();
@@ -261,16 +265,7 @@ async fn serve_request(
     } else if method == "GET"
         && let Some(message_id) = request_message_id(&target)
     {
-        let message = messages.lock().await.get(message_id).cloned();
-        match message {
-            Some(message) => serde_json::json!({
-                "code": 0,
-                "msg": "ok",
-                "data": {"items": [message]}
-            })
-            .to_string(),
-            None => serde_json::json!({"code": 230_001, "msg": "unknown mock message"}).to_string(),
-        }
+        mock_get_message(&messages, message_id).await
     } else if target.starts_with("/open-apis/im/v1/messages") {
         let message_id = if let Some(message) = sent_message {
             let id = next_message_id(&successful_message_deliveries);
@@ -285,6 +280,13 @@ async fn serve_request(
             );
             requests.lock().await[request_index].sent_message_id = Some(id.clone());
             id
+        } else if let (Some(message_id), Some(content)) =
+            (request_message_id(&target), patched_content)
+        {
+            if let Some(message) = messages.lock().await.get_mut(message_id) {
+                message["body"]["content"] = content;
+            }
+            message_id.to_owned()
         } else {
             "om_mock_message".to_owned()
         };
@@ -299,6 +301,18 @@ async fn serve_request(
             .to_string()
     };
     write_response(&mut stream, &body, status).await;
+}
+
+async fn mock_get_message(messages: &Mutex<HashMap<String, Value>>, message_id: &str) -> String {
+    match messages.lock().await.get(message_id) {
+        Some(message) => serde_json::json!({
+            "code": 0,
+            "msg": "ok",
+            "data": {"items": [message]}
+        })
+        .to_string(),
+        None => serde_json::json!({"code": 230_001, "msg": "unknown mock message"}).to_string(),
+    }
 }
 
 fn mock_chat_info(target: &str) -> String {

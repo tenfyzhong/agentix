@@ -498,10 +498,24 @@ impl SessionService {
                 .get(&summary.id)
                 .and_then(|cached| cached.name.clone());
         }
-        if let Some(name) = session_name(summary) {
-            self.topic_titles.schedule(&self.state, &summary.id, name);
-        }
         cache.insert(summary.id.clone(), summary.clone());
+    }
+
+    /// Queue remote work after delivering the picker. A rename may have arrived during delivery.
+    pub(super) async fn schedule_listed_topic_titles(
+        &self,
+        listed: &[SessionSummary],
+        topic_chat: Option<&ConversationRef>,
+    ) {
+        let parent = topic_chat.and_then(|chat| chat.topic_parts().map(|(parent, _)| parent));
+        let verify_parent = parent.as_ref().or(topic_chat);
+        let cache = self.cache.lock().await;
+        for session in listed {
+            if let Some(name) = cache.get(&session.id).and_then(session_name) {
+                self.topic_titles
+                    .schedule_update(&self.state, &session.id, name, verify_parent);
+            }
+        }
     }
 
     async fn has_title(&self, session_id: &SessionId) -> bool {

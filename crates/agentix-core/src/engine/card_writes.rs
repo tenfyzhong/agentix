@@ -479,6 +479,9 @@ impl ChannelAdapter for OrderedChannel {
     ) -> Result<Option<OutboundView>, ChannelError> {
         self.inner.existing_topic_root(parent, root).await
     }
+    fn topic_root_title_matches(&self, rendered: &str, expected: &str) -> bool {
+        self.inner.topic_root_title_matches(rendered, expected)
+    }
     async fn recover_topic_root(
         &self,
         parent: &ConversationRef,

@@ -1229,6 +1229,15 @@ struct FakeChannel {
     disabled_actions: Arc<Mutex<Vec<MessageRef>>>,
     fail_disable_message: Arc<Mutex<Option<String>>>,
     messages: Arc<Mutex<HashMap<MessageRef, OutboundView>>>,
+    topic_root_reads: Arc<Mutex<Vec<MessageRef>>>,
+    next_topic_root_read_gate: Arc<
+        Mutex<
+            Option<(
+                tokio_util::sync::CancellationToken,
+                tokio_util::sync::CancellationToken,
+            )>,
+        >,
+    >,
     session_commands: Arc<Mutex<Vec<(ConversationRef, bool)>>>,
     menus: Arc<Mutex<Vec<CommandMenu>>>,
     synced_menus: Arc<Mutex<Vec<CommandMenu>>>,
@@ -1300,6 +1309,22 @@ impl ChannelAdapter for FakeChannel {
         Ok(topic
             .topic_parts()
             .map(|(_, root)| format!("https://example.test/topic/{root}")))
+    }
+
+    async fn existing_topic_root(
+        &self,
+        parent: &ConversationRef,
+        root: &str,
+    ) -> Result<Option<OutboundView>, ChannelError> {
+        let message = MessageRef::new(parent.clone(), root);
+        let view = self.messages.lock().unwrap().get(&message).cloned();
+        self.topic_root_reads.lock().unwrap().push(message);
+        let gate = self.next_topic_root_read_gate.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.cancel();
+            release.cancelled().await;
+        }
+        Ok(view)
     }
 
     fn supports_session_topics(&self, chat: &ConversationRef) -> bool {
@@ -8394,6 +8419,9 @@ async fn disabled_multiplexer_has_no_commands_or_workspace_access() {
 mod workspace_directory_tests;
 #[path = "support/workspace_topics.rs"]
 mod workspace_topics;
+
+#[path = "support/picker_titles.rs"]
+mod picker_titles;
 
 #[tokio::test]
 async fn new_session_waits_through_exit_and_drains_gap_messages_in_order() {

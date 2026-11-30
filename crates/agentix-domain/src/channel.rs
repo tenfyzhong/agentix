@@ -306,6 +306,11 @@ pub trait ChannelAdapter: Send + Sync {
         Ok(None)
     }
 
+    /// Compare a title read from the channel with the expected title as rendered by it.
+    fn topic_root_title_matches(&self, rendered: &str, expected: &str) -> bool {
+        rendered == expected
+    }
+
     /// Search this bot's recent top-level messages after an ambiguous creation result.
     async fn recover_topic_root(
         &self,

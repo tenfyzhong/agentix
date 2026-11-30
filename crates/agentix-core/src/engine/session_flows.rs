@@ -279,7 +279,7 @@ impl Engine {
         kind: Option<crate::AgentKind>,
     ) -> Result<(), EngineError> {
         let title_revision = self.sessions.title_revision();
-        let page = self
+        let mut page = self
             .sessions
             .filtered_sessions(self.agent.as_ref(), kind)
             .await?;
@@ -291,24 +291,25 @@ impl Engine {
         let picker_messages = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
         let action_group = Uuid::new_v4().simple().to_string();
         let topic_picker = super::workspace_picker::Picker::default();
-        for (index, mut session) in page.into_iter().enumerate() {
+        let topic_mode = self.topic_mode(conversation);
+        for (index, session) in page.iter_mut().enumerate() {
             self.sessions
-                .remember_session_summary(&mut session, title_revision)
+                .remember_session_summary(session, title_revision)
                 .await;
             let title = format!(
                 "{} · {}",
                 self.agent.session_display_name(&session.id),
-                session_display_label(&session)
+                session_display_label(session)
             );
             let is_current = current_session.as_ref() == Some(&session.id);
             let (status_icon, status_label) = session_status_label(&session.status);
             if !body.is_empty() {
                 body.push_str("\n\n");
             }
-            let location = session_picker_location(&session);
+            let location = session_picker_location(session);
             let telegram_card = (conversation.channel == crate::ChannelKind::Telegram).then(|| {
                 telegram_session_card(
-                    &session,
+                    session,
                     self.agent.session_display_name(&session.id),
                     &location,
                     is_current,
@@ -319,7 +320,7 @@ impl Engine {
                 index + 1,
             ));
             body.push_str(&item);
-            let action = if self.topic_mode(conversation) {
+            let action = if topic_mode {
                 self.topic_picker_button(conversation, owner_id, &session.id, &topic_picker)
                     .await?
             } else {
@@ -361,11 +362,6 @@ impl Engine {
                 action_tokens,
             });
         }
-        if !telegram_cards.is_empty() {
-            self.send_telegram_picker(conversation, telegram_cards, &picker_messages)
-                .await?;
-            return Ok(());
-        }
         let view = OutboundView {
             sections,
             title: format!("Existing {} sessions", self.agent.display_name()),
@@ -374,12 +370,18 @@ impl Engine {
             status: ViewStatus::Info,
             actions,
         };
-        if self.topic_mode(conversation) {
+        if !telegram_cards.is_empty() {
+            self.send_telegram_picker(conversation, telegram_cards, &picker_messages)
+                .await?;
+        } else if topic_mode {
             self.send_picker_view(conversation, &topic_picker, &view)
                 .await?;
         } else {
             self.send_view(conversation, &view).await?;
         }
+        self.sessions
+            .schedule_listed_topic_titles(&page, topic_mode.then_some(conversation))
+            .await;
         Ok(())
     }
 

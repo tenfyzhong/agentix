@@ -712,6 +712,27 @@ async fn topic_permalink_uses_the_root_timestamp_for_lookup_and_navigation() {
 }
 
 #[tokio::test]
+async fn topic_title_comparison_matches_the_visible_slack_header() {
+    let server = Server::new(|_| unreachable!("comparing titles does not call Slack")).await;
+    let adapter = adapter(&server);
+    let short = "Codex · 01a22c4a · Current title";
+    assert!(adapter.topic_root_title_matches(short, short));
+    assert!(!adapter.topic_root_title_matches("Codex · 01a22c4a", short));
+
+    let title = format!("Codex · 01a22c4a · {}字", "话".repeat(150));
+    let view = OutboundView::text(&title, "Session resumed");
+    let payload = agentix_slack::render_view(&view).unwrap();
+    let header = payload["blocks"][0]["text"]["text"].as_str().unwrap();
+    assert_eq!(header.chars().count(), 150);
+    assert!(adapter.topic_root_title_matches(header, &title));
+
+    let stale_header = format!("{}异", header.chars().take(149).collect::<String>());
+    assert!(!adapter.topic_root_title_matches(&stale_header, &title));
+    let incomplete_header = header.chars().take(149).collect::<String>();
+    assert!(!adapter.topic_root_title_matches(&incomplete_header, &title));
+}
+
+#[tokio::test]
 async fn legacy_topic_lookup_checks_timestamp_author_and_message_kind() {
     const ROOT: &str = "1.000001";
     const BODY: &str = "Session thr_a · Reply in this topic to continue.

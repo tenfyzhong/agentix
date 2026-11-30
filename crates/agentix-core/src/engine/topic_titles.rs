@@ -7,7 +7,7 @@ use crate::{
 use agentix_domain::DeliveryAttempt;
 use agentix_storage::StoredSessionTopic;
 use futures_util::{StreamExt, stream};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::task::JoinSet;
@@ -34,10 +34,19 @@ struct TopicRoots {
 
 #[derive(Default)]
 struct Work {
-    pending: HashMap<SessionId, String>,
+    pending: HashMap<SessionId, TitleUpdate>,
     waiting: VecDeque<SessionId>,
     running: bool,
     workers: JoinSet<()>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct TitleUpdate {
+    title: String,
+    all_topics: bool,
+    verify_parents: HashSet<ConversationRef>,
+    // A picker queued during a remote read needs a fresh observation after that read.
+    verification_revision: u64,
 }
 
 impl TopicTitles {
@@ -68,6 +77,16 @@ impl TopicTitles {
     }
 
     pub(super) fn schedule(&self, state: &SqliteState, session: &SessionId, name: &str) {
+        self.schedule_update(state, session, name, None);
+    }
+
+    pub(super) fn schedule_update(
+        &self,
+        state: &SqliteState,
+        session: &SessionId,
+        name: &str,
+        verify_parent: Option<&ConversationRef>,
+    ) {
         if self.roots.channels.lock().unwrap().is_empty() {
             return;
         }
@@ -80,11 +99,16 @@ impl TopicTitles {
                 work.running = false;
             }
         }
-        if let Some(pending) = work.pending.get_mut(session) {
-            *pending = title;
-        } else {
-            work.pending.insert(session.clone(), title);
+        if !work.pending.contains_key(session) {
             work.waiting.push_back(session.clone());
+        }
+        let update = work.pending.entry(session.clone()).or_default();
+        update.title = title;
+        if let Some(parent) = verify_parent {
+            update.verify_parents.insert(parent.clone());
+            update.verification_revision += 1;
+        } else {
+            update.all_topics = true;
         }
         if !work.running {
             work.running = true;
@@ -159,31 +183,48 @@ impl TopicRoots {
         &self,
         state: &SqliteState,
         session: &SessionId,
-        title: &str,
+        request: &TitleUpdate,
     ) -> Result<(), EngineError> {
         let mut result = Ok(());
         for topic in state.session_topics_for_session(session).await? {
+            let verify = request.verify_parents.contains(&topic.parent);
+            if !verify && !request.all_topics {
+                continue;
+            }
             let Some(channel) = self.channel(&topic.parent) else {
                 continue;
             };
             let update = async {
-                let Some(mut view) = current_view(channel.as_ref(), &topic).await? else {
+                let current = if verify {
+                    channel
+                        .existing_topic_root(&topic.parent, &topic.root)
+                        .await?
+                } else {
+                    current_view(channel.as_ref(), &topic).await?
+                };
+                let Some(mut view) = current else {
                     return Ok(());
                 };
-                let body = if topic.exited || view.body == lifecycle_label(true) {
+                // A picker checks only the header. Keep the observed remote body on a title repair.
+                let body = if !verify && (topic.exited || view.body == lifecycle_label(true)) {
                     lifecycle_label(topic.exited)
                 } else {
                     &view.body
                 };
-                if view.title == title && view.body == body {
-                    if topic.rendered_title.is_none() {
+                let title = request.title.as_str();
+                // The database keeps the full title even on channels with shorter visible headers.
+                let title_matches =
+                    view.title == title || channel.topic_root_title_matches(&view.title, title);
+                if title_matches && view.body == body {
+                    if topic.rendered_title.as_deref() != Some(title)
+                        || topic.rendered_body.as_deref() != Some(body)
+                    {
                         state
-                            .mark_topic_rendered(&topic, session, &view.title, &view.body)
+                            .mark_topic_rendered(&topic, session, title, body)
                             .await?;
                     }
                     return Ok(());
                 }
-                // Preserve root content and any newer durable lifecycle state.
                 view.body = body.to_owned();
                 view.title = title.to_owned();
                 patch_root(channel.as_ref(), state, session, &topic, &view).await
@@ -267,20 +308,20 @@ async fn update_session(
     let mut retries = 0;
     loop {
         let guard = roots.lock(&session).await;
-        let Some(title) = work
+        let Some(request) = work
             .upgrade()
             .and_then(|work| work.lock().unwrap().pending.get(&session).cloned())
         else {
             return;
         };
-        let result = roots.update_titles(state, &session, &title).await;
+        let result = roots.update_titles(state, &session, &request).await;
         drop(guard);
         let Some(shared) = work.upgrade() else {
             return;
         };
         let delay = {
             let mut work = shared.lock().unwrap();
-            if work.pending.get(&session) != Some(&title) {
+            if work.pending.get(&session) != Some(&request) {
                 retries = 0;
                 continue;
             }

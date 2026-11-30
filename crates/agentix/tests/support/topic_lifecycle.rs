@@ -232,23 +232,8 @@ async fn feishu_saved_topic_title_scenario() {
     let body = "Session resumed";
     let parent = ConversationRef::new(ChannelKind::Feishu, "oc_p2p");
     let root = "om_saved_root";
-    let card_body = serde_json::json!({
-        "schema": "2.0",
-        "header": {"title": {"tag": "plain_text", "content": native_id.short()}},
-        "body": {"elements": [{"tag": "markdown", "content": body, "element_id": "_2"}]}
-    });
     let api = MockFeishuApi::start().await;
-    api.set_message(
-        root,
-        serde_json::json!({
-            "message_id": root,
-            "chat_id": parent.conversation_id,
-            "msg_type": "interactive",
-            "sender": {"id": "mock-app", "id_type": "app_id", "sender_type": "app"},
-            "body": {"content": card_body.to_string()}
-        }),
-    )
-    .await;
+    set_remote_root(&api, &parent, root, native_id.short(), body).await;
     let codex = MockCodexAppServer::start();
     codex
         .add_thread(MockThread::new(native_id.as_str(), name, "/work"))
@@ -307,6 +292,142 @@ async fn feishu_saved_topic_title_scenario() {
     assert_eq!(elements.len(), 1);
     assert_eq!(elements[0]["tag"], "markdown");
     assert_eq!(elements[0]["content"], body);
+}
+
+#[test]
+fn feishu_sessions_repairs_the_remote_title_when_the_cached_title_already_matches() {
+    with_feishu_sdk_stack(feishu_sessions_title_reconciliation_scenario());
+}
+
+async fn feishu_sessions_title_reconciliation_scenario() {
+    let session = SessionId::new("01a22c4a-0000-7000-8000-000000000001");
+    let name = "设计跨平台 Session 话题聚合";
+    let title = "Codex · 01a22c4a · 设计跨平台 Session 话题聚合";
+    let body = "Session resumed";
+    let parent = ConversationRef::new(ChannelKind::Feishu, "oc_mock_chat");
+    let root = "om_drifted_root";
+    let root_target = format!("/open-apis/im/v1/messages/{root}");
+    let raw_card_target = format!("{root_target}?card_msg_content_type=user_card_content");
+    let api = MockFeishuApi::start().await;
+    set_remote_root(&api, &parent, root, session.short(), body).await;
+
+    let codex = MockCodexAppServer::start();
+    codex
+        .add_thread(MockThread::new(session.as_str(), name, "/work"))
+        .await;
+    let client = Arc::new(CodexClient::connect(codex.endpoint()).await.unwrap());
+    let state = SqliteState::in_memory().await.unwrap();
+    state
+        .save_session_topic(&parent, &session, root)
+        .await
+        .unwrap();
+    let topics = state.session_topics_for_session(&session).await.unwrap();
+    assert!(
+        state
+            .mark_topic_rendered(&topics[0], &session, title, "Cached body")
+            .await
+            .unwrap()
+    );
+    let channel = adapter(&api);
+    let engine = Arc::new(Engine::new(
+        client.clone(),
+        state.clone(),
+        vec![channel.clone()],
+    ));
+    let shutdown = CancellationToken::new();
+    let stack = spawn_channel_stack(client, channel, shutdown.clone(), engine);
+    let timestamp = now();
+    let is_read = |request: &feishu_support::CapturedRequest| {
+        request.method == "GET" && request.target == raw_card_target
+    };
+    let is_edit = |request: &feishu_support::CapturedRequest| {
+        request.method == "PATCH" && request.target == root_target
+    };
+
+    assert_existing_topic_picker(&api, "stale-title-picker", &timestamp, root).await;
+    let repaired =
+        wait_for_value(|| async { api.requests().await.into_iter().find(is_edit) }).await;
+    assert_eq!(card(&repaired)["header"]["title"]["content"], title);
+    assert_eq!(card(&repaired)["body"]["elements"][0]["content"], body);
+    assert!(api.requests().await.iter().any(is_read));
+
+    wait_until(|| async {
+        state.session_topics_for_session(&session).await.unwrap()[0]
+            .rendered_body
+            .as_deref()
+            == Some(body)
+    })
+    .await;
+    assert!(
+        state
+            .mark_topic_rendered(&topics[0], &session, "Stale cached title", body)
+            .await
+            .unwrap()
+    );
+    let offset = assert_existing_topic_picker(&api, "aligned-title-picker", &timestamp, root).await;
+    wait_until(|| async {
+        state.session_topics_for_session(&session).await.unwrap()[0]
+            .rendered_title
+            .as_deref()
+            == Some(title)
+    })
+    .await;
+    let requests = api.requests().await;
+    assert!(requests.iter().skip(offset).any(is_read));
+    assert!(
+        !requests.iter().skip(offset).any(is_edit),
+        "an aligned remote title should not be edited"
+    );
+    shutdown.cancel();
+    join_stack(stack).await;
+
+    assert!(
+        api.requests().await.iter().all(|request| {
+            request.method != "POST"
+                || (!request.body.contains("Topic reference:")
+                    && !request.target.ends_with("/reply"))
+        }),
+        "title reconciliation should reuse the existing topic without posting to it"
+    );
+}
+
+async fn assert_existing_topic_picker(
+    api: &MockFeishuApi,
+    event_id: &str,
+    timestamp: &str,
+    root: &str,
+) -> usize {
+    let offset = api.requests().await.len();
+    api.push_event(feishu_message(event_id, timestamp, "/sessions"))
+        .await;
+    let button = feishu_picker_button(api, offset, "POST", "Open topic").await;
+    assert_feishu_topic_button(&button, root);
+    offset
+}
+
+async fn set_remote_root(
+    api: &MockFeishuApi,
+    parent: &ConversationRef,
+    root: &str,
+    title: &str,
+    body: &str,
+) {
+    let card = serde_json::json!({
+        "schema": "2.0",
+        "header": {"title": {"tag": "plain_text", "content": title}},
+        "body": {"elements": [{"tag": "markdown", "content": body, "element_id": "_2"}]}
+    });
+    api.set_message(
+        root,
+        serde_json::json!({
+            "message_id": root,
+            "chat_id": parent.conversation_id,
+            "msg_type": "interactive",
+            "sender": {"id": "mock-app", "id_type": "app_id", "sender_type": "app"},
+            "body": {"content": card.to_string()}
+        }),
+    )
+    .await;
 }
 
 fn now() -> String {
