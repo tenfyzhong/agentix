@@ -51,7 +51,8 @@ fn remote_card(channel: &FakeChannel, message: &MessageRef, title: &str, body: &
 #[tokio::test]
 async fn sessions_picker_repairs_actual_title_in_its_chat_only() {
     let session = SessionId::new("thr_a");
-    let expected = "Codex · thr_a · Parser cleanup";
+    let expected = "Parser cleanup";
+    let old_title = "Codex · thr_a · Parser cleanup";
     for (kind, chat_id) in [
         (ChannelKind::Slack, "T:C"),
         (ChannelKind::Feishu, "oc_room"),
@@ -72,7 +73,7 @@ async fn sessions_picker_repairs_actual_title_in_its_chat_only() {
         );
         store_root(&state, &session, &root, expected, "Cached body").await;
         store_root(&state, &session, &other_root, expected, "Outside body").await;
-        remote_card(&channel, &root, "Old title", "Remote body");
+        remote_card(&channel, &root, old_title, "Remote body");
         remote_card(&channel, &other_root, "Outside title", "Outside body");
 
         let entered = CancellationToken::new();
@@ -88,7 +89,7 @@ async fn sessions_picker_repairs_actual_title_in_its_chat_only() {
         tokio::time::timeout(Duration::from_secs(2), entered.cancelled())
             .await
             .expect("the picker must start the root lookup");
-        assert_eq!(channel.messages.lock().unwrap()[&root].title, "Old title");
+        assert_eq!(channel.messages.lock().unwrap()[&root].title, old_title);
         assert!(channel.sent().iter().any(|(_, view)| {
             view.actions
                 .iter()
@@ -140,7 +141,7 @@ async fn sessions_picker_recaches_matching_remote_title_without_an_edit() {
         state.clone(),
         vec![channel.clone()],
     );
-    let title = "Codex · thr_a · Parser cleanup";
+    let title = "Parser cleanup";
     let body = "Session exited";
     store_root(
         &state,
@@ -182,7 +183,7 @@ async fn sessions_picker_waits_for_a_verified_root_and_skips_unnamed_sessions() 
     }
     let state = SqliteState::in_memory().await.unwrap();
     let engine = Engine::new(agent, state.clone(), vec![channel.clone()]);
-    let title = "Codex · thr_a · Parser cleanup";
+    let title = "Parser cleanup";
     store_root(&state, &named, &named_root, "Unknown title", "Cached body").await;
     store_root(&state, &unnamed, &unnamed_root, "Unnamed", "Unnamed body").await;
     remote_card(&channel, &unnamed_root, "Unnamed", "Unnamed body");

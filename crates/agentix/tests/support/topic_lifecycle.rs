@@ -196,10 +196,7 @@ async fn feishu_delayed_title_scenario() {
     api.push_event(status).await;
     let root_target = format!("/open-apis/im/v1/messages/{root}");
     let is_root_title_update = |request: &feishu_support::CapturedRequest| {
-        request.method == "PATCH"
-            && request.target == root_target
-            && card(request)["header"]["title"]["content"]
-                == "Codex · thr_late · Late session title"
+        request.method == "PATCH" && request.target == root_target
     };
     wait_until(|| async { api.requests().await.iter().any(is_root_title_update) }).await;
 
@@ -216,6 +213,10 @@ async fn feishu_delayed_title_scenario() {
         .filter(is_root_title_update)
         .collect();
     assert_eq!(title_updates.len(), 1);
+    assert_eq!(
+        card(&title_updates[0])["header"]["title"]["content"],
+        "Late session title"
+    );
     assert_eq!(card(&title_updates[0])["body"], card(initial_root)["body"]);
 }
 
@@ -228,7 +229,6 @@ async fn feishu_saved_topic_title_scenario() {
     let native_id = SessionId::new("01a22c4a-0000-7000-8000-000000000001");
     let session = SessionRef::new(AgentKind::Codex, native_id.clone()).encode();
     let name = "设计跨平台 Session 话题聚合";
-    let title = "Codex · 01a22c4a · 设计跨平台 Session 话题聚合";
     let body = "Session resumed";
     let parent = ConversationRef::new(ChannelKind::Feishu, "oc_p2p");
     let root = "om_saved_root";
@@ -269,7 +269,7 @@ async fn feishu_saved_topic_title_scenario() {
     let topics = state.session_topics_for_session(&session).await.unwrap();
     assert_eq!(topics.len(), 1);
     assert_eq!(topics[0].root, root);
-    assert_eq!(topics[0].rendered_title.as_deref(), Some(title));
+    assert_eq!(topics[0].rendered_title.as_deref(), Some(name));
     assert_eq!(topics[0].rendered_body.as_deref(), Some(body));
     assert!(state.list_bindings().await.unwrap().is_empty());
 
@@ -286,7 +286,7 @@ async fn feishu_saved_topic_title_scenario() {
     assert_eq!(message_requests[1].method, "PATCH");
     assert_eq!(message_requests[1].target, root_target);
     let updated = card(message_requests[1]);
-    assert_eq!(updated["header"]["title"]["content"], title);
+    assert_eq!(updated["header"]["title"]["content"], name);
     assert_eq!(updated["config"]["update_multi"], true);
     let elements = updated["body"]["elements"].as_array().unwrap();
     assert_eq!(elements.len(), 1);
@@ -302,14 +302,14 @@ fn feishu_sessions_repairs_the_remote_title_when_the_cached_title_already_matche
 async fn feishu_sessions_title_reconciliation_scenario() {
     let session = SessionId::new("01a22c4a-0000-7000-8000-000000000001");
     let name = "设计跨平台 Session 话题聚合";
-    let title = "Codex · 01a22c4a · 设计跨平台 Session 话题聚合";
+    let previous_title = "Codex · 01a22c4a · 设计跨平台 Session 话题聚合";
     let body = "Session resumed";
     let parent = ConversationRef::new(ChannelKind::Feishu, "oc_mock_chat");
     let root = "om_drifted_root";
     let root_target = format!("/open-apis/im/v1/messages/{root}");
     let raw_card_target = format!("{root_target}?card_msg_content_type=user_card_content");
     let api = MockFeishuApi::start().await;
-    set_remote_root(&api, &parent, root, session.short(), body).await;
+    set_remote_root(&api, &parent, root, previous_title, body).await;
 
     let codex = MockCodexAppServer::start();
     codex
@@ -324,7 +324,7 @@ async fn feishu_sessions_title_reconciliation_scenario() {
     let topics = state.session_topics_for_session(&session).await.unwrap();
     assert!(
         state
-            .mark_topic_rendered(&topics[0], &session, title, "Cached body")
+            .mark_topic_rendered(&topics[0], &session, name, "Cached body")
             .await
             .unwrap()
     );
@@ -347,7 +347,7 @@ async fn feishu_sessions_title_reconciliation_scenario() {
     assert_existing_topic_picker(&api, "stale-title-picker", &timestamp, root).await;
     let repaired =
         wait_for_value(|| async { api.requests().await.into_iter().find(is_edit) }).await;
-    assert_eq!(card(&repaired)["header"]["title"]["content"], title);
+    assert_eq!(card(&repaired)["header"]["title"]["content"], name);
     assert_eq!(card(&repaired)["body"]["elements"][0]["content"], body);
     assert!(api.requests().await.iter().any(is_read));
 
@@ -369,7 +369,7 @@ async fn feishu_sessions_title_reconciliation_scenario() {
         state.session_topics_for_session(&session).await.unwrap()[0]
             .rendered_title
             .as_deref()
-            == Some(title)
+            == Some(name)
     })
     .await;
     let requests = api.requests().await;

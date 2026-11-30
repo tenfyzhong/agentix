@@ -116,11 +116,11 @@ impl TitleQueue {
 }
 
 impl SessionService {
-    pub(super) fn new(state: SqliteState, agent: Arc<dyn AgentAdapter>) -> Self {
+    pub(super) fn new(state: SqliteState) -> Self {
         Self {
             state,
             cleanup: super::subscription_cleanup::SubscriptionCleanup::default(),
-            topic_titles: Arc::new(TopicTitles::new(agent)),
+            topic_titles: Arc::default(),
             transitions: Mutex::new(()),
             bindings: Mutex::new(BindingTable::default()),
             cache: Arc::new(Mutex::new(HashMap::new())),
@@ -179,10 +179,7 @@ impl SessionService {
                 .await?;
             let name = self.named_title(session).await;
             let view = crate::OutboundView::text(
-                name.as_deref().map_or_else(
-                    || label.to_owned(),
-                    |name| self.topic_titles.root_title(session, name),
-                ),
+                name.as_deref().unwrap_or(label),
                 format!(
                     "Session {}\n\nTopic reference: {receipt}",
                     super::short_identifier(session.native_str())

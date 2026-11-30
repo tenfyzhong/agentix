@@ -14,7 +14,7 @@ use std::{
 use tokio::sync::broadcast;
 
 // A throttled render must not call the agent or send a channel update.
-pub(super) struct UnusedAgent;
+struct UnusedAgent;
 
 #[async_trait]
 impl AgentAdapter for UnusedAgent {
@@ -4148,10 +4148,8 @@ impl AgentAdapter for TitleProbe {
 #[tokio::test]
 async fn missing_titles_are_read_fairly_across_sessions() {
     let agent = Arc::new(TitleProbe::default());
-    let service = super::session_service::SessionService::new(
-        SqliteState::in_memory().await.unwrap(),
-        agent.clone(),
-    );
+    let service =
+        super::session_service::SessionService::new(SqliteState::in_memory().await.unwrap());
     service
         .refresh_session_title(agent.clone(), &SessionId::new("slow"))
         .await;

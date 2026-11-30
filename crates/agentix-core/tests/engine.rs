@@ -14694,10 +14694,7 @@ async fn session_topics_open_independently_and_follow_exit_and_resume() {
             .await
             .unwrap();
         let root = state.session_topic(&chat, &id).await.unwrap().unwrap();
-        let expected_title = [
-            "Codex · thr_a · Parser cleanup",
-            "Codex · thr_b · Daemon startup",
-        ][index];
+        let expected_title = ["Parser cleanup", "Daemon startup"][index];
         assert!(channel.sent().iter().any(|(dest, view)| dest == &chat
             && view.body.contains("Topic reference:")
             && view.title == expected_title));
@@ -14725,6 +14722,7 @@ async fn session_topics_open_independently_and_follow_exit_and_resume() {
         .await
         .unwrap()
         .unwrap();
+    let root_message = MessageRef::new(chat.clone(), &root);
     engine
         .handle_agent_event(AgentEvent::SessionExited {
             session_id: "thr_a".into(),
@@ -14732,6 +14730,10 @@ async fn session_topics_open_independently_and_follow_exit_and_resume() {
         .await
         .unwrap();
     assert!(state.topic_exited(&chat, &root).await.unwrap());
+    assert_eq!(
+        channel.messages.lock().unwrap()[&root_message].title,
+        "Parser cleanup"
+    );
     engine
         .handle_agent_event(AgentEvent::SessionResumed {
             session_id: "thr_a".into(),
@@ -14739,6 +14741,10 @@ async fn session_topics_open_independently_and_follow_exit_and_resume() {
         .await
         .unwrap();
     assert!(!state.topic_exited(&chat, &root).await.unwrap());
+    assert_eq!(
+        channel.messages.lock().unwrap()[&root_message].title,
+        "Parser cleanup"
+    );
 }
 
 #[tokio::test]
@@ -14806,7 +14812,7 @@ async fn await_root_title(
 }
 
 #[tokio::test]
-async fn session_topic_titles_use_the_current_backend_after_reload() {
+async fn session_topic_titles_follow_rename_events_after_backend_reload() {
     let state = SqliteState::in_memory().await.unwrap();
     let channel = Arc::new(FakeChannel {
         topic_channel: Some(ChannelKind::Feishu),
@@ -14849,14 +14855,7 @@ async fn session_topic_titles_use_the_current_backend_after_reload() {
         })
         .await
         .unwrap();
-    let (view, _) = await_root_title(
-        &state,
-        &session,
-        &channel,
-        &message,
-        "Replacement · thr_a · Updated title",
-    )
-    .await;
+    let (view, _) = await_root_title(&state, &session, &channel, &message, "Updated title").await;
     assert_eq!(view.body, original.body);
 }
 
@@ -14908,8 +14907,8 @@ async fn startup_reconciles_titles_for_offline_and_unbound_saved_topics() {
     let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
     assert_eq!(engine.restore_bindings().await.unwrap(), 1);
     for (session, message, title) in [
-        (&offline, &messages[0], "Codex · thr_a · Parser cleanup"),
-        (&unbound, &messages[1], "Codex · thr_b · Daemon startup"),
+        (&offline, &messages[0], "Parser cleanup"),
+        (&unbound, &messages[1], "Daemon startup"),
     ] {
         let (view, topic) = await_root_title(&state, session, &channel, message, title).await;
         assert_eq!(view.body, "Original body");
@@ -14968,7 +14967,7 @@ async fn session_topic_root_reconciles_a_late_title_on_the_original_message() {
         .name = Some("Canonical name".into());
     *channel.next_update_failures.lock().unwrap() = 1;
     engine.handle_inbound(list("title-acquired")).await.unwrap();
-    let canonical = "Codex · thr_a · Canonical name";
+    let canonical = "Canonical name";
     assert_eq!(
         await_root_title(&state, &session, &channel, &message, canonical)
             .await
@@ -15001,7 +15000,7 @@ async fn session_topic_root_reconciles_a_late_title_on_the_original_message() {
         &session,
         &channel,
         &message,
-        "Codex · thr_a · Canonical name after exit",
+        "Canonical name after exit",
     )
     .await;
     assert_eq!(updated.body, "Session exited");

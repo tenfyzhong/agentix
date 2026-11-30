@@ -253,13 +253,12 @@ async fn open_topic(
     assert_eq!(topic_button_root(chat, picker_button(&picker.body)), root);
     {
         let messages = messages.lock().unwrap();
-        assert_eq!(
-            messages
-                .iter()
-                .filter(|message| message.to_string().contains("Topic reference:"))
-                .count(),
-            1
-        );
+        let roots: Vec<_> = messages
+            .iter()
+            .filter(|message| message.to_string().contains("Topic reference:"))
+            .collect();
+        assert_eq!(roots.len(), 1);
+        assert_eq!(roots[0]["blocks"][0]["text"]["text"], "Slack integration");
         assert!(
             messages
                 .iter()
