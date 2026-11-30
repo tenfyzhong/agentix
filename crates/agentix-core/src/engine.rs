@@ -1,7 +1,7 @@
 mod background_completions;
 mod card_writes;
 pub use background_completions::BackgroundCompletionStatistics;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -321,6 +321,7 @@ enum PendingSessionInput {
 #[derive(Default)]
 pub struct RestoredBindings {
     bindings: Vec<RestoredBinding>,
+    topic_sessions: HashSet<SessionId>,
     turns: Vec<RestoredTurn>,
 }
 
@@ -424,7 +425,8 @@ impl Engine {
             .map(|channel| (channel.kind(), channel))
             .collect();
         let engine_state = state.clone();
-        let sessions = SessionService::new(state).with_topic_channels(transports.clone());
+        let sessions =
+            SessionService::new(state, agent.clone()).with_topic_channels(transports.clone());
         Self {
             card_writes,
             delivery_channels,
@@ -451,8 +453,7 @@ impl Engine {
         self.agent.clone()
     }
 
-    /// Share live coordination state with a new configuration snapshot. The caller
-    /// must retain the same storage, channels and agent transports.
+    /// Share live coordination state with a new configuration snapshot that uses the same storage.
     pub fn inherit_runtime(&mut self, previous: &Self) {
         self.card_writes = previous.card_writes.clone();
         self.delivery_channels = self
@@ -483,9 +484,9 @@ impl Engine {
             previous.background.cancel();
         }
         self.sessions = previous.sessions.clone();
-        self.sessions
-            .topic_titles
-            .replace_channels(self.transports.clone());
+        let topic_titles = &self.sessions.topic_titles;
+        topic_titles.replace_agent(self.agent.clone());
+        topic_titles.replace_channels(self.transports.clone());
         self.menus = previous.menus.clone();
         self.turns = previous.turns.clone();
         self.interactions = previous.interactions.clone();
@@ -1287,7 +1288,7 @@ mod architecture_tests {
     #[tokio::test]
     async fn session_service_commits_exclusive_bindings_without_engine_or_channels() {
         let state = SqliteState::in_memory().await.unwrap();
-        let sessions = session_service::SessionService::new(state.clone());
+        let sessions = SessionService::new(state.clone(), Arc::new(render_tests::UnusedAgent));
         let first = ConversationRef::new(ChannelKind::Telegram, "one");
         let second = ConversationRef::new(ChannelKind::Feishu, "two");
         let pi = SessionId::new("pi:same");

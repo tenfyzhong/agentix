@@ -1574,10 +1574,13 @@ impl Engine {
         if conversation.topic_parts().is_some() {
             return self.sessions.topic_title(session).await;
         }
-        format!(
-            "{} · {}",
+        let cache = self.sessions.cache.lock().await;
+        super::presentation::qualified_session_title(
             self.agent.session_display_name(session),
-            self.session_label(session).await
+            session,
+            cache
+                .get(session)
+                .and_then(super::presentation::session_title),
         )
     }
 

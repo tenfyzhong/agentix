@@ -1,5 +1,5 @@
 use super::*;
-use agentix_core::SessionId;
+use agentix_core::{AgentKind, AgentRegistry, SessionId, SessionRef};
 use serde_json::Value;
 
 #[test]
@@ -131,7 +131,8 @@ async fn feishu_delayed_title_scenario() {
     let is_root_title_update = |request: &feishu_support::CapturedRequest| {
         request.method == "PATCH"
             && request.target == root_target
-            && card(request)["header"]["title"]["content"] == "Late session title"
+            && card(request)["header"]["title"]["content"]
+                == "Codex · thr_late · Late session title"
     };
     wait_until(|| async { api.requests().await.iter().any(is_root_title_update) }).await;
 
@@ -149,6 +150,96 @@ async fn feishu_delayed_title_scenario() {
         .collect();
     assert_eq!(title_updates.len(), 1);
     assert_eq!(card(&title_updates[0])["body"], card(initial_root)["body"]);
+}
+
+#[test]
+fn feishu_repairs_a_saved_topic_root_on_startup_without_an_attachment() {
+    with_feishu_sdk_stack(feishu_saved_topic_title_scenario());
+}
+
+async fn feishu_saved_topic_title_scenario() {
+    let native_id = SessionId::new("01a22c4a-0000-7000-8000-000000000001");
+    let session = SessionRef::new(AgentKind::Codex, native_id.clone()).encode();
+    let name = "设计跨平台 Session 话题聚合";
+    let title = "Codex · 01a22c4a · 设计跨平台 Session 话题聚合";
+    let body = "Session resumed";
+    let parent = ConversationRef::new(ChannelKind::Feishu, "oc_p2p");
+    let root = "om_saved_root";
+    let card_body = serde_json::json!({
+        "schema": "2.0",
+        "header": {"title": {"tag": "plain_text", "content": native_id.short()}},
+        "body": {"elements": [{"tag": "markdown", "content": body, "element_id": "_2"}]}
+    });
+    let api = MockFeishuApi::start().await;
+    api.set_message(
+        root,
+        serde_json::json!({
+            "message_id": root,
+            "chat_id": parent.conversation_id,
+            "msg_type": "interactive",
+            "sender": {"id": "mock-app", "id_type": "app_id", "sender_type": "app"},
+            "body": {"content": card_body.to_string()}
+        }),
+    )
+    .await;
+    let codex = MockCodexAppServer::start();
+    codex
+        .add_thread(MockThread::new(native_id.as_str(), name, "/work"))
+        .await;
+    let client = Arc::new(CodexClient::connect(codex.endpoint()).await.unwrap());
+    let registry = AgentRegistry::new(vec![(AgentKind::Codex, client)]).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("agentix.sqlite3");
+    let state = SqliteState::open(&path).await.unwrap();
+    state
+        .reconcile_channel_identity(ChannelKind::Feishu, "mock-app")
+        .await
+        .unwrap();
+    state
+        .save_session_topic(&parent, &session, root)
+        .await
+        .unwrap();
+    drop(state);
+
+    let state = SqliteState::open(&path).await.unwrap();
+    let engine = Engine::new(Arc::new(registry), state.clone(), vec![adapter(&api)]);
+    assert_eq!(engine.restore_bindings().await.unwrap(), 0);
+    wait_until(|| async {
+        state
+            .session_topics_for_session(&session)
+            .await
+            .unwrap()
+            .first()
+            .is_some_and(|topic| topic.rendered_title.is_some())
+    })
+    .await;
+
+    let topics = state.session_topics_for_session(&session).await.unwrap();
+    assert_eq!(topics.len(), 1);
+    assert_eq!(topics[0].root, root);
+    assert_eq!(topics[0].rendered_title.as_deref(), Some(title));
+    assert_eq!(topics[0].rendered_body.as_deref(), Some(body));
+    assert!(state.list_bindings().await.unwrap().is_empty());
+
+    let root_target = format!("/open-apis/im/v1/messages/{root}");
+    let raw_card_target = format!("{root_target}?card_msg_content_type=user_card_content");
+    let requests = api.requests().await;
+    let message_requests: Vec<_> = requests
+        .iter()
+        .filter(|request| request.target.starts_with("/open-apis/im/v1/messages"))
+        .collect();
+    assert_eq!(message_requests.len(), 2);
+    assert_eq!(message_requests[0].method, "GET");
+    assert_eq!(message_requests[0].target, raw_card_target);
+    assert_eq!(message_requests[1].method, "PATCH");
+    assert_eq!(message_requests[1].target, root_target);
+    let updated = card(message_requests[1]);
+    assert_eq!(updated["header"]["title"]["content"], title);
+    assert_eq!(updated["config"]["update_multi"], true);
+    let elements = updated["body"]["elements"].as_array().unwrap();
+    assert_eq!(elements.len(), 1);
+    assert_eq!(elements[0]["tag"], "markdown");
+    assert_eq!(elements[0]["content"], body);
 }
 
 fn now() -> String {

@@ -2099,25 +2099,47 @@ async fn reads_only_the_bots_session_topic_root_for_title_repair() {
     let body = "Session thr_a\n\nTopic reference: 30fd684e-cf1f-4717-89bd-b28d82379c2d";
     let view = OutboundView::text("Provisional", body);
     let raw = render_card(&view).unwrap().card().to_json().into_value();
+    let raw_resumed = serde_json::json!({
+        "schema": "2.0",
+        "header": {"title":{"tag":"plain_text","content":"01a22c4a"}},
+        "body": {"elements":[{"tag":"markdown","content":"Session resumed","element_id":"_2"}]}
+    });
     let received =
         serde_json::json!({"title": "Provisional", "elements": [[{"tag":"text","text":body}]]});
-    for (sender, chat, content, expected) in [
-        ("mock-app", "oc_chat", raw.clone(), Some(view.clone())),
-        ("mock-app", "oc_chat", received, Some(view)),
-        ("another-app", "oc_chat", raw.clone(), None),
-        ("mock-app", "another-chat", raw, None),
+    let cases = [
         (
             "mock-app",
             "oc_chat",
+            "om_root",
+            raw.clone(),
+            Some(view.clone()),
+        ),
+        (
+            "mock-app",
+            "oc_chat",
+            "om_root",
+            raw_resumed,
+            Some(OutboundView::text("01a22c4a", "Session resumed")),
+        ),
+        ("mock-app", "oc_chat", "om_root", received, Some(view)),
+        ("another-app", "oc_chat", "om_root", raw.clone(), None),
+        ("mock-app", "another-chat", "om_root", raw.clone(), None),
+        ("mock-app", "oc_chat", "om_other", raw, None),
+        (
+            "mock-app",
+            "oc_chat",
+            "om_root",
             serde_json::json!({"title":"Report","elements":[[{"tag":"text","text":"unrelated"}]]}),
             None,
         ),
-    ] {
+    ];
+    let expected_requests = cases.len();
+    for (sender, chat, message_id, content, expected) in cases {
         server
             .set_message(
                 "om_root",
                 serde_json::json!({
-                    "chat_id":chat, "message_id":"om_root","msg_type":"interactive",
+                    "chat_id":chat, "message_id":message_id,"msg_type":"interactive",
                     "sender":{"id_type":"app_id","id":sender,"sender_type":"app"},
                     "body":{"content":content.to_string()}
                 }),
@@ -2131,6 +2153,18 @@ async fn reads_only_the_bots_session_topic_root_for_title_repair() {
             expected
         );
     }
+    let targets: Vec<_> = server
+        .requests()
+        .await
+        .into_iter()
+        .filter(|request| request.method == "GET")
+        .map(|request| request.target)
+        .collect();
+    assert_eq!(
+        targets,
+        ["/open-apis/im/v1/messages/om_root?card_msg_content_type=user_card_content"]
+            .repeat(expected_requests)
+    );
 }
 
 #[tokio::test]

@@ -17,8 +17,10 @@ use larksuite_oapi_sdk_rs::card::v2::{
 use larksuite_oapi_sdk_rs::channel::{
     Channel, ChannelPolicy, DmMode, NormalizedMessage, SendInput,
 };
-use larksuite_oapi_sdk_rs::service::im::v1::PatchMessageReqBody;
-use larksuite_oapi_sdk_rs::{EventDispatcher, LarkClient, LarkError, RequestOption};
+use larksuite_oapi_sdk_rs::service::im::v1::{GetMessageRespData, PatchMessageReqBody};
+use larksuite_oapi_sdk_rs::{
+    AccessTokenType, ApiReq, EventDispatcher, HttpMethod, LarkClient, LarkError, RequestOption,
+};
 use tokio::sync::{Mutex, mpsc};
 use tokio_util::sync::CancellationToken;
 
@@ -221,14 +223,20 @@ impl ChannelAdapter for FeishuAdapter {
         root: &str,
     ) -> Result<Option<OutboundView>, ChannelError> {
         let option = RequestOption::default();
-        let response = with_tenant_token_refresh(self, Some(parent), || async {
-            self.client.im().message.get(root, None, &option).await
+        // The default GET can replace a Card JSON 2.0 body with an upgrade prompt.
+        // The typed SDK endpoint cannot request the original card.
+        let mut request = ApiReq::new(HttpMethod::GET, "/open-apis/im/v1/messages/:message_id");
+        request.path_params.set("message_id", root);
+        request
+            .query_params
+            .set("card_msg_content_type", "user_card_content");
+        request.supported_access_token_types = vec![AccessTokenType::Tenant];
+        let (_, response) = with_tenant_token_refresh(self, Some(parent), || {
+            self.client
+                .raw_request_typed::<GetMessageRespData>(&request, &option)
         })
         .await
         .map_err(|error| delivery_error(&error))?;
-        if !response.success() {
-            return Err(ChannelError::Rejected(response.code_error.to_string()));
-        }
         let messages = response
             .data
             .and_then(|data| data.items)

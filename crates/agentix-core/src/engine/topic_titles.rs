@@ -1,8 +1,8 @@
 //! Reconcile a topic root in place once authoritative session metadata arrives.
 
 use crate::{
-    ChannelAdapter, ChannelError, ChannelKind, ConversationRef, MessageRef, OutboundView,
-    SessionId, SqliteState,
+    AgentAdapter, ChannelAdapter, ChannelError, ChannelKind, ConversationRef, MessageRef,
+    OutboundView, SessionId, SqliteState,
 };
 use agentix_domain::DeliveryAttempt;
 use agentix_storage::StoredSessionTopic;
@@ -17,8 +17,8 @@ use super::EngineError;
 const CONCURRENT_TOPIC_UPDATES: usize = 8;
 const RETRY_DELAYS: [Duration; 2] = [Duration::from_millis(250), Duration::from_secs(1)];
 
-#[derive(Default)]
 pub(super) struct TopicTitles {
+    agent: Mutex<Arc<dyn AgentAdapter>>,
     roots: TopicRoots,
     work: Arc<Mutex<Work>>,
 }
@@ -41,10 +41,12 @@ struct Work {
 }
 
 impl TopicTitles {
-    pub(super) fn new(channels: TopicChannels) -> Self {
-        let this = Self::default();
-        this.replace_channels(channels);
-        this
+    pub(super) fn new(agent: Arc<dyn AgentAdapter>) -> Self {
+        Self {
+            agent: Mutex::new(agent),
+            roots: TopicRoots::default(),
+            work: Arc::default(),
+        }
     }
 
     pub(super) fn replace_channels(&self, mut channels: TopicChannels) {
@@ -52,14 +54,24 @@ impl TopicTitles {
         *self.roots.channels.lock().unwrap() = channels;
     }
 
+    pub(super) fn replace_agent(&self, agent: Arc<dyn AgentAdapter>) {
+        *self.agent.lock().unwrap() = agent;
+    }
+
     pub(super) async fn lock(&self, session: &SessionId) -> tokio::sync::OwnedMutexGuard<()> {
         self.roots.lock(session).await
     }
 
-    pub(super) fn schedule(&self, state: &SqliteState, session: &SessionId, title: &str) {
+    pub(super) fn root_title(&self, session: &SessionId, name: &str) -> String {
+        let agent_name = self.agent.lock().unwrap().session_display_name(session);
+        super::presentation::qualified_session_title(agent_name, session, Some(name))
+    }
+
+    pub(super) fn schedule(&self, state: &SqliteState, session: &SessionId, name: &str) {
         if self.roots.channels.lock().unwrap().is_empty() {
             return;
         }
+        let title = self.root_title(session, name);
         let mut work = self.work.lock().unwrap();
         while let Some(result) = work.workers.try_join_next() {
             if let Err(error) = result {
@@ -69,9 +81,9 @@ impl TopicTitles {
             }
         }
         if let Some(pending) = work.pending.get_mut(session) {
-            title.clone_into(pending);
+            *pending = title;
         } else {
-            work.pending.insert(session.clone(), title.to_owned());
+            work.pending.insert(session.clone(), title);
             work.waiting.push_back(session.clone());
         }
         if !work.running {
@@ -106,7 +118,7 @@ impl TopicTitles {
                     return Ok(());
                 };
                 if let Some(name) = known_name {
-                    view.title = name.to_owned();
+                    view.title = self.root_title(session, name);
                 }
                 view.body = lifecycle_label(topic.exited).into();
                 patch_root(channel.as_ref(), state, session, &topic, &view).await

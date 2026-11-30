@@ -14,7 +14,7 @@ use std::{
 use tokio::sync::broadcast;
 
 // A throttled render must not call the agent or send a channel update.
-struct UnusedAgent;
+pub(super) struct UnusedAgent;
 
 #[async_trait]
 impl AgentAdapter for UnusedAgent {
@@ -69,12 +69,17 @@ struct UnusedChannel;
 #[derive(Default)]
 struct DirectChatChannel {
     sent: tokio::sync::Mutex<Vec<ConversationRef>>,
+    topic_support: bool,
 }
 
 #[async_trait]
 impl ChannelAdapter for DirectChatChannel {
     fn kind(&self) -> ChannelKind {
         ChannelKind::Feishu
+    }
+
+    fn supports_session_topics(&self, _: &ConversationRef) -> bool {
+        self.topic_support
     }
 
     async fn accepts_lifecycle_recipient(&self, owner_id: &str) -> bool {
@@ -4080,7 +4085,10 @@ async fn final_replacement_recovers_on_timer_without_agent_events() {
 }
 
 #[derive(Default)]
-struct TitleProbe(std::sync::Mutex<Vec<SessionId>>);
+struct TitleProbe(
+    std::sync::Mutex<Vec<SessionId>>,
+    Option<Arc<tokio::sync::Notify>>,
+);
 #[async_trait]
 impl AgentAdapter for TitleProbe {
     fn display_name(&self) -> &'static str {
@@ -4095,7 +4103,11 @@ impl AgentAdapter for TitleProbe {
     ) -> Result<Vec<crate::SessionSummary>, AgentError> {
         self.0.lock().unwrap().push(session.clone());
         if session.as_str() == "slow" {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            if let Some(gate) = &self.1 {
+                gate.notified().await;
+            } else {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
         }
         Ok(Vec::new())
     }
@@ -4135,9 +4147,11 @@ impl AgentAdapter for TitleProbe {
 
 #[tokio::test]
 async fn missing_titles_are_read_fairly_across_sessions() {
-    let service =
-        super::session_service::SessionService::new(SqliteState::in_memory().await.unwrap());
     let agent = Arc::new(TitleProbe::default());
+    let service = super::session_service::SessionService::new(
+        SqliteState::in_memory().await.unwrap(),
+        agent.clone(),
+    );
     service
         .refresh_session_title(agent.clone(), &SessionId::new("slow"))
         .await;
@@ -4157,6 +4171,55 @@ async fn missing_titles_are_read_fairly_across_sessions() {
         2,
         "each session keeps its own cooldown"
     );
+}
+
+#[tokio::test]
+async fn restored_titles_drain_beyond_the_foreground_queue_capacity() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let parent = ConversationRef::new(ChannelKind::Feishu, "oc_topics");
+    let saved: Vec<_> = (0..1025)
+        .map(|index| SessionId::new(format!("topic-session-{index}")))
+        .collect();
+    for (index, session) in saved.iter().enumerate() {
+        state
+            .save_session_topic(&parent, session, &format!("om_topic_{index}"))
+            .await
+            .unwrap();
+    }
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let slow = SessionId::new("slow");
+    let foreground = SessionId::new("foreground");
+    let agent = Arc::new(TitleProbe(std::sync::Mutex::default(), Some(gate.clone())));
+    let channel = Arc::new(DirectChatChannel {
+        topic_support: true,
+        ..DirectChatChannel::default()
+    });
+    let engine = Engine::new(agent.clone(), state, vec![channel]);
+    engine
+        .sessions
+        .cache_session_summary(agent.clone(), &slow)
+        .await;
+    engine.restore_bindings().await.unwrap();
+    engine
+        .sessions
+        .cache_session_summary(agent.clone(), &foreground)
+        .await;
+    gate.notify_one();
+
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if agent.0.lock().unwrap().len() >= saved.len() + 2 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("all restored topics and foreground requests must reach the metadata reader");
+    let reads = agent.0.lock().unwrap();
+    assert_eq!(reads[1], foreground);
+    let observed: std::collections::HashSet<_> = reads[2..].iter().collect();
+    assert!(saved.iter().all(|session| observed.contains(session)));
 }
 
 #[tokio::test]

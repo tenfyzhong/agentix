@@ -5,7 +5,10 @@ use super::{
     ShutdownNotification, StoredTurnView, TurnBuffer, TurnStatus, ViewStatus, live_turn_view,
 };
 use futures_util::{StreamExt, stream};
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 #[derive(Default)]
 pub(super) struct ServiceRecipient {
@@ -126,12 +129,16 @@ impl Engine {
         Ok(())
     }
 
-    async fn restore_topic_routes_and_owners(&self) -> Result<(), EngineError> {
+    async fn restore_topic_routes_and_owners(&self) -> Result<HashSet<SessionId>, EngineError> {
+        let mut topic_sessions = HashSet::new();
         for (kind, channel) in &self.transports {
             for parent in self.state.flat_chats(*kind).await? {
                 channel.register_flat_chat(&parent);
             }
-            for (topic, _) in self.state.topics_for_channel(*kind).await? {
+            for (topic, session) in self.state.topics_for_channel(*kind).await? {
+                if channel.supports_session_topics(&topic) {
+                    topic_sessions.insert(session);
+                }
                 channel.register_session_topic(&topic).await;
             }
         }
@@ -145,7 +152,7 @@ impl Engine {
                     .or_insert(owner);
             }
         }
-        Ok(())
+        Ok(topic_sessions)
     }
 
     /// Restores durable conversation bindings and their upstream subscriptions.
@@ -159,10 +166,11 @@ impl Engine {
     /// Resolve bot identities, then restore bindings without sending IM messages.
     pub async fn restore_bindings_deferred(&self) -> Result<RestoredBindings, EngineError> {
         self.reconcile_channel_identities().await?;
-        self.restore_topic_routes_and_owners().await?;
-        let persisted = self.state.list_bindings().await?;
-        let mut updates = RestoredBindings::default();
-        for (conversation, session) in &persisted {
+        let mut updates = RestoredBindings {
+            topic_sessions: self.restore_topic_routes_and_owners().await?,
+            ..RestoredBindings::default()
+        };
+        for (conversation, session) in &self.state.list_bindings().await? {
             if !self.transports.contains_key(&conversation.channel) {
                 continue;
             }
@@ -175,6 +183,7 @@ impl Engine {
                 self.channel(conversation.channel)?
                     .register_session_topic(conversation)
                     .await;
+                updates.topic_sessions.insert(session.clone());
             }
             let status = self
                 .sessions
@@ -299,6 +308,11 @@ impl Engine {
                 notices.push((conversation, recipient, Some((session, status, epoch))));
             }
         }
+        // A saved topic can outlive an IM binding or an active agent client.
+        // Ask the backend for metadata without attempting to restore its session.
+        self.sessions
+            .cache_restored_topic_summaries(self.agent.clone(), updates.topic_sessions)
+            .await;
         notices.extend(
             recipients
                 .into_iter()

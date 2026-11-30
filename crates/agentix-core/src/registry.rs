@@ -656,9 +656,19 @@ fn spawn_backend(
                     if let Ok(page) = agent.list_sessions(None, u32::MAX).await {
                         for session in page.sessions {
                             known.lock().unwrap().insert(session.id.clone().into());
-                            let _ = events.send(AgentEvent::SessionResumed {
-                                session_id: SessionRef::new(kind, session.id).encode().to_string(),
-                            });
+                            let session_id = SessionRef::new(kind, session.id).encode().to_string();
+                            if let Some(title) = session
+                                .name
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|title| !title.is_empty())
+                            {
+                                let _ = events.send(AgentEvent::SessionTitleChanged {
+                                    session_id: session_id.clone(),
+                                    title: title.to_owned(),
+                                });
+                            }
+                            let _ = events.send(AgentEvent::SessionResumed { session_id });
                         }
                     }
                 }

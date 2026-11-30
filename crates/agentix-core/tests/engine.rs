@@ -488,6 +488,43 @@ async fn unavailable_backend_does_not_block_healthy_sessions_and_recovers() {
 }
 
 #[tokio::test]
+async fn registry_publishes_authoritative_titles_when_a_backend_reconnects() {
+    use agentix_core::{AgentKind, AgentRegistry};
+    let agent = Arc::new(FakeAgent::new());
+    {
+        let mut sessions = agent.sessions.lock().unwrap();
+        sessions[0].name = Some("  Design review  ".into());
+        sessions[1].name = Some("   ".into());
+        sessions[1].preview = Some("Original prompt".into());
+    }
+    let registry = AgentRegistry::new(vec![(AgentKind::Codex, agent.clone())]).unwrap();
+    let mut events = registry.subscribe();
+    agent
+        .events
+        .send(AgentEvent::Connected { generation: 2 })
+        .unwrap();
+
+    for expected in [
+        AgentEvent::SessionTitleChanged {
+            session_id: "codex:thr_a".into(),
+            title: "Design review".into(),
+        },
+        AgentEvent::SessionResumed {
+            session_id: "codex:thr_a".into(),
+        },
+        AgentEvent::SessionResumed {
+            session_id: "codex:thr_b".into(),
+        },
+    ] {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(1), events.recv())
+            .await
+            .expect("reconnect must publish session metadata")
+            .unwrap();
+        assert_eq!(event, expected);
+    }
+}
+
+#[tokio::test]
 async fn registry_isolates_same_native_session_and_interaction_ids() {
     use agentix_core::{AgentKind, AgentRegistry, SessionKey};
     let pi = FakeAgent::new();
@@ -14623,7 +14660,10 @@ async fn session_topics_open_independently_and_follow_exit_and_resume() {
             .await
             .unwrap();
         let root = state.session_topic(&chat, &id).await.unwrap().unwrap();
-        let expected_title = ["Parser cleanup", "Daemon startup"][index];
+        let expected_title = [
+            "Codex · thr_a · Parser cleanup",
+            "Codex · thr_b · Daemon startup",
+        ][index];
         assert!(channel.sent().iter().any(|(dest, view)| dest == &chat
             && view.body.contains("Topic reference:")
             && view.title == expected_title));
@@ -14732,6 +14772,122 @@ async fn await_root_title(
 }
 
 #[tokio::test]
+async fn session_topic_titles_use_the_current_backend_after_reload() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Feishu),
+        ..Default::default()
+    });
+    let session = SessionId::new("thr_a");
+    let parent = ConversationRef::new(ChannelKind::Feishu, "oc_group");
+    let original = OutboundView::text("Codex · thr_a · Original title", "Original body");
+    let message = channel.send(&parent, &original).await.unwrap();
+    state
+        .save_session_topic(&parent, &session, &message.message_id)
+        .await
+        .unwrap();
+    let topic = &state.session_topics_for_session(&session).await.unwrap()[0];
+    state
+        .mark_topic_rendered(topic, &session, &original.title, &original.body)
+        .await
+        .unwrap();
+
+    let backend = Arc::new(FakeAgent::new());
+    let previous_backend = Arc::downgrade(&backend);
+    let engine = Engine::new(backend, state.clone(), vec![channel.clone()]);
+    let replacement = Arc::new(agentix_core::DeferredAgent::new(
+        "Replacement",
+        String::new(),
+        std::future::pending,
+    ));
+    let mut reloaded = Engine::new(replacement, state.clone(), vec![channel.clone()]);
+    reloaded.inherit_runtime(&engine);
+    drop(engine);
+    assert!(
+        previous_backend.upgrade().is_none(),
+        "topic titles must release the previous backend"
+    );
+
+    reloaded
+        .handle_agent_event(AgentEvent::SessionTitleChanged {
+            session_id: session.to_string(),
+            title: "Updated title".into(),
+        })
+        .await
+        .unwrap();
+    let (view, _) = await_root_title(
+        &state,
+        &session,
+        &channel,
+        &message,
+        "Replacement · thr_a · Updated title",
+    )
+    .await;
+    assert_eq!(view.body, original.body);
+}
+
+#[tokio::test]
+async fn startup_reconciles_titles_for_offline_and_unbound_saved_topics() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("saved-topics.sqlite");
+    let state = SqliteState::open(&path).await.unwrap();
+    let agent = Arc::new(FakeAgent::new());
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Feishu),
+        ..FakeChannel::default()
+    });
+    let parent = ConversationRef::new(ChannelKind::Feishu, "oc_group");
+    let offline = SessionId::new("thr_a");
+    let unbound = SessionId::new("thr_b");
+    let mut messages = Vec::new();
+    for session in [&offline, &unbound] {
+        let root = channel
+            .send(
+                &parent,
+                &OutboundView::text("Temporary title", "Original body"),
+            )
+            .await
+            .unwrap();
+        state
+            .save_session_topic(&parent, session, &root.message_id)
+            .await
+            .unwrap();
+        let topic = state.session_topics_for_session(session).await.unwrap();
+        assert!(
+            state
+                .mark_topic_rendered(&topic[0], session, "Temporary title", "Original body")
+                .await
+                .unwrap()
+        );
+        messages.push(root);
+    }
+    let offline_topic = parent.with_topic_root(&messages[0].message_id);
+    state.attach(&offline_topic, &offline).await.unwrap();
+    agent
+        .unavailable_attachments
+        .lock()
+        .unwrap()
+        .push(offline.clone());
+    drop(state);
+
+    let state = SqliteState::open(&path).await.unwrap();
+    let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
+    assert_eq!(engine.restore_bindings().await.unwrap(), 1);
+    for (session, message, title) in [
+        (&offline, &messages[0], "Codex · thr_a · Parser cleanup"),
+        (&unbound, &messages[1], "Codex · thr_b · Daemon startup"),
+    ] {
+        let (view, topic) = await_root_title(&state, session, &channel, message, title).await;
+        assert_eq!(view.body, "Original body");
+        assert_eq!(topic.root, message.message_id);
+    }
+    assert_eq!(
+        state.list_bindings().await.unwrap(),
+        vec![(offline_topic, offline)]
+    );
+}
+
+#[tokio::test]
 async fn session_topic_root_reconciles_a_late_title_on_the_original_message() {
     let state = SqliteState::in_memory().await.unwrap();
     let channel = Arc::new(FakeChannel {
@@ -14768,21 +14924,19 @@ async fn session_topic_root_reconciles_a_late_title_on_the_original_message() {
     let message = MessageRef::new(parent.clone(), &root);
     let initial = channel.messages.lock().unwrap()[&message].clone();
     assert_eq!(initial.title, "Provisional preview");
-    let set_name = |name: &str| {
-        agent
-            .sessions
-            .lock()
-            .unwrap()
-            .iter_mut()
-            .find(|summary| summary.id == session)
-            .unwrap()
-            .name = Some(name.into());
-    };
+    agent
+        .sessions
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .find(|summary| summary.id == session)
+        .unwrap()
+        .name = Some("Canonical name".into());
     *channel.next_update_failures.lock().unwrap() = 1;
-    set_name("Canonical name");
     engine.handle_inbound(list("title-acquired")).await.unwrap();
+    let canonical = "Codex · thr_a · Canonical name";
     assert_eq!(
-        await_root_title(&state, &session, &channel, &message, "Canonical name")
+        await_root_title(&state, &session, &channel, &message, canonical)
             .await
             .0
             .body,
@@ -14796,6 +14950,7 @@ async fn session_topic_root_reconciles_a_late_title_on_the_original_message() {
         })
         .await
         .unwrap();
+    assert_eq!(channel.messages.lock().unwrap()[&message].title, canonical);
     assert_eq!(
         channel.messages.lock().unwrap()[&message].body,
         "Session exited"
@@ -14812,7 +14967,7 @@ async fn session_topic_root_reconciles_a_late_title_on_the_original_message() {
         &session,
         &channel,
         &message,
-        "Canonical name after exit",
+        "Codex · thr_a · Canonical name after exit",
     )
     .await;
     assert_eq!(updated.body, "Session exited");

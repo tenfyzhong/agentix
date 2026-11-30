@@ -452,9 +452,20 @@ pub(super) fn session_title(session: &SessionSummary) -> Option<&str> {
 }
 
 pub(super) fn session_display_label(session: &SessionSummary) -> String {
-    let native = session.id.native_str();
-    let short = short_identifier(native);
-    session_title(session).map_or_else(|| short.to_owned(), |title| format!("{short} · {title}"))
+    session_label(&session.id, session_title(session))
+}
+
+pub(super) fn qualified_session_title(
+    agent_name: &str,
+    session: &SessionId,
+    title: Option<&str>,
+) -> String {
+    format!("{agent_name} · {}", session_label(session, title))
+}
+
+fn session_label(session: &SessionId, title: Option<&str>) -> String {
+    let short = short_identifier(session.native_str());
+    title.map_or_else(|| short.to_owned(), |title| format!("{short} · {title}"))
 }
 
 pub(super) fn input_questions(request: &InteractionRequest) -> Vec<InputQuestion> {

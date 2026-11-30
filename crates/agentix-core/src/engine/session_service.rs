@@ -37,8 +37,7 @@ pub(super) struct SessionService {
     title_read: Mutex<Option<TitleRead>>,
     title_observations: Arc<StdMutex<TitleObservations>>,
     title_retry_after: Mutex<HashMap<SessionId, tokio::time::Instant>>,
-    title_queue: Arc<Mutex<(VecDeque<SessionId>, bool)>>,
-    title_pending: Arc<Mutex<HashSet<SessionId>>>,
+    title_queue: Arc<Mutex<TitleQueue>>,
     pub(super) history_cursors: Mutex<HashMap<ConversationRef, HistoryCursors>>,
 }
 
@@ -74,28 +73,69 @@ impl Drop for TitleRead {
     }
 }
 
+enum TitleRequest {
+    Foreground(SessionId),
+    Restored(HashSet<SessionId>),
+}
+
+#[derive(Default)]
+struct TitleQueue {
+    foreground: VecDeque<SessionId>,
+    restored: Vec<SessionId>,
+    pending: HashSet<SessionId>,
+    running: bool,
+}
+
+impl TitleQueue {
+    fn enqueue_and_start(&mut self, request: TitleRequest) -> bool {
+        match request {
+            TitleRequest::Foreground(session) => {
+                if self.pending.len() >= 1024 || !self.pending.insert(session.clone()) {
+                    return false;
+                }
+                self.foreground.push_back(session);
+            }
+            TitleRequest::Restored(sessions) => self.restored.extend(sessions),
+        }
+        !std::mem::replace(&mut self.running, true)
+    }
+
+    fn next(&mut self) -> Option<(SessionId, bool)> {
+        if let Some(session) = self.foreground.pop_front() {
+            return Some((session, false));
+        }
+        // The durable startup snapshot has its own backlog so a busy reader
+        // neither drops saved topics nor exhausts capacity for live requests.
+        if let Some(session) = self.restored.pop() {
+            self.pending.insert(session.clone());
+            return Some((session, true));
+        }
+        self.running = false;
+        None
+    }
+}
+
 impl SessionService {
-    pub(super) fn new(state: SqliteState) -> Self {
+    pub(super) fn new(state: SqliteState, agent: Arc<dyn AgentAdapter>) -> Self {
         Self {
             state,
             cleanup: super::subscription_cleanup::SubscriptionCleanup::default(),
-            topic_titles: Arc::default(),
+            topic_titles: Arc::new(TopicTitles::new(agent)),
             transitions: Mutex::new(()),
             bindings: Mutex::new(BindingTable::default()),
             cache: Arc::new(Mutex::new(HashMap::new())),
             title_read: Mutex::new(None),
             title_observations: Arc::default(),
             title_retry_after: Mutex::new(HashMap::new()),
-            title_queue: Arc::new(Mutex::new((VecDeque::new(), false))),
-            title_pending: Arc::new(Mutex::new(HashSet::new())),
+            title_queue: Arc::default(),
             history_cursors: Mutex::new(HashMap::new()),
         }
     }
     pub(super) fn with_topic_channels(
-        mut self,
+        self,
         channels: HashMap<ChannelKind, Arc<dyn ChannelAdapter>>,
     ) -> Self {
-        self.topic_titles = Arc::new(TopicTitles::new(channels));
+        self.topic_titles.replace_channels(channels);
         self
     }
 }
@@ -137,9 +177,12 @@ impl SessionService {
                 .state
                 .claim_topic_root(&parent, session, &proposed)
                 .await?;
-            let title = self.named_title(session).await;
+            let name = self.named_title(session).await;
             let view = crate::OutboundView::text(
-                title.as_deref().unwrap_or(label),
+                name.as_deref().map_or_else(
+                    || label.to_owned(),
+                    |name| self.topic_titles.root_title(session, name),
+                ),
                 format!(
                     "Session {}\n\nTopic reference: {receipt}",
                     super::short_identifier(session.native_str())
@@ -177,8 +220,8 @@ impl SessionService {
                 self.state
                     .mark_topic_rendered(&topic, session, &view.title, &view.body)
                     .await?;
-            } else if let Some(title) = title {
-                self.topic_titles.schedule(&self.state, session, &title);
+            } else if let Some(name) = name {
+                self.topic_titles.schedule(&self.state, session, &name);
             }
             self.state
                 .release_topic_root(&parent, session, &receipt)
@@ -491,47 +534,56 @@ impl SessionService {
         if self.named_title(session_id).await.is_some() {
             return;
         }
+        self.schedule_title_reads(agent, TitleRequest::Foreground(session_id.clone()))
+            .await;
+    }
+
+    pub(super) async fn cache_restored_topic_summaries(
+        &self,
+        agent: Arc<dyn AgentAdapter>,
+        sessions: HashSet<SessionId>,
+    ) {
+        if !sessions.is_empty() {
+            self.schedule_title_reads(agent, TitleRequest::Restored(sessions))
+                .await;
+        }
+    }
+
+    async fn schedule_title_reads(&self, agent: Arc<dyn AgentAdapter>, request: TitleRequest) {
         let mut reader = self.title_read.lock().await;
-        if self.named_title(session_id).await.is_some() {
+        if let TitleRequest::Foreground(session) = &request
+            && self.named_title(session).await.is_some()
+        {
             return;
         }
-        let mut pending = self.title_pending.lock().await;
-        if pending.len() >= 1024 || !pending.insert(session_id.clone()) {
+        let background_only = matches!(request, TitleRequest::Restored(_));
+        if !self.title_queue.lock().await.enqueue_and_start(request) {
             return;
         }
-        let mut scheduling = self.title_queue.lock().await;
-        scheduling.0.push_back(session_id.clone());
-        drop(pending);
-        if scheduling.1 {
-            return;
-        }
-        scheduling.1 = true;
-        drop(scheduling);
         let cache = self.cache.clone();
         let queue = self.title_queue.clone();
-        let pending = self.title_pending.clone();
         let topic_titles = Arc::downgrade(&self.topic_titles);
         let observations = self.title_observations.clone();
         let state = self.state.clone();
         let mut fetch = Box::pin(async move {
             loop {
-                let session = {
-                    let mut scheduling = queue.lock().await;
-                    if let Some(session) = scheduling.0.pop_front() {
-                        session
-                    } else {
-                        scheduling.1 = false;
-                        break;
-                    }
+                let work = queue.lock().await.next();
+                let Some((session, restored)) = work else {
+                    break;
                 };
-                if cache
-                    .lock()
-                    .await
-                    .get(&session)
-                    .and_then(session_name)
-                    .is_some()
-                {
-                    pending.lock().await.remove(&session);
+                let already_named = {
+                    let sessions = cache.lock().await;
+                    let name = sessions.get(&session).and_then(session_name);
+                    if restored
+                        && let Some(name) = name
+                        && let Some(topic_titles) = topic_titles.upgrade()
+                    {
+                        topic_titles.schedule(&state, &session, name);
+                    }
+                    name.is_some()
+                };
+                if already_named {
+                    queue.lock().await.pending.remove(&session);
                     continue;
                 }
                 let read_revision = observations.lock().unwrap().revision;
@@ -573,12 +625,12 @@ impl SessionService {
                         tracing::debug!(%session, "session title lookup exceeded its deadline");
                     }
                 }
-                pending.lock().await.remove(&session);
+                queue.lock().await.pending.remove(&session);
             }
         });
-        let ready =
-            std::future::poll_fn(|cx| Poll::Ready(fetch.as_mut().poll(cx).is_ready())).await;
-        if !ready {
+        if background_only
+            || !std::future::poll_fn(|cx| Poll::Ready(fetch.as_mut().poll(cx).is_ready())).await
+        {
             *reader = Some(TitleRead(tokio::spawn(fetch)));
         }
     }
