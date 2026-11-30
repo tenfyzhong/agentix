@@ -1769,6 +1769,10 @@ async fn task_board_commands_reasons_and_notifications_follow_bound_session() {
         .collect();
     assert_eq!(notifications.len(), 1);
     assert_eq!(notifications[0].0.conversation_id, "chat-a");
+    assert_eq!(
+        notifications[0].1.body,
+        "**Task:** Implement task board\n**Status:** In progress → Blocked\n**Reason:** Need upstream API"
+    );
     let count = channel.sent().len();
     refresh_and_deliver_tasks(&engine).await.unwrap();
     assert_eq!(channel.sent().len(), count);
@@ -1971,10 +1975,22 @@ async fn task_revision_change_rejects_button_without_changing_session_or_lease()
 
 #[tokio::test]
 async fn task_wait_fail_and_job_completion_notify_only_the_bound_session() {
-    for (button, event_type, status) in [
-        ("Wait", "task.waiting_user", "WAITING_USER"),
-        ("Fail", "task.failed", "FAILED"),
-        ("Done", "job.pending_review", "DONE"),
+    for (button, body, status) in [
+        (
+            "Wait",
+            "**Task:** Implement task board\n**Status:** In progress → Waiting user\n**Reason:** Specific acceptance reason",
+            "WAITING_USER",
+        ),
+        (
+            "Fail",
+            "**Task:** Implement task board\n**Status:** In progress → Failed\n**Reason:** Specific acceptance reason",
+            "FAILED",
+        ),
+        (
+            "Done",
+            "**Job:** Task board\n**Status:** Active → Pending review",
+            "DONE",
+        ),
     ] {
         let (_dir, service, id) = task_fixture().await;
         let channel = Arc::new(FakeChannel::default());
@@ -2020,12 +2036,9 @@ async fn task_wait_fail_and_job_completion_notify_only_the_bound_session() {
             .into_iter()
             .filter(|(_, v)| v.title == "Task update")
             .collect();
-        assert_eq!(messages.len(), 1, "{event_type}");
+        assert_eq!(messages.len(), 1, "{button}");
         assert_eq!(messages[0].0.conversation_id, "chat-a");
-        assert!(messages[0].1.body.contains(event_type));
-        if button != "Done" {
-            assert!(messages[0].1.body.contains("Specific acceptance reason"));
-        }
+        assert_eq!(messages[0].1.body, body);
         refresh_and_deliver_tasks(&engine).await.unwrap();
         assert_eq!(
             channel

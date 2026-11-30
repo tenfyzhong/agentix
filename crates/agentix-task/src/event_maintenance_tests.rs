@@ -8,7 +8,7 @@ async fn fixture() -> (tempfile::TempDir, Store) {
         .await
         .unwrap();
     for (id, stamp) in [(1, 1), (2, 1), (3, 100 * 86400)] {
-        let data = json!({"sequence":0,"event_id":format!("event_{id}"),"project_id":"p", "job_id":null,"task_id":null,"actor_ref":"user:test","session_ref":null,"delegated_by":null,"event_type":"job.pending_review","revision":id,"occurred_at":stamp,"payload":{"id":"j","title":"Notice","review_reason":"Keep reason","conversation":[{"text":"x".repeat(10000)}],"prompt":"sensitive prompt"}});
+        let data = json!({"sequence":0,"event_id":format!("event_{id}"),"project_id":"p", "job_id":null,"task_id":null,"actor_ref":"user:test","session_ref":null,"delegated_by":null,"event_type":"job.pending_review","revision":id,"occurred_at":stamp,"payload":{"id":"j","title":"Notice","previous_status":"ACTIVE","status":"PENDING_REVIEW","review_reason":"Keep reason","conversation":[{"text":"x".repeat(10000)}],"prompt":"sensitive prompt"}});
         sqlx::query("INSERT INTO task_events(event_id,data) VALUES (?,?)")
             .bind(format!("event_{id}"))
             .bind(data.to_string())
@@ -44,6 +44,8 @@ async fn maintenance_previews_without_writes_and_compacts_without_pruning() {
     assert_eq!(events.len(), 3);
     assert_eq!(events[0].payload["title"], "Notice");
     assert_eq!(events[0].payload["review_reason"], "Keep reason");
+    assert_eq!(events[0].payload["previous_status"], "ACTIVE");
+    assert_eq!(events[0].payload["status"], "PENDING_REVIEW");
     assert!(events[0].payload.get("conversation").is_none());
     assert_eq!(
         store.maintain_events(30, false, true).await.unwrap()["compacted_events"],

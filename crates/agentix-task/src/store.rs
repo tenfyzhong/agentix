@@ -1014,15 +1014,13 @@ async fn persist(
         .await?;
     }
     for job in &after.jobs {
-        if old.jobs.get(job.id.as_str()).copied() == Some(job) {
+        let previous = old.jobs.get(job.id.as_str()).copied();
+        if previous == Some(job) {
             continue;
         }
         upsert(conn, "jobs", &job.id, job).await?;
-        let event_type = if old
-            .jobs
-            .get(job.id.as_str())
-            .is_some_and(|j| j.status != job.status)
-        {
+        let previous_status = previous.map(|j| j.status).filter(|s| *s != job.status);
+        let event_type = if previous_status.is_some() {
             match job.status {
                 crate::JobStatus::Completed => "job.completed",
                 crate::JobStatus::PendingReview => "job.pending_review",
@@ -1044,22 +1042,23 @@ async fn persist(
                     .session_ref
                     .clone()
                     .or_else(|| related.and_then(|t| t.last_session.clone())),
-                payload: crate::event_payload::job(job),
+                payload: crate::event_payload::with_previous_status(
+                    crate::event_payload::job(job),
+                    previous_status,
+                ),
                 ..event(event_type, options, now)
             },
         )
         .await?;
     }
     for task in &after.tasks {
-        if old.tasks.get(task.id.as_str()).copied() == Some(task) {
+        let previous = old.tasks.get(task.id.as_str()).copied();
+        if previous == Some(task) {
             continue;
         }
         upsert(conn, "tasks", &task.id, task).await?;
-        let changed_status = old
-            .tasks
-            .get(task.id.as_str())
-            .is_some_and(|t| t.status != task.status);
-        let event_type = if changed_status {
+        let previous_status = previous.map(|t| t.status).filter(|s| *s != task.status);
+        let event_type = if previous_status.is_some() {
             format!("task.{}", task.status.to_string().to_lowercase())
         } else {
             command.into()
@@ -1079,7 +1078,10 @@ async fn persist(
                     .delegated_by
                     .clone()
                     .or_else(|| options.delegated_by.clone()),
-                payload: crate::event_payload::task(task),
+                payload: crate::event_payload::with_previous_status(
+                    crate::event_payload::task(task),
+                    previous_status,
+                ),
                 ..event(&event_type, options, now)
             },
         )

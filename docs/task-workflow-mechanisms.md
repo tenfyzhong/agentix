@@ -204,7 +204,9 @@ Pi/OMP reports periodic heartbeat failures and retries on later ticks. Interrupt
 
 Taskix is independent of the IM bridge. With task boards enabled, `/issues`, `/issue ID`, `/issue new -title "Title" [-type <type>] [description]` and `/milestones` browse/manage project requirements even without an agent attachment. Execution controls select a writable same-Project session through existing session/workspace flows. Human acceptance is separate from Job delivery. See [Issue IM contract](project-issues.md#routing-and-im).
 
-IM does not create Plans or replace the Skill. Its existing refresh loop also consumes task events and sends waiting-user, blocked, failed, or Job review, rejection, or completion notifications to the corresponding session. This is not a file watcher.
+Plan creation remains part of the Taskix workflow. The IM refresh loop consumes committed events from SQLite. It stages **Task update** notifications when a Task waits for the user, is blocked, or fails, when a Job enters review, is rejected, or completes, when an Issue enters review, and when a Milestone is started, completed, cancelled, or reopened. Agentix uses the corresponding session's IM destination or falls back to an eligible private chat. See [Task update routing](https://github.com/tenfyzhong/agentix/wiki/Taskix#task-update-routing).
+
+Each notification shows the entity type and title, followed by a `Status` line such as `In progress → Blocked` and a reason when recorded. The transition comes from the event's recorded statuses, so later changes to the entity do not alter the notification. Older events that lack a previous status display only the destination status.
 
 ## 6. Concurrency and Ownership
 

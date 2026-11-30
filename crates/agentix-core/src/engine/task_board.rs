@@ -11,6 +11,7 @@ mod browse;
 mod issues;
 mod labels;
 mod notification_routes;
+mod notifications;
 #[cfg(test)]
 mod tests;
 pub(super) use browse::TaskBrowse;
@@ -528,34 +529,11 @@ impl TaskBoardView<'_> {
 
     async fn stage_task_event(&self, event: &TaskEvent) -> Result<(), EngineError> {
         let mut entries = Vec::new();
-        if matches!(
-            event.event_type.as_str(),
-            "task.waiting_user"
-                | "task.blocked"
-                | "task.failed"
-                | "job.completed"
-                | "job.pending_review"
-                | "job.rejected"
-                | "issue.pending_review"
-        ) {
-            let body = format!(
-                "{}\n{}\n{}",
-                event.payload["title"].as_str().unwrap_or(""),
-                event.event_type,
-                event.payload["reason"]
-                    .as_str()
-                    .or_else(|| event.payload["review_reason"].as_str())
-                    .unwrap_or("")
-            );
-            let issue_id = if event.event_type == "issue.pending_review" {
-                event.payload["id"].as_str()
-            } else {
-                event.payload["issue_id"].as_str()
-            };
+        if let Some(body) = notifications::body(&event.event_type, &event.payload) {
             for (conversation, owner) in self.ui.task_notification_recipients(event).await? {
                 let mut view = OutboundView::text("Task update", &body);
-                if let (Some(owner), Some(id)) = (owner.as_deref(), issue_id) {
-                    self.add_issue_notification(&conversation, owner, &mut view, id)
+                if let Some(owner) = owner.as_deref() {
+                    self.add_issue_notification(&conversation, owner, &mut view, event)
                         .await?;
                 }
                 entries.push((conversation, view, owner));

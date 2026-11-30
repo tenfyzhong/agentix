@@ -573,7 +573,12 @@ async fn job_completion_notice_keeps_issue_active_and_only_reaches_its_bound_con
     let notices = channel
         .sent()
         .into_iter()
-        .filter(|(_, view)| view.title == "Task update" && view.body.contains("job.completed"))
+        .filter(|(_, view)| {
+            view.title == "Task update"
+                && view
+                    .body
+                    .starts_with("**Job:** Task board\n**Status:** Pending review → Completed")
+        })
         .collect::<Vec<_>>();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].0.conversation_id, "chat-a");
@@ -1000,6 +1005,10 @@ async fn issue_review_without_a_session_reaches_the_requesting_owners_private_ch
         destination,
         &ConversationRef::new(ChannelKind::Telegram, "chat-a")
     );
+    assert_eq!(
+        view.body,
+        "**Issue:** Review from a DM\n**Status:** Todo → Pending review"
+    );
     click(&engine, button(view, "Open Issue")).await;
     assert_eq!(last(&channel).title, "Review from a DM");
 }
@@ -1028,8 +1037,12 @@ async fn issue_submission_notifies_bound_session_with_acceptance_controls() {
         .sent()
         .into_iter()
         .map(|(_, v)| v)
-        .find(|v| v.title == "Task update" && v.body.contains("issue.pending_review"))
+        .find(|v| v.title == "Task update")
         .expect("Issue submission notification");
+    assert_eq!(
+        view.body,
+        "**Issue:** Review this\n**Status:** Todo → Pending review"
+    );
     assert!(view.actions.iter().any(|a| a.label == "Accept"));
     assert!(view.actions.iter().any(|a| a.label == "Reject"));
 }
@@ -1061,20 +1074,122 @@ async fn deleted_issue_does_not_block_historical_job_notifications() {
     )
     .await;
     refresh_and_deliver_tasks(&engine).await.unwrap();
-    assert!(
+    let pending_notices = || {
         channel
             .sent()
-            .iter()
-            .any(|(_, v)| v.title == "Task update" && v.body.contains("job.pending_review"))
-    );
+            .into_iter()
+            .filter(|(_, v)| {
+                v.title == "Task update"
+                    && v.body == "**Job:** Task board\n**Status:** Active → Pending review"
+            })
+            .count()
+    };
+    assert_eq!(pending_notices(), 1);
     refresh_and_deliver_tasks(&engine).await.unwrap();
+    assert_eq!(pending_notices(), 1);
+}
+
+#[tokio::test]
+async fn job_rejection_notice_preserves_the_transition_and_review_reason() {
+    let (_dir, service, task) = task_fixture().await;
+    let job = service.store().snapshot().await.unwrap().jobs[0].id.clone();
+    let (engine, channel) = engine(service.clone()).await;
+    engine.handle_inbound(input("/attach thr_a")).await.unwrap();
+    service
+        .execute(
+            json!({"command":"task.done","task":task}),
+            task_write_options(&service, &task).await,
+        )
+        .await
+        .unwrap();
+    service
+        .execute(
+            json!({"command":"job.reject","job":job,"reason":"Acceptance criteria failed"}),
+            WriteOptions {
+                session_ref: Some("thr_a".into()),
+                ..WriteOptions::default()
+            },
+        )
+        .await
+        .unwrap();
+    refresh_and_deliver_tasks(&engine).await.unwrap();
+    let notices: Vec<_> = channel
+        .sent()
+        .into_iter()
+        .filter(|(_, view)| view.title == "Task update")
+        .collect();
+    let [submitted, rejected] = notices.as_slice() else {
+        panic!("expected submission and rejection notices, got {notices:?}");
+    };
     assert_eq!(
-        channel
-            .sent()
+        submitted.1.body,
+        "**Job:** Task board\n**Status:** Active → Pending review"
+    );
+    assert_eq!(
+        rejected.1.body,
+        "**Job:** Task board\n**Status:** Pending review → Active\n**Review:** Rejected\n**Reason:** Acceptance criteria failed"
+    );
+    assert_eq!(rejected.0.conversation_id, "chat-a");
+}
+
+#[tokio::test]
+async fn milestone_status_notices_preserve_each_transition_and_ignore_metadata_edits() {
+    let (_dir, service, _) = task_fixture().await;
+    let project = service.store().snapshot().await.unwrap().projects[0]
+        .id
+        .clone();
+    let (engine, channel) = engine(service.clone()).await;
+    engine.handle_inbound(input("/attach thr_a")).await.unwrap();
+    engine
+        .handle_inbound(inbound("chat-b", "/attach thr_b"))
+        .await
+        .unwrap();
+    let options = WriteOptions {
+        session_ref: Some("thr_a".into()),
+        ..WriteOptions::default()
+    };
+    let milestone = service
+        .execute(
+            json!({"command":"milestone.create","project":project,"title":"First release"}),
+            options.clone(),
+        )
+        .await
+        .unwrap()
+        .result;
+    let id = &milestone["id"];
+    for request in [
+        json!({"command":"milestone.start","milestone":id}),
+        json!({"command":"milestone.update","milestone":id,"title":"Release"}),
+        json!({"command":"milestone.complete","milestone":id}),
+        json!({"command":"milestone.reopen","milestone":id}),
+        json!({"command":"milestone.cancel","milestone":id}),
+        json!({"command":"milestone.archive","milestone":id}),
+    ] {
+        service.execute(request, options.clone()).await.unwrap();
+    }
+    refresh_and_deliver_tasks(&engine).await.unwrap();
+    refresh_and_deliver_tasks(&engine).await.unwrap();
+    let notices: Vec<_> = channel
+        .sent()
+        .into_iter()
+        .filter(|(_, view)| view.title == "Task update")
+        .collect();
+    assert!(
+        notices
             .iter()
-            .filter(|(_, v)| v.title == "Task update" && v.body.contains("job.pending_review"))
-            .count(),
-        1
+            .all(|(destination, _)| destination.conversation_id == "chat-a")
+    );
+    assert_eq!(
+        notices
+            .iter()
+            .map(|(_, view)| view.body.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "**Milestone:** First release\n**Status:** Planned → Active",
+            "**Milestone:** Release\n**Status:** Active → Completed",
+            "**Milestone:** Release\n**Status:** Completed → Planned",
+            "**Milestone:** Release\n**Status:** Planned → Cancelled",
+        ]
     );
 }
 

@@ -1393,6 +1393,18 @@ async fn direct_store_calls_also_reject_expired_lease_tokens() {
             .await
             .is_err()
     );
+    let events = f
+        .service
+        .store()
+        .events(Some(&f.job), 0, 100)
+        .await
+        .unwrap();
+    let blocked = events
+        .iter()
+        .find(|event| event.event_type == "task.blocked")
+        .unwrap();
+    assert_eq!(blocked.payload["previous_status"], "IN_PROGRESS");
+    assert_eq!(blocked.payload["status"], "BLOCKED");
 }
 
 #[tokio::test]

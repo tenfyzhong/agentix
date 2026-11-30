@@ -670,11 +670,11 @@ async fn telegram_task_button_reason_database_projection_and_notification_round_
     .await;
     stack.engine.refresh_task_board().await.unwrap();
     wait_until(|| async {
-        server
-            .requests()
-            .await
-            .iter()
-            .any(|r| r.body.contains("Task update") && r.body.contains("Task channel reason"))
+        server.requests().await.iter().any(|r| {
+            r.body.contains("Task update")
+                && r.body.contains("In progress → Waiting user")
+                && r.body.contains("Task channel reason")
+        })
     })
     .await;
     let requests = server.requests().await;
@@ -766,11 +766,11 @@ async fn feishu_task_card_round_trip() {
     .await;
     stack.engine.refresh_task_board().await.unwrap();
     wait_until(|| async {
-        server
-            .requests()
-            .await
-            .iter()
-            .any(|r| r.body.contains("Task update") && r.body.contains("Task channel reason"))
+        server.requests().await.iter().any(|r| {
+            r.body.contains("Task update")
+                && r.body.contains("In progress → Waiting user")
+                && r.body.contains("Task channel reason")
+        })
     })
     .await;
     server.wait_for_acknowledgements(4).await;

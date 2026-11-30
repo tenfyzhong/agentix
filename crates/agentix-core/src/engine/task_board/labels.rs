@@ -1,4 +1,4 @@
-use agentix_task::{IssueStatus, JobStatus, TaskPhase, TaskStatus};
+use agentix_task::{IssueStatus, JobStatus, MilestoneStatus, TaskPhase, TaskStatus};
 
 pub(super) const fn job_status_label(status: JobStatus) -> &'static str {
     match status {
@@ -35,6 +35,15 @@ pub(super) const fn task_phase_label(phase: TaskPhase) -> &'static str {
     match phase {
         TaskPhase::Planning => "Planning",
         TaskPhase::Executing => "Executing",
+    }
+}
+
+pub(super) const fn milestone_status_label(status: MilestoneStatus) -> &'static str {
+    match status {
+        MilestoneStatus::Planned => "Planned",
+        MilestoneStatus::Active => job_status_label(JobStatus::Active),
+        MilestoneStatus::Completed => job_status_label(JobStatus::Completed),
+        MilestoneStatus::Cancelled => job_status_label(JobStatus::Cancelled),
     }
 }
 

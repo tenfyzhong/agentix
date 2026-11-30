@@ -5,6 +5,7 @@ use sqlx::SqliteConnection;
 
 use crate::{
     Snapshot, TaskEvent, WriteOptions,
+    event_payload::with_previous_status,
     state_index::StateIndex,
     store::{append_event, event, upsert},
 };
@@ -20,17 +21,20 @@ pub(crate) async fn persist(
 ) -> Result<()> {
     let (old, new) = indexes;
     for stage in &after.milestones {
-        if old.milestones.get(stage.id.as_str()).copied() == Some(stage) {
+        let previous = old.milestones.get(stage.id.as_str()).copied();
+        if previous == Some(stage) {
             continue;
         }
         upsert(conn, "milestones", &stage.id, stage).await?;
+        let previous_status = previous.map(|m| m.status).filter(|s| *s != stage.status);
         append_event(
             conn,
             TaskEvent {
                 project_id: Some(stage.project_id.clone()),
                 revision: stage.revision,
-                payload: crate::event_payload::compact_payload(
-                    &json!({"id":stage.id,"title":stage.title,"status":stage.status}),
+                payload: with_previous_status(
+                    json!({"id":stage.id,"title":stage.title,"status":stage.status}),
+                    previous_status,
                 ),
                 ..event(command, options, now)
             },
@@ -44,17 +48,37 @@ pub(crate) async fn persist(
         }
         require_migrated_content(conn, &issue.id).await?;
         upsert(conn, "issues", &issue.id, issue).await?;
-        let kind = if previous.is_some_and(|previous| previous.status != issue.status) {
+        let previous_status = previous.map(|i| i.status).filter(|s| *s != issue.status);
+        let kind = if previous_status.is_some() {
             format!("issue.{}", issue.status.to_string().to_lowercase())
         } else {
             command.into()
         };
-        append_event(conn,TaskEvent {
-            project_id:Some(issue.project_id.clone()),revision:issue.revision,
-            payload:crate::event_payload::compact_payload(&json!({"id":issue.id,"title":issue.title,"status":issue.status,"milestone_id":issue.milestone_id})),
-            ..event(&kind,options,now)
-        }).await?;
+        append_event(
+            conn,
+            TaskEvent {
+                project_id: Some(issue.project_id.clone()),
+                revision: issue.revision,
+                payload: with_previous_status(
+                    json!({"id":issue.id,"title":issue.title,"status":issue.status,"milestone_id":issue.milestone_id}),
+                    previous_status,
+                ),
+                ..event(&kind, options, now)
+            },
+        )
+        .await?;
     }
+    persist_deleted_deliverables(conn, before, new, command, options, now).await
+}
+
+async fn persist_deleted_deliverables(
+    conn: &mut SqliteConnection,
+    before: &Snapshot,
+    new: &StateIndex<'_>,
+    command: &str,
+    options: &WriteOptions,
+    now: i64,
+) -> Result<()> {
     for (table, id, project, revision, path) in before
         .issues
         .iter()
