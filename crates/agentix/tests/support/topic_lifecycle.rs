@@ -1,6 +1,97 @@
 use super::*;
+use agentix_codex::ClientRegistry;
 use agentix_core::{AgentKind, AgentRegistry, SessionId, SessionRef};
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::path::Path;
+
+#[test]
+fn feishu_topic_receives_codex_exit_and_resume_before_its_first_prompt() {
+    with_feishu_sdk_stack(feishu_topic_session_lifecycle_scenario());
+}
+
+async fn feishu_topic_session_lifecycle_scenario() {
+    let session = "thr_topic_lifecycle";
+    let codex = MockCodexAppServer::start();
+    codex
+        .add_thread(MockThread::new(session, "Review the lifecycle", "/work"))
+        .await;
+    let registry = ClientRegistry::default();
+    let client = Arc::new(
+        CodexClient::connect_with_registry(
+            codex.endpoint(),
+            Path::new("must-not-launch"),
+            Path::new("/work"),
+            false,
+            registry.clone(),
+        )
+        .await
+        .unwrap(),
+    );
+    let register = || {
+        let connection = registry.connect(None);
+        registry.client_message(connection, &json!({"id": 1, "method": "thread/resume"}));
+        registry.server_message(
+            connection,
+            &json!({"id": 1, "result": {"thread": {"id": session}}}),
+        );
+        connection
+    };
+    let connection = register();
+    let api = MockFeishuApi::start().await;
+    let shutdown = CancellationToken::new();
+    let agents = Arc::new(AgentRegistry::new(vec![(AgentKind::Codex, client)]).unwrap());
+    let stack = run_stack(agents, adapter(&api), shutdown.clone()).await;
+    let root = open_feishu_topic(&api, &now()).await;
+    let offset = api.requests().await.len();
+
+    registry.disconnect(connection);
+    wait_until(|| async {
+        api.requests().await.iter().skip(offset).any(|request| {
+            request.method == "POST"
+                && card(request)["header"]["title"]["content"] == "Codex session exited"
+        })
+    })
+    .await;
+    register();
+    wait_until(|| async {
+        api.requests().await.iter().skip(offset).any(|request| {
+            request.method == "POST"
+                && card(request)["header"]["title"]["content"] == "Codex session resumed"
+        })
+    })
+    .await;
+
+    shutdown.cancel();
+    join_stack(stack).await;
+
+    let requests = api.requests().await;
+    let replies: Vec<_> = requests
+        .iter()
+        .skip(offset)
+        .filter(|request| {
+            request.method == "POST" && request.target.starts_with("/open-apis/im/v1/messages")
+        })
+        .collect();
+    assert_eq!(replies.len(), 2, "lifecycle message requests: {replies:?}");
+    for (reply, title) in replies
+        .into_iter()
+        .zip(["Codex session exited", "Codex session resumed"])
+    {
+        assert_eq!(
+            reply.target,
+            format!("/open-apis/im/v1/messages/{root}/reply")
+        );
+        assert_eq!(payload(reply)["reply_in_thread"], true);
+        assert_eq!(card(reply)["header"]["title"]["content"], title);
+    }
+    assert!(
+        !codex
+            .request_methods()
+            .await
+            .iter()
+            .any(|method| method == "thread/resume" || method == "turn/start")
+    );
+}
 
 #[test]
 fn feishu_server_presence_reaches_only_the_verified_direct_chat() {

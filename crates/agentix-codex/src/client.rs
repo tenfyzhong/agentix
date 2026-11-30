@@ -124,6 +124,19 @@ pub enum ClientError {
     ProcessDiscoveryTask(#[from] tokio::task::JoinError),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TopicProcessState {
+    Unobserved,
+    Running,
+    Exited,
+}
+
+impl TopicProcessState {
+    fn mark_running(&mut self) -> bool {
+        std::mem::replace(self, Self::Running) == Self::Exited
+    }
+}
+
 #[derive(Clone)]
 pub struct CodexClient {
     writer: Arc<Mutex<Writer>>,
@@ -138,6 +151,7 @@ pub struct CodexClient {
     background_turn_notifications: Arc<AtomicBool>,
     process_sessions: Arc<Mutex<HashSet<SessionId>>>,
     exited_process_sessions: Arc<Mutex<HashSet<SessionId>>>,
+    topic_processes: Arc<StdMutex<HashMap<SessionId, TopicProcessState>>>,
     pending_resumes: Arc<Mutex<HashSet<SessionId>>>,
     checkout_choices: Arc<Mutex<HashMap<String, checkout::PendingCheckout>>>,
     terminal_interactions_enabled: Arc<AtomicBool>,
@@ -212,10 +226,7 @@ impl CodexClient {
 
     fn ensure_registered(&self, session: &SessionId) -> Result<(), AgentError> {
         if let Some(registry) = &self.registry
-            && !registry
-                .snapshot()
-                .iter()
-                .any(|c| c.sessions.iter().any(|id| id == session.as_str()))
+            && !registry.has_session(session.as_str())
         {
             return Err(agent_error(ClientError::ClientDisconnected(
                 session.clone(),
@@ -367,6 +378,7 @@ impl CodexClient {
             background_turn_notifications,
             process_sessions,
             exited_process_sessions,
+            topic_processes: Arc::default(),
             pending_resumes,
             checkout_choices: Arc::new(Mutex::new(HashMap::new())),
             terminal_interactions_enabled: Arc::new(AtomicBool::new(false)),
@@ -814,9 +826,7 @@ impl CodexClient {
             // mode yet. Attach normally so an existing writer becomes read-only.
             self.attach(session_id).await?;
             self.exited_process_sessions.lock().await.remove(session_id);
-            let _ = self.events.send(AgentEvent::SessionResumed {
-                session_id: session_id.to_string(),
-            });
+            self.publish_attachment_recovery(session_id);
             return Ok(true);
         }
         let provisional = if observed {
@@ -842,10 +852,54 @@ impl CodexClient {
         } else {
             self.pending_resumes.lock().await.remove(session_id);
         }
-        let _ = self.events.send(AgentEvent::SessionResumed {
-            session_id: session_id.to_string(),
-        });
+        self.publish_attachment_recovery(session_id);
         Ok(true)
+    }
+
+    fn publish_attachment_recovery(&self, session: &SessionId) {
+        let mut topics = self.topic_processes.lock().unwrap();
+        let resumed = topics
+            .get_mut(session)
+            .is_none_or(TopicProcessState::mark_running);
+        let session_id = session.to_string();
+        let event = if resumed {
+            AgentEvent::SessionResumed { session_id }
+        } else {
+            AgentEvent::SessionAvailable { session_id }
+        };
+        let _ = self.events.send(event);
+    }
+
+    fn observe_running_topic_processes(&self, running: &HashSet<SessionId>) {
+        let mut topics = self.topic_processes.lock().unwrap();
+        for session in running {
+            if topics
+                .get_mut(session)
+                .is_some_and(TopicProcessState::mark_running)
+            {
+                let _ = self.events.send(AgentEvent::SessionResumed {
+                    session_id: session.to_string(),
+                });
+            }
+        }
+    }
+
+    async fn publish_detected_exit(&self, session: &SessionId, attached: bool) {
+        if attached {
+            self.subscriptions.lock().await.remove(session);
+            self.pending_resumes.lock().await.remove(session);
+            self.exited_process_sessions
+                .lock()
+                .await
+                .insert(session.clone());
+        }
+        let mut topics = self.topic_processes.lock().unwrap();
+        if let Some(state) = topics.get_mut(session) {
+            *state = TopicProcessState::Exited;
+        }
+        let _ = self.events.send(AgentEvent::SessionExited {
+            session_id: session.to_string(),
+        });
     }
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, ClientError> {
@@ -2248,10 +2302,22 @@ async fn monitor_running_sessions(client: CodexClient) {
         let watched = client.process_sessions.lock().await.clone();
         if !client.background_turn_notifications.load(Ordering::Relaxed)
             && watched.is_empty()
+            && client.topic_processes.lock().unwrap().is_empty()
             && client.pending_resumes.lock().await.is_empty()
         {
             continue;
         }
+        let exited = client.exited_process_sessions.lock().await.clone();
+        let mut online = watched.difference(&exited).cloned().collect::<HashSet<_>>();
+        online.extend(
+            client
+                .topic_processes
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(_, state)| **state == TopicProcessState::Running)
+                .map(|(session, _)| session.clone()),
+        );
         let running = match discover_running_sessions(&client).await {
             Ok(running) => running,
             Err(error) => {
@@ -2259,8 +2325,6 @@ async fn monitor_running_sessions(client: CodexClient) {
                 continue;
             }
         };
-        let exited = client.exited_process_sessions.lock().await.clone();
-        let online = watched.difference(&exited).cloned().collect::<HashSet<_>>();
         let departed = if let Some(registry) = &client.registry {
             online
                 .difference(&running)
@@ -2276,26 +2340,17 @@ async fn monitor_running_sessions(client: CodexClient) {
             forward_registry_events(&client, registry, &mut lifecycle_sequence);
         }
         for session in departed {
-            client.subscriptions.lock().await.remove(&session);
-            client.pending_resumes.lock().await.remove(&session);
-            client
-                .exited_process_sessions
-                .lock()
-                .await
-                .insert(session.clone());
+            let attached = watched.contains(&session);
             missing_counts.remove(&session);
-            let _ = client.events.send(AgentEvent::SessionExited {
-                session_id: session.to_string(),
-            });
-            if !client.observed.lock().await.contains_key(&session) {
+            client.publish_detected_exit(&session, attached).await;
+            if attached && !client.observed.lock().await.contains_key(&session) {
                 let worker = client.clone();
                 cleanup.spawn(async move {
-                    if worker.registry.as_ref().is_some_and(|registry| {
-                        registry
-                            .snapshot()
-                            .iter()
-                            .any(|binding| binding.sessions.contains(&session.to_string()))
-                    }) {
+                    if worker
+                        .registry
+                        .as_ref()
+                        .is_some_and(|registry| registry.has_session(session.as_str()))
+                    {
                         return;
                     }
                     if let Err(error) = worker
@@ -2307,6 +2362,7 @@ async fn monitor_running_sessions(client: CodexClient) {
                 });
             }
         }
+        client.observe_running_topic_processes(&running);
         while cleanup.try_join_next().is_some() {}
     }
 }
@@ -2644,6 +2700,32 @@ impl AgentAdapter for CodexClient {
                 })
             }
             Err(error) => Err(agent_error(error)),
+        }
+    }
+
+    async fn watch_session_lifecycle(&self, session: &SessionId, exited: bool) {
+        {
+            let mut topics = self.topic_processes.lock().unwrap();
+            let std::collections::hash_map::Entry::Vacant(watch) = topics.entry(session.clone())
+            else {
+                return;
+            };
+            let state = if exited {
+                TopicProcessState::Exited
+            } else if self
+                .registry
+                .as_ref()
+                .is_some_and(|registry| registry.has_session(session.as_str()))
+            {
+                TopicProcessState::Running
+            } else {
+                // A restored topic may be observed before its client registers.
+                TopicProcessState::Unobserved
+            };
+            watch.insert(state);
+        }
+        if let Some(registry) = &self.registry {
+            registry.wake();
         }
     }
 

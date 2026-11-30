@@ -309,6 +309,184 @@ async fn slack_topic_exit_and_resume_only_post_status() {
     assert_topic_exit_and_resume_only_post_status(ChannelKind::Slack, "T:C").await;
 }
 
+#[tokio::test]
+async fn feishu_topic_reports_resume_after_agentix_restarts_while_session_is_exited() {
+    assert_topic_reports_resume_after_restart(ChannelKind::Feishu, "oc_chat").await;
+}
+
+#[tokio::test]
+async fn slack_topic_reports_resume_after_agentix_restarts_while_session_is_exited() {
+    assert_topic_reports_resume_after_restart(ChannelKind::Slack, "T:C").await;
+}
+
+async fn assert_topic_reports_resume_after_restart(kind: ChannelKind, chat_id: &str) {
+    let parent = ConversationRef::new(kind, chat_id);
+    let topic = parent.with_topic_root("root");
+    let session = SessionId::new("thr_a");
+    let state = SqliteState::in_memory().await.unwrap();
+    state
+        .save_session_topic(&parent, &session, "root")
+        .await
+        .unwrap();
+    state.attach(&topic, &session).await.unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(kind),
+        legacy_direct_chats: HashSet::from([parent.clone()]),
+        ..Default::default()
+    });
+    let agent = Arc::new(FakeAgent::new());
+    let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
+    assert_eq!(engine.restore_bindings().await.unwrap(), 1);
+    let before_exit = channel.sent().len();
+    for _ in 0..2 {
+        engine
+            .handle_agent_event(AgentEvent::SessionExited {
+                session_id: session.to_string(),
+            })
+            .await
+            .unwrap();
+    }
+    let sent = channel.sent();
+    assert!(matches!(&sent[before_exit..], [(dest, notice)]
+        if dest == &topic && notice.title == "Codex session exited"));
+    assert!(state.topic_exited(&parent, "root").await.unwrap());
+
+    for notification in engine.prepare_shutdown_notifications().await.unwrap() {
+        engine
+            .send_shutdown_notification(notification)
+            .await
+            .unwrap();
+    }
+    drop(engine);
+    agent
+        .unavailable_attachments
+        .lock()
+        .unwrap()
+        .push(session.clone());
+    let restarted = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
+    assert_eq!(restarted.restore_bindings().await.unwrap(), 1);
+    let after_restart = channel.sent();
+    let presence: Vec<_> = after_restart[sent.len()..]
+        .iter()
+        .map(|(dest, notice)| (dest, notice.title.as_str(), notice.subtitle.as_deref()))
+        .collect();
+    assert_eq!(
+        presence,
+        [
+            (&parent, "Agentix serve", Some("Offline")),
+            (&parent, "Agentix serve", Some("Online"))
+        ]
+    );
+    assert!(state.topic_exited(&parent, "root").await.unwrap());
+
+    agent.unavailable_attachments.lock().unwrap().clear();
+    restarted
+        .handle_agent_event(AgentEvent::SessionAvailable {
+            session_id: session.to_string(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(channel.sent().len(), after_restart.len());
+    assert!(state.topic_exited(&parent, "root").await.unwrap());
+
+    for _ in 0..2 {
+        restarted
+            .handle_agent_event(AgentEvent::SessionResumed {
+                session_id: session.to_string(),
+            })
+            .await
+            .unwrap();
+    }
+    assert!(!state.topic_exited(&parent, "root").await.unwrap());
+    let sent = channel.sent();
+    let resumed = &sent[after_restart.len()..];
+    assert!(
+        matches!(resumed, [(dest, notice)] if dest == &topic && notice.title == "Codex session resumed"),
+        "expected one resume notice in the existing topic, got {resumed:?}"
+    );
+}
+
+#[tokio::test]
+async fn existing_unbound_feishu_and_slack_topics_receive_session_status() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let session = SessionId::new("thr_a");
+    let feishu = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Feishu),
+        ..Default::default()
+    });
+    let slack = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let topics = [
+        (
+            ConversationRef::new(ChannelKind::Feishu, "oc_chat"),
+            &feishu,
+        ),
+        (ConversationRef::new(ChannelKind::Slack, "T:C"), &slack),
+    ];
+    for (parent, _) in &topics {
+        state
+            .save_session_topic(parent, &session, "root")
+            .await
+            .unwrap();
+    }
+    let engine = Engine::new(
+        Arc::new(FakeAgent::new()),
+        state.clone(),
+        vec![feishu.clone(), slack.clone()],
+    );
+    assert_eq!(engine.restore_bindings().await.unwrap(), 0);
+
+    for session_id in ["thr_a", "thr_b"] {
+        for event in [
+            AgentEvent::SessionExited {
+                session_id: session_id.into(),
+            },
+            AgentEvent::SessionResumed {
+                session_id: session_id.into(),
+            },
+        ] {
+            engine.handle_agent_event(event.clone()).await.unwrap();
+            engine.handle_agent_event(event).await.unwrap();
+        }
+    }
+
+    for (parent, channel) in topics {
+        let topic = parent.with_topic_root("root");
+        let sent = channel.sent();
+        let notices: Vec<_> = sent
+            .iter()
+            .map(|(dest, view)| (dest, view.title.as_str(), view.status))
+            .collect();
+        assert_eq!(
+            notices,
+            [
+                (
+                    &topic,
+                    "Codex session exited",
+                    agentix_core::ViewStatus::Warning
+                ),
+                (
+                    &topic,
+                    "Codex session resumed",
+                    agentix_core::ViewStatus::Success
+                )
+            ],
+        );
+        assert_eq!(state.current_session(&topic).await.unwrap(), None);
+        assert!(!state.topic_exited(&parent, "root").await.unwrap());
+        assert_eq!(
+            state
+                .session_topic(&parent, &session)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("root")
+        );
+    }
+}
+
 async fn assert_topic_exit_and_resume_only_post_status(kind: ChannelKind, chat_id: &str) {
     let state = SqliteState::in_memory().await.unwrap();
     let parent = ConversationRef::new(kind, chat_id);

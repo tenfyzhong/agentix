@@ -389,6 +389,10 @@ pub enum AgentEvent {
     SessionResumed {
         session_id: String,
     },
+    /// A backend connection can reach this session again.
+    SessionAvailable {
+        session_id: String,
+    },
     QueueChanged {
         session_id: String,
     },
@@ -450,6 +454,7 @@ impl AgentEvent {
             | Self::SessionStatusChanged { session_id, .. }
             | Self::SessionExited { session_id }
             | Self::SessionResumed { session_id }
+            | Self::SessionAvailable { session_id }
             | Self::QueueChanged { session_id }
             | Self::TurnStarted { session_id, .. }
             | Self::UserMessage { session_id, .. }
@@ -474,6 +479,7 @@ impl AgentEvent {
             | Self::SessionStatusChanged { session_id, .. }
             | Self::SessionExited { session_id }
             | Self::SessionResumed { session_id }
+            | Self::SessionAvailable { session_id }
             | Self::QueueChanged { session_id }
             | Self::TurnStarted { session_id, .. }
             | Self::UserMessage { session_id, .. }
@@ -747,6 +753,10 @@ pub trait AgentAdapter: Send + Sync {
     ) -> Result<Option<String>, AgentError> {
         Ok(None)
     }
+
+    /// Observe process exit and resume for a saved topic without taking an input subscription.
+    /// Repeated registrations preserve the observer's most recent state.
+    async fn watch_session_lifecycle(&self, _session: &SessionId, _exited: bool) {}
 
     async fn attach(&self, session_id: &SessionId) -> Result<(), AgentError>;
     async fn is_read_only(&self, _session_id: &SessionId) -> bool {

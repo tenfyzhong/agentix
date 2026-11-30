@@ -422,6 +422,7 @@ impl Request {
         let label = self.sessions.topic_title(&self.session).await;
         self.sessions
             .ensure_topic(
+                self.agent.as_ref(),
                 recipient.channel.as_ref(),
                 &recipient.conversation,
                 &self.session,

@@ -160,6 +160,7 @@ impl SessionService {
 
     pub(super) async fn ensure_topic(
         &self,
+        agent: &dyn AgentAdapter,
         channel: &dyn crate::ChannelAdapter,
         conversation: &ConversationRef,
         session: &SessionId,
@@ -206,6 +207,9 @@ impl SessionService {
                 .state
                 .save_session_topic(&parent, session, &root)
                 .await?;
+            if saved == root {
+                agent.watch_session_lifecycle(session, false).await;
+            }
             if receipt == proposed && saved == root {
                 let topic = StoredSessionTopic {
                     parent: parent.clone(),

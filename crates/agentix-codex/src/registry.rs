@@ -411,6 +411,15 @@ impl ClientRegistry {
             .collect()
     }
 
+    pub(crate) fn has_session(&self, session: &str) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .connections
+            .values()
+            .any(|connection| connection.sessions.contains(session))
+    }
+
     /// Keep the old attachment during a native switch only while its transport
     /// remains connected. Closing the transport always ends this candidate.
     #[must_use]

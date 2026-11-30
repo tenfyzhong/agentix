@@ -68,13 +68,15 @@ Running turn status includes a working duration that advances every five seconds
 4. Agentix subscribes upstream, atomically persists the binding, and loads only the latest turn. If it is still running, it becomes the live turn card with a fresh Stop action. `/history` remains the explicit way to load older turns.
 5. Transferring control between two flat conversations sends a “session moved” notice to the previous conversation.
 
-### Attached session exits
+### Session lifecycle notifications
 
-Starting a session locally makes it available in `/sessions`. **Create topic** and background delivery use the same topic for a session in the current chat. Confirmed exit updates existing topic roots and preserves their history. Resuming the same session reuses those roots.
+Starting a session locally makes it available in `/sessions`. **Create topic** and background delivery use the same topic for a session in the current chat. Existing topics receive a status reply when Agentix observes the session exit or resume, even before an owner has replied or taken control. Agentix updates the root card in place and preserves its history. Repeated events for the same status are deduplicated.
 
 In Feishu and Slack, a named session's root card shows only the session title, such as `Design review`. A session without a name uses its preview or short ID until a name becomes available. Agentix edits that card in place when the name becomes available or changes. `/sessions` displays the list while Agentix checks the root cards for listed sessions with a name and an existing topic in the current chat. Agentix corrects mismatched titles in place in the background. On startup it also checks saved topics whose sessions have no active IM attachment. Feishu allows edits for 14 days after a card is sent. In a Feishu private chat, the client labels the thread window separately and its public API exposes no setting for that heading. [Feishu card updates](https://open.feishu.cn/document/server-docs/im-v1/message-card/patch) and [thread API overview](https://open.feishu.cn/document/im-v1/message/thread-introduction).
 
-When the underlying Codex process exits, Agentix marks any visible running turn as interrupted, removes its stale controls, sends a warning to the attached IM conversation, and temporarily detaches it. The desired binding remains durable. If `codex resume` starts the same session again, Agentix restores the subscription and IM attachment automatically and sends a success notification. In Feishu and Slack session topics, each transition posts only its status notification. Users can request the topic command list with `/help`. Later duplicate exit or resume notifications do not produce duplicate IM messages.
+When the underlying Codex process exits, Agentix marks any visible running turn as interrupted, removes its stale controls, and temporarily detaches the controlling conversation. The desired binding remains durable. If `codex resume` starts the same session again, Agentix restores the saved subscription and IM attachment automatically. Users can request the topic command list with `/help`.
+
+The `agentix serve` online and offline notices go only to authorized private chats.
 
 ### Background completion
 

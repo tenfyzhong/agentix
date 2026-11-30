@@ -137,6 +137,12 @@ impl Connection {
                         last_seq = frame.seq;
                         usage.record(agentix_metrics::global(), frame.token_usage.as_ref());
                         match &event {
+                            AgentEvent::SessionExited { .. } => {
+                                let Some(state) = state.upgrade() else { break };
+                                if !state.record_session_exit(&agent, &session, &instance).await {
+                                    break;
+                                }
+                            }
                             AgentEvent::InteractionRequested(request) => {
                                 if let Some(id) = request.rpc_id.as_str() {
                                     interactions.lock().unwrap().insert(id.to_owned());
@@ -389,6 +395,13 @@ impl AgentAdapter for BridgeAdapter {
     }
     fn subscribe(&self) -> broadcast::Receiver<AgentEvent> {
         self.events.subscribe()
+    }
+    async fn watch_session_lifecycle(&self, session: &SessionId, exited: bool) {
+        if exited {
+            self.server
+                .restore_exited_session(self.flavor, session)
+                .await;
+        }
     }
     async fn terminal_input(
         &self,

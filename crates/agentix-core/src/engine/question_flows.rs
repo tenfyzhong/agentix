@@ -41,6 +41,7 @@ impl Engine {
             let conversation = if self.topic_mode(&conversation) {
                 self.sessions
                     .ensure_topic(
+                        self.agent.as_ref(),
                         self.channel(conversation.channel)?.as_ref(),
                         &conversation,
                         &session,

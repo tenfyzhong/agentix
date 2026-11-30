@@ -988,6 +988,11 @@ impl Engine {
                     .handle_session_resume(&SessionId::new(session_id))
                     .await;
             }
+            AgentEvent::SessionAvailable { session_id } => {
+                return self
+                    .reconcile_available_session(&SessionId::new(session_id))
+                    .await;
+            }
             AgentEvent::TurnStarted {
                 session_id,
                 turn_id,

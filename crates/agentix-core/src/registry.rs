@@ -173,6 +173,13 @@ impl AgentAdapter for AgentRegistry {
     fn subscribe(&self) -> broadcast::Receiver<AgentEvent> {
         self.events.subscribe()
     }
+    async fn watch_session_lifecycle(&self, session: &SessionId, exited: bool) {
+        if let Ok((key, agent)) = self.target(session) {
+            agent
+                .watch_session_lifecycle(key.native_id.adapter_id(), exited)
+                .await;
+        }
+    }
     fn queued_prompts(&self) -> Option<&dyn QueuedPromptPort> {
         Some(self)
     }
@@ -668,7 +675,7 @@ fn spawn_backend(
                                     title: title.to_owned(),
                                 });
                             }
-                            let _ = events.send(AgentEvent::SessionResumed { session_id });
+                            let _ = events.send(AgentEvent::SessionAvailable { session_id });
                         }
                     }
                 }

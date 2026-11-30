@@ -5,8 +5,9 @@ use crate::{
     SessionCommandResult, SessionControlPort, SessionId, SessionPage, WorkspaceRuntimePort,
 };
 use async_trait::async_trait;
+use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tokio::sync::broadcast;
 
@@ -17,6 +18,7 @@ pub struct DeferredAgent {
     events: broadcast::Sender<AgentEvent>,
     task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     terminal_enabled: Arc<std::sync::atomic::AtomicBool>,
+    lifecycle_watches: Arc<Mutex<HashMap<SessionId, bool>>>,
 }
 impl DeferredAgent {
     pub fn new<F, Fut>(name: &'static str, directory: String, factory: F) -> Self
@@ -30,6 +32,8 @@ impl DeferredAgent {
         let output = events.clone();
         let terminal_enabled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let enable = terminal_enabled.clone();
+        let lifecycle_watches = Arc::<Mutex<HashMap<SessionId, bool>>>::default();
+        let watches = lifecycle_watches.clone();
         let task = tokio::spawn(async move {
             loop {
                 match factory().await {
@@ -38,11 +42,32 @@ impl DeferredAgent {
                             agent.enable_terminal_interactions();
                         }
                         let mut source = agent.subscribe();
-                        *target.write().expect("backend lock") = Some(agent);
+                        *target.write().expect("backend lock") = Some(agent.clone());
+                        let saved_watches = watches.lock().expect("lifecycle watch lock").clone();
+                        for (session, exited) in saved_watches {
+                            agent.watch_session_lifecycle(&session, exited).await;
+                        }
                         let _ = output.send(AgentEvent::Connected { generation: 1 });
                         loop {
                             match source.recv().await {
                                 Ok(event) => {
+                                    let lifecycle = match &event {
+                                        AgentEvent::SessionExited { session_id } => {
+                                            Some((session_id, true))
+                                        }
+                                        AgentEvent::SessionResumed { session_id } => {
+                                            Some((session_id, false))
+                                        }
+                                        _ => None,
+                                    };
+                                    if let Some((session, exited)) = lifecycle
+                                        && let Some(watched) = watches
+                                            .lock()
+                                            .expect("lifecycle watch lock")
+                                            .get_mut(&SessionId::new(session))
+                                    {
+                                        *watched = exited;
+                                    }
                                     let _ = output.send(event);
                                 }
                                 Err(broadcast::error::RecvError::Lagged(_)) => {
@@ -70,6 +95,7 @@ impl DeferredAgent {
             events,
             task: tokio::sync::Mutex::new(Some(task)),
             terminal_enabled,
+            lifecycle_watches,
         }
     }
     fn agent(&self) -> Result<Arc<dyn AgentAdapter>, AgentError> {
@@ -132,6 +158,17 @@ impl AgentAdapter for DeferredAgent {
     }
     fn subscribe(&self) -> broadcast::Receiver<AgentEvent> {
         self.events.subscribe()
+    }
+    async fn watch_session_lifecycle(&self, session: &SessionId, exited: bool) {
+        let exited = *self
+            .lifecycle_watches
+            .lock()
+            .expect("lifecycle watch lock")
+            .entry(session.clone())
+            .or_insert(exited);
+        if let Ok(agent) = self.agent() {
+            agent.watch_session_lifecycle(session, exited).await;
+        }
     }
     fn queued_prompts(&self) -> Option<&dyn QueuedPromptPort> {
         Some(self)

@@ -22,9 +22,8 @@ Native command metadata is synchronized only when the channel declares
 no-op sync and the backend capability queries needed to construct its menu.
 Explicitly requested menu cards still use the normal capability-filtered menu.
 Custom adapters implementing `sync_command_menu` must opt in to receive these
-updates. Native resume publishes its reattachment notice before constructing and
-posting the explicit command menu, so slow capability discovery does not hide
-the successful local binding transition.
+updates. In flat chats that need a command card, native resume publishes the
+reattachment notice before requesting capabilities for the card.
 
 Menu construction and publication use owned workers, serialized per conversation.
 The operation waits at most 50 ms for a fast menu; slower work continues without
@@ -171,6 +170,10 @@ budget. Completed, failed, and interrupted turns retain their status; only runni
 or unknown turns are changed to interrupted. Native replacement events take the
 session-switch path so an old-session exit does not discard the replacement.
 
+Feishu and Slack deliver observed exit and resume notices as replies in the saved
+session topics. Each topic retains its original root and history. The service
+sends its own startup and shutdown notices only to authorized private chats.
+
 ## Codex
 
 ### Discovery, attachment, exit, and resume
@@ -185,6 +188,7 @@ session. Agentix's own upstream subscription does not establish terminal ownersh
 flowchart TD
     CONNECT["Native client connects through Proxy"] --> REGISTER["Successful start, resume or fork registers ownership"]
     REGISTER --> LIVE["Session is discoverable"]
+    LIVE --> TOPIC["Watch saved topic lifecycle without attaching"]
     LIVE --> ATTACH["IM attaches to session"]
     ATTACH --> RESULT{"Upstream attachment result"}
     RESULT -->|Subscribed| DIRECT["Direct event subscription"]
@@ -195,13 +199,16 @@ flowchart TD
     RECOVER --> OBSERVE
     DIRECT --> WATCH["Track native ownership independently of content reads"]
     OBSERVE --> WATCH
+    TOPIC --> WATCH
     WATCH -->|Client connection closes| REMOVE["Remove that connection's ownership and switch candidate"]
     REMOVE --> OWNERS{"Any remaining native owner?"}
     OWNERS -->|Yes| WATCH
     OWNERS -->|No| EXIT["Emit SessionExited without waiting for history or unsubscribe RPC"]
-    EXIT --> DETACH["Detach IM, send exit notice, finalize old cards"]
-    DETACH --> SAVED["Retain eligibility to recover the same session"]
-    SAVED -->|Native resume registers it again| ATTACH
+    EXIT --> NOTICE["Send an exit reply to each saved topic"]
+    EXIT --> DETACH["Suspend any saved IM attachment and finalize old cards"]
+    EXIT --> SAVED["Track the session for a later resume"]
+    SAVED -->|Native resume registers it again| RETURN["Send a resume reply to each saved topic"]
+    RETURN -->|Saved attachment| ATTACH
 ```
 
 An empty session can be registered before its rollout/history is materialized.
@@ -309,7 +316,7 @@ flowchart TD
     HOST["Loaded native integration obtains session identity"] --> CONNECT["BridgeTransport connects to Agentix control endpoint"]
     CONNECT --> REGISTER["Register backend, session, instance and metadata"]
     REGISTER --> HUB["BridgeHub validates and owns the live connection"]
-    HUB --> RESUME["Publish SessionResumed and recover saved IM bindings"]
+    HUB --> RESUME["Publish availability or signal resume after a confirmed exit"]
     RESUME --> ATTACH["Attach verifies live connection; history is fetched separately"]
     ATTACH --> EVENTS["Stream sequenced events from the native integration"]
     EVENTS -->|Transport loss| OFFLINE["Remove registration and publish Offline status"]

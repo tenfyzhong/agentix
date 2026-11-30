@@ -197,7 +197,7 @@ async fn bridge_controls_original_host_and_detach_does_not_kill_it() {
     let mut events = adapter.subscribe();
     wait_for_session(&adapter).await;
     adapter.refresh().await.unwrap();
-    assert_single_resume(&mut events);
+    assert_single_availability(&mut events);
     let page = adapter.list_sessions(None, 10).await.unwrap();
     assert_eq!(page.sessions.len(), 1);
     assert!(
@@ -399,17 +399,15 @@ async fn shutdown_rejects_a_registration_already_in_flight() {
     assert!(hub.accept(frame, stream).await.is_err());
 }
 
-fn assert_single_resume(events: &mut tokio::sync::broadcast::Receiver<AgentEvent>) {
-    let mut resumed = 0;
+fn assert_single_availability(events: &mut tokio::sync::broadcast::Receiver<AgentEvent>) {
+    let mut available = 0;
     while let Ok(event) = events.try_recv() {
-        if matches!(event, AgentEvent::SessionResumed { .. }) {
-            resumed += 1;
+        assert!(!matches!(event, AgentEvent::SessionResumed { .. }));
+        if matches!(event, AgentEvent::SessionAvailable { .. }) {
+            available += 1;
         }
     }
-    assert_eq!(
-        resumed, 1,
-        "one connection must produce one lifecycle event"
-    );
+    assert_eq!(available, 1, "one session becomes available");
 }
 
 #[tokio::test]
@@ -544,7 +542,7 @@ async fn bridge_publishes_titles_observed_in_registration_and_live_metadata() {
     assert_eq!(events.try_recv().unwrap(), title_event("Contract"));
     assert!(matches!(
         events.try_recv().unwrap(),
-        AgentEvent::SessionResumed { .. }
+        AgentEvent::SessionAvailable { .. }
     ));
 
     let unnamed = adapter.list_sessions(None, 10).await.unwrap();

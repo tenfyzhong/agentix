@@ -377,6 +377,7 @@ impl Engine {
             let label = self.sessions.topic_title(target).await;
             self.sessions
                 .ensure_topic(
+                    self.agent.as_ref(),
                     self.channel(previous.channel)?.as_ref(),
                     &previous,
                     target,

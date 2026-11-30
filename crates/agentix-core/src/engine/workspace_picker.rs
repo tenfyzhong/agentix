@@ -186,6 +186,7 @@ impl Engine {
         let topic = self
             .sessions
             .ensure_topic(
+                self.agent.as_ref(),
                 self.channel(conversation.channel)?.as_ref(),
                 conversation,
                 session,

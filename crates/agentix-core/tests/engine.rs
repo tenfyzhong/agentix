@@ -509,10 +509,10 @@ async fn registry_publishes_authoritative_titles_when_a_backend_reconnects() {
             session_id: "codex:thr_a".into(),
             title: "Design review".into(),
         },
-        AgentEvent::SessionResumed {
+        AgentEvent::SessionAvailable {
             session_id: "codex:thr_a".into(),
         },
-        AgentEvent::SessionResumed {
+        AgentEvent::SessionAvailable {
             session_id: "codex:thr_b".into(),
         },
     ] {
@@ -522,6 +522,43 @@ async fn registry_publishes_authoritative_titles_when_a_backend_reconnects() {
             .unwrap();
         assert_eq!(event, expected);
     }
+}
+
+#[tokio::test]
+async fn registry_replays_saved_lifecycle_interests_when_an_offline_backend_connects() {
+    use agentix_core::{AgentKind, AgentRegistry, DeferredAgent};
+    let ready = tokio_util::sync::CancellationToken::new();
+    let agent = Arc::new(FakeAgent::new());
+    let deferred = DeferredAgent::new("Codex", "/tmp".into(), {
+        let agent = agent.clone();
+        let ready = ready.clone();
+        move || {
+            let agent = agent.clone();
+            let ready = ready.clone();
+            async move {
+                ready.cancelled().await;
+                Ok(agent as Arc<dyn AgentAdapter>)
+            }
+        }
+    });
+    let registry = AgentRegistry::new(vec![(AgentKind::Codex, Arc::new(deferred))]).unwrap();
+    let mut events = registry.subscribe();
+    registry
+        .watch_session_lifecycle(&SessionId::new("codex:thr_a"), true)
+        .await;
+    ready.cancel();
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        while !matches!(
+            events.recv().await.unwrap(),
+            AgentEvent::SessionAvailable { .. } | AgentEvent::SessionResumed { .. }
+        ) {}
+    })
+    .await
+    .expect("the deferred backend should connect");
+    assert_eq!(
+        *agent.lifecycle_watches.lock().unwrap(),
+        [(SessionId::new("thr_a"), true)]
+    );
 }
 
 #[tokio::test]
@@ -682,6 +719,7 @@ struct FakeAgent {
     snapshot: Arc<Mutex<MultiplexerSnapshot>>,
     refresh_count: Arc<std::sync::atomic::AtomicUsize>,
     calls: Arc<Mutex<Vec<String>>>,
+    lifecycle_watches: Arc<Mutex<Vec<(SessionId, bool)>>>,
     interaction_decisions: Arc<Mutex<Vec<InteractionDecision>>>,
     history_cursors: Arc<Mutex<Vec<Option<String>>>>,
     history_result_cursors: Arc<Mutex<(Option<String>, Option<String>)>>,
@@ -719,6 +757,7 @@ impl FakeAgent {
             snapshot: Arc::new(Mutex::new(multiplexer_snapshot())),
             refresh_count: Arc::default(),
             calls: Arc::new(Mutex::new(Vec::new())),
+            lifecycle_watches: Arc::default(),
             interaction_decisions: Arc::new(Mutex::new(Vec::new())),
             history_cursors: Arc::new(Mutex::new(Vec::new())),
             history_result_cursors: Arc::new(Mutex::new((Some("older".into()), None))),
@@ -926,6 +965,13 @@ impl AgentAdapter for FakeAgent {
             older_cursor,
             newer_cursor,
         })
+    }
+
+    async fn watch_session_lifecycle(&self, session: &SessionId, exited: bool) {
+        self.lifecycle_watches
+            .lock()
+            .unwrap()
+            .push((session.clone(), exited));
     }
 
     async fn attach(&self, session_id: &SessionId) -> Result<(), AgentError> {
@@ -7358,6 +7404,9 @@ async fn stream_and_working_timer_share_the_channel_interval_but_completion_flus
 
 #[path = "support/topic_help.rs"]
 mod topic_help;
+
+#[path = "support/topic_watch.rs"]
+mod topic_watch;
 
 #[path = "support/service_notices.rs"]
 mod service_notices;

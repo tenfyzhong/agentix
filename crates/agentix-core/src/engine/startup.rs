@@ -129,19 +129,31 @@ impl Engine {
         Ok(())
     }
 
-    async fn restore_topic_routes_and_owners(&self) -> Result<HashSet<SessionId>, EngineError> {
-        let mut topic_sessions = HashSet::new();
+    async fn restore_topic_routes(&self) -> Result<HashMap<SessionId, bool>, EngineError> {
+        let mut topic_sessions = HashMap::new();
         for (kind, channel) in &self.transports {
             for parent in self.state.flat_chats(*kind).await? {
                 channel.register_flat_chat(&parent);
             }
-            for (topic, session) in self.state.topics_for_channel(*kind).await? {
+            for (topic, session, exited) in self.state.topic_routes_with_lifecycle(*kind).await? {
                 if channel.supports_session_topics(&topic) {
-                    topic_sessions.insert(session);
+                    *topic_sessions.entry(session).or_insert(false) |= exited;
                 }
                 channel.register_session_topic(&topic).await;
             }
         }
+        Ok(topic_sessions)
+    }
+
+    /// Call after subscribing to agent events so restored watches can report a resume.
+    pub async fn watch_saved_topic_lifecycles(&self) -> Result<(), EngineError> {
+        for (session, exited) in self.restore_topic_routes().await? {
+            self.agent.watch_session_lifecycle(&session, exited).await;
+        }
+        Ok(())
+    }
+
+    async fn restore_topic_routes_and_owners(&self) -> Result<HashSet<SessionId>, EngineError> {
         for (conversation, owner) in self.state.list_conversation_owners().await? {
             if self.transports.contains_key(&conversation.channel) {
                 self.interactions
@@ -152,13 +164,14 @@ impl Engine {
                     .or_insert(owner);
             }
         }
-        Ok(topic_sessions)
+        Ok(self.restore_topic_routes().await?.into_keys().collect())
     }
 
     /// Restores durable conversation bindings and their upstream subscriptions.
     pub async fn restore_bindings(&self) -> Result<usize, EngineError> {
         let updates = self.restore_bindings_deferred().await?;
         let restored = updates.restored_count();
+        self.watch_saved_topic_lifecycles().await?;
         self.notify_restored_bindings(updates).await?;
         Ok(restored)
     }

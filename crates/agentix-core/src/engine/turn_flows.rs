@@ -91,6 +91,7 @@ impl Engine {
             | AgentEvent::SessionStatusChanged { .. }
             | AgentEvent::SessionExited { .. }
             | AgentEvent::SessionResumed { .. }
+            | AgentEvent::SessionAvailable { .. }
             | AgentEvent::QueueChanged { .. }
             | AgentEvent::UserMessage { .. }
             | AgentEvent::ItemStarted { .. }
@@ -164,6 +165,7 @@ impl Engine {
                 let topic = self
                     .sessions
                     .ensure_topic(
+                        self.agent.as_ref(),
                         self.channel(chat.channel)?.as_ref(),
                         chat,
                         session_id,
@@ -399,34 +401,37 @@ impl Engine {
         session: &SessionId,
         exited: bool,
     ) -> Result<(), EngineError> {
-        let changed = {
-            let _guard = self.sessions.topic_titles.lock(session).await;
-            let changed = self.state.update_topic_lifecycle(session, exited).await?;
-            if !changed.is_empty() {
-                let name = self.sessions.named_title(session).await;
-                self.sessions
-                    .topic_titles
-                    .patch_lifecycle(&self.state, session, &changed, name.as_deref())
-                    .await?;
-            }
-            changed
+        let _guard = self.sessions.topic_titles.lock(session).await;
+        let changed = self.state.update_topic_lifecycle(session, exited).await?;
+        if changed.is_empty() {
+            return Ok(());
+        }
+        let name = self.sessions.named_title(session).await;
+        let agent = self.agent.session_display_name(session);
+        let (transition, status) = if exited {
+            ("exited", ViewStatus::Warning)
+        } else {
+            ("resumed", ViewStatus::Success)
         };
-        let bound = self.sessions.bound_conversation(session).await;
-        let label = self.sessions.topic_title(session).await;
-        let view = OutboundView::text(label, super::topic_titles::lifecycle_label(exited));
-        for (parent, root) in changed {
-            if !self.topic_mode(&parent) {
-                continue;
-            }
-            let topic = parent.with_topic_root(&root);
-            if bound.as_ref() != Some(&topic)
-                && (exited || self.state.current_session(&topic).await?.is_none())
+        let view = OutboundView {
+            status,
+            ..OutboundView::text(
+                format!("{agent} session {transition}"),
+                self.sessions.topic_title(session).await,
+            )
+        };
+        for (parent, root) in &changed {
+            let topic = parent.with_topic_root(root);
+            if self.topic_mode(parent)
                 && let Err(error) = self.send_view(&topic, &view).await
             {
                 tracing::warn!(%error, ?topic, "could not notify topic about session lifecycle");
             }
         }
-        Ok(())
+        self.sessions
+            .topic_titles
+            .patch_lifecycle(&self.state, session, &changed, name.as_deref())
+            .await
     }
 
     #[allow(clippy::too_many_lines)]
@@ -475,8 +480,6 @@ impl Engine {
         {
             return Ok(());
         }
-        let session_label = self.session_label(session_id).await;
-
         let epoch = self.state.suspend(&conversation).await?;
         self.sessions
             .bindings
@@ -494,9 +497,10 @@ impl Engine {
             .lock()
             .await
             .retain(|key, _| &key.session_id != session_id);
-        if let Err(error) = self
-            .notify_session_exit(&conversation, &session_label)
-            .await
+        if (!self.topic_mode(&conversation) || conversation.topic_parts().is_none())
+            && let Err(error) = self
+                .notify_session_exit(&conversation, &self.session_label(session_id).await)
+                .await
         {
             tracing::warn!(%error, ?conversation, "failed to notify an exited session");
         }
@@ -551,6 +555,17 @@ impl Engine {
         if conversation.topic_parts().is_none() {
             self.update_command_menu_best_effort(&conversation, false)
                 .await;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn reconcile_available_session(
+        &self,
+        session: &SessionId,
+    ) -> Result<(), EngineError> {
+        if let Some(conversation) = self.sessions.bound_conversation(session).await {
+            self.reconcile_resumed_session(&conversation, session)
+                .await?;
         }
         Ok(())
     }
@@ -623,6 +638,9 @@ impl Engine {
         self.sessions
             .attach_at_epoch(conversation.clone(), session_id.clone(), false, epoch)
             .await;
+        if self.topic_mode(&conversation) && conversation.topic_parts().is_some() {
+            return Ok(());
+        }
         let session_label = self.session_label(session_id).await;
         if let Err(error) = self
             .send_view(

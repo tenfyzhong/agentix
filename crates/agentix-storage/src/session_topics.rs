@@ -197,17 +197,31 @@ impl SqliteState {
         &self,
         channel: agentix_domain::ChannelKind,
     ) -> Result<Vec<(ConversationRef, SessionId)>, sqlx::Error> {
-        let rows: Vec<(String, String, String)> =
-            sqlx::query_as("SELECT chat,root,session FROM session_topics WHERE channel=?")
+        Ok(self
+            .topic_routes_with_lifecycle(channel)
+            .await?
+            .into_iter()
+            .map(|(topic, session, _)| (topic, session))
+            .collect())
+    }
+
+    /// Saved topic routes and their last confirmed exit state.
+    pub async fn topic_routes_with_lifecycle(
+        &self,
+        channel: agentix_domain::ChannelKind,
+    ) -> Result<Vec<(ConversationRef, SessionId, bool)>, sqlx::Error> {
+        let rows: Vec<(String, String, String, bool)> =
+            sqlx::query_as("SELECT chat,root,session,exited FROM session_topics WHERE channel=?")
                 .bind(channel.to_string())
                 .fetch_all(&self.pool)
                 .await?;
         Ok(rows
             .into_iter()
-            .map(|(chat, root, session)| {
+            .map(|(chat, root, session, exited)| {
                 (
                     ConversationRef::new(channel, chat).with_topic_root(&root),
                     SessionId::new(session),
+                    exited,
                 )
             })
             .collect())
