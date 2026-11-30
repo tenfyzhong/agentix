@@ -40,15 +40,20 @@ async fn feishu_server_presence_scenario() {
     shutdown.cancel();
     join_stack(stack).await;
 
-    let group = ConversationRef::new(ChannelKind::Feishu, "oc_mock_chat");
-    for (session, root) in [("thr_first", "om_first"), ("thr_second", "om_second")] {
+    let topics = [
+        ("oc_private", "thr_dm", "om_dm"),
+        ("oc_mock_chat", "thr_first", "om_first"),
+        ("oc_mock_chat", "thr_second", "om_second"),
+    ];
+    for (chat, session, root) in topics {
+        let parent = ConversationRef::new(ChannelKind::Feishu, chat);
         codex
             .add_thread(MockThread::new(session, "", "/work"))
             .await;
         let id = SessionId::new(session);
-        state.save_session_topic(&group, &id, root).await.unwrap();
+        state.save_session_topic(&parent, &id, root).await.unwrap();
         state
-            .attach(&group.with_topic_root(root), &id)
+            .attach(&parent.with_topic_root(root), &id)
             .await
             .unwrap();
     }
@@ -60,7 +65,7 @@ async fn feishu_server_presence_scenario() {
         vec![channel],
     ));
     let after = api.requests().await.len();
-    assert_eq!(restarted.restore_bindings().await.unwrap(), 2);
+    assert_eq!(restarted.restore_bindings().await.unwrap(), topics.len());
     let notified = agentix::shutdown_engine(restarted, ROUND_TRIP_TIMEOUT)
         .await
         .unwrap();
@@ -78,7 +83,7 @@ async fn feishu_server_presence_scenario() {
             .map(|request| payload(request)["receive_id"].as_str().map(str::to_owned))
             .collect::<Vec<_>>(),
         [Some("oc_private".into()), Some("oc_private".into())],
-        "the observed private chat should receive one online notice and one offline notice: {presence:?}",
+        "only the parent private chat should receive service notices: {presence:?}",
     );
     assert_eq!(
         card(&presence[0])["header"]["subtitle"]["content"],
