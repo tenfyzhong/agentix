@@ -469,6 +469,7 @@ impl AgentAdapter for BridgeAdapter {
                 let Some(connection) = connections.next() else {
                     break;
                 };
+                let events = self.events.clone();
                 pending.spawn(async move {
                     let Ok(value) = connection.request("info", json!({})).await else {
                         return Ok(None);
@@ -483,8 +484,16 @@ impl AgentAdapter for BridgeAdapter {
                             "Bridge metadata changed connection identity".into(),
                         ));
                     }
-                    let summary: SessionSummary = info.session.clone().into();
-                    *connection.snapshot.lock().unwrap() = info;
+                    let mut snapshot = connection.snapshot.lock().unwrap();
+                    if info.seq >= snapshot.seq {
+                        if info.session.name != snapshot.session.name
+                            && let Some(event) = crate::protocol::session_title_event(&info.session)
+                        {
+                            let _ = events.send(event);
+                        }
+                        *snapshot = info;
+                    }
+                    let summary: SessionSummary = snapshot.session.clone().into();
                     Ok::<_, AgentError>(Some((connection.pid, summary)))
                 });
             }

@@ -31,6 +31,7 @@ mod session_service;
 mod session_switch;
 mod startup;
 mod subscription_cleanup;
+mod topic_titles;
 pub use subscription_cleanup::Reattachment;
 mod issue_flows;
 mod task_board;
@@ -326,8 +327,9 @@ pub struct RestoredBindings {
 /// Owned IM effects prepared after durable shutdown state has been saved.
 pub struct ShutdownNotification {
     conversation: ConversationRef,
+    reset_binding: bool,
     turn_views: Vec<(MessageRef, OutboundView)>,
-    offline_view: OutboundView,
+    offline_notice: Option<(startup::ServiceRecipient, OutboundView)>,
 }
 
 struct RestoredBinding {
@@ -417,18 +419,21 @@ impl Engine {
                 )
             })
             .collect();
+        let transports: HashMap<_, _> = channels
+            .into_iter()
+            .map(|channel| (channel.kind(), channel))
+            .collect();
+        let engine_state = state.clone();
+        let sessions = SessionService::new(state).with_topic_channels(transports.clone());
         Self {
             card_writes,
             delivery_channels,
-            tasks: TaskBoardService::new(None, state.clone()),
+            tasks: TaskBoardService::new(None, engine_state.clone()),
             operations: crate::SessionOperations::new(agent.clone()),
             agent,
-            state: state.clone(),
-            transports: channels
-                .into_iter()
-                .map(|channel| (channel.kind(), channel))
-                .collect(),
-            sessions: Arc::new(SessionService::new(state)),
+            state: engine_state,
+            transports,
+            sessions: Arc::new(sessions),
             menus: Arc::new(command_menus::CommandMenus::default()),
             turns: Arc::new(TurnCoordinator::default()),
             background: Arc::default(),
@@ -478,6 +483,9 @@ impl Engine {
             previous.background.cancel();
         }
         self.sessions = previous.sessions.clone();
+        self.sessions
+            .topic_titles
+            .replace_channels(self.transports.clone());
         self.menus = previous.menus.clone();
         self.turns = previous.turns.clone();
         self.interactions = previous.interactions.clone();
@@ -508,19 +516,26 @@ impl Engine {
             return Ok(());
         }
         let result = async {
-            if let Some((parent, _)) = envelope.conversation.topic_parts() {
+            let topic = envelope.conversation.topic_parts();
+            if let Some((parent, _)) = &topic {
                 self.state
-                    .save_conversation_owner(&parent, &envelope.owner_id)
+                    .save_conversation_owner(parent, &envelope.owner_id)
                     .await?;
                 self.interactions
                     .owners
                     .lock()
                     .await
-                    .insert(parent, envelope.owner_id.clone());
+                    .insert(parent.clone(), envelope.owner_id.clone());
             }
             self.state
                 .save_conversation_owner(&envelope.conversation, &envelope.owner_id)
                 .await?;
+            if envelope.direct_chat {
+                let direct = topic
+                    .as_ref()
+                    .map_or(&envelope.conversation, |(parent, _)| parent);
+                self.state.mark_direct_conversation(direct).await?;
+            }
             self.interactions
                 .owners
                 .lock()
@@ -917,6 +932,12 @@ impl Engine {
                 self.interactions.questions.lock().await.clear();
                 self.interactions.reply_modes.lock().await.clear();
                 self.turns.stop_actions.lock().await.clear();
+                return Ok(());
+            }
+            AgentEvent::SessionTitleChanged { session_id, title } => {
+                self.sessions
+                    .set_session_title(&SessionId::new(session_id), title.clone())
+                    .await;
                 return Ok(());
             }
             AgentEvent::SessionStatusChanged {

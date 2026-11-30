@@ -252,7 +252,8 @@ async fn notify_shutdown(
                 break;
             };
             match completed {
-                Ok(Ok(())) => notified += 1,
+                Ok(Ok(true)) => notified += 1,
+                Ok(Ok(false)) => {}
                 Ok(Err(error)) => {
                     tracing::warn!(%error, "failed to notify IM conversation during shutdown");
                 }

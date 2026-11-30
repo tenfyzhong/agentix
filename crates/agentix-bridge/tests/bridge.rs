@@ -486,6 +486,88 @@ async fn listing_polls_independent_hosts_concurrently_with_metadata_only() {
 }
 
 #[tokio::test]
+async fn bridge_publishes_titles_observed_in_registration_and_live_metadata() {
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+    use tokio::io::AsyncWriteExt;
+
+    let hub = Arc::new(BridgeHub::new());
+    let root = tempfile::tempdir().unwrap();
+    let adapter = BridgeAdapter::new(BridgeKind::Pi, hub.clone(), root.path());
+    let mut events = adapter.subscribe();
+    let snapshot: Value = serde_json::from_str(include_str!(
+        "../../../plugins/agentix-bridge/protocol/snapshot.json"
+    ))
+    .unwrap();
+    let (server, host) = tokio::io::duplex(65_536);
+    let mut info = snapshot.clone();
+    info.as_object_mut().unwrap().remove("turns");
+    info.as_object_mut().unwrap().remove("queue");
+    let remote = tokio::spawn(async move {
+        let mut host = BufReader::new(host);
+        let mut line = String::new();
+        for name in [None, Some("Refined title"), Some("Refined title")] {
+            loop {
+                line.clear();
+                assert_ne!(host.read_line(&mut line).await.unwrap(), 0);
+                let request: Value = serde_json::from_str(&line).unwrap();
+                if request["method"] != "info" {
+                    assert_eq!(request["id"], "register");
+                    continue;
+                }
+                info["session"]["name"] = json!(name);
+                let response = json!({"id":request["id"],"ok":true,"result":info});
+                host.get_mut()
+                    .write_all(format!("{response}\n").as_bytes())
+                    .await
+                    .unwrap();
+                break;
+            }
+        }
+        host
+    });
+    hub.accept(
+        json!({"id":"register","method":"register","params":{
+            "version":2,"agent":"pi","instance":snapshot["instance"],"pid":1,
+            "session_id":"native-id","session_file":root.path().join("native.jsonl"),
+            "cwd":root.path(),"snapshot":snapshot,
+        }}),
+        server,
+    )
+    .await
+    .unwrap();
+
+    let title_event = |title: &str| AgentEvent::SessionTitleChanged {
+        session_id: "native-id".into(),
+        title: title.into(),
+    };
+    assert_eq!(events.try_recv().unwrap(), title_event("Contract"));
+    assert!(matches!(
+        events.try_recv().unwrap(),
+        AgentEvent::SessionResumed { .. }
+    ));
+
+    let unnamed = adapter.list_sessions(None, 10).await.unwrap();
+    assert_eq!(unnamed.sessions[0].name, None);
+    assert!(matches!(
+        events.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+
+    let changed = adapter.list_sessions(None, 10).await.unwrap();
+    assert_eq!(changed.sessions[0].name.as_deref(), Some("Refined title"));
+    assert_eq!(events.try_recv().unwrap(), title_event("Refined title"),);
+    let _ = adapter.list_sessions(None, 10).await.unwrap();
+    assert!(matches!(
+        events.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+
+    let _host = remote.await.unwrap();
+    hub.shutdown().await;
+}
+
+#[tokio::test]
 async fn metadata_cannot_redirect_an_existing_connection_to_another_session() {
     use serde_json::{Value, json};
     use std::sync::Arc;

@@ -632,6 +632,14 @@ struct FakeAgent {
     history_panics: Option<&'static str>,
     unsubscribe_gate: Arc<Mutex<Option<Arc<tokio::sync::Notify>>>>,
     title_gate: Option<Arc<tokio::sync::Notify>>,
+    next_list_gate: Arc<
+        Mutex<
+            Option<(
+                tokio_util::sync::CancellationToken,
+                tokio_util::sync::CancellationToken,
+            )>,
+        >,
+    >,
     terminal_draft: Arc<Mutex<Option<String>>>,
     terminal_error: Arc<Mutex<Option<String>>>,
     snapshot: Arc<Mutex<MultiplexerSnapshot>>,
@@ -669,6 +677,7 @@ impl FakeAgent {
             history_failures: Arc::default(),
             unsubscribe_gate: Arc::default(),
             title_gate: None,
+            next_list_gate: Arc::default(),
             terminal_error: Arc::default(),
             snapshot: Arc::new(Mutex::new(multiplexer_snapshot())),
             refresh_count: Arc::default(),
@@ -827,8 +836,14 @@ impl AgentAdapter for FakeAgent {
         if self.stalled_operation == Some("list") {
             std::future::pending::<()>().await;
         }
+        let sessions = self.sessions.lock().unwrap().clone();
+        let gate = self.next_list_gate.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.cancel();
+            release.cancelled().await;
+        }
         Ok(SessionPage {
-            sessions: self.sessions.lock().unwrap().clone(),
+            sessions,
             next_cursor: None,
         })
     }
@@ -1166,6 +1181,8 @@ impl SessionControlPort for FakeAgent {
 #[derive(Clone, Default)]
 struct FakeChannel {
     topic_channel: Option<ChannelKind>,
+    legacy_direct_chats: HashSet<ConversationRef>,
+    removed_lifecycle_owners: HashSet<String>,
     bot_identity: Option<String>,
     fail_identity: bool,
     channel_kind: Option<ChannelKind>,
@@ -1230,6 +1247,18 @@ impl FakeChannel {
 
 #[async_trait]
 impl ChannelAdapter for FakeChannel {
+    async fn accepts_lifecycle_recipient(&self, owner_id: &str) -> bool {
+        !self.removed_lifecycle_owners.contains(owner_id)
+    }
+
+    async fn is_direct_chat(
+        &self,
+        conversation: &ConversationRef,
+        _owner_id: Option<&str>,
+    ) -> Result<bool, ChannelError> {
+        Ok(self.legacy_direct_chats.contains(conversation))
+    }
+
     async fn topic_link(&self, topic: &ConversationRef) -> Result<Option<String>, ChannelError> {
         Ok(topic
             .topic_parts()
@@ -5325,7 +5354,10 @@ async fn external_plan_resolution_clears_buttons_and_pending_text_reply() {
 #[tokio::test]
 async fn restore_preserves_offline_bindings_and_turns_until_reconnect() {
     let agent = Arc::new(FakeAgent::new());
-    let channel = Arc::new(FakeChannel::default());
+    let channel = Arc::new(FakeChannel {
+        legacy_direct_chats: HashSet::from([ConversationRef::new(ChannelKind::Telegram, "chat-a")]),
+        ..Default::default()
+    });
     let state = SqliteState::in_memory().await.unwrap();
     let conversation = ConversationRef::new(ChannelKind::Telegram, "chat-a");
     let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
@@ -5397,7 +5429,10 @@ async fn restore_preserves_offline_bindings_and_turns_until_reconnect() {
 #[tokio::test]
 async fn restore_reopens_persisted_agent_subscriptions() {
     let agent = Arc::new(FakeAgent::new());
-    let channel = Arc::new(FakeChannel::default());
+    let channel = Arc::new(FakeChannel {
+        legacy_direct_chats: HashSet::from([ConversationRef::new(ChannelKind::Telegram, "chat-a")]),
+        ..Default::default()
+    });
     let state = SqliteState::in_memory().await.unwrap();
     let conversation = ConversationRef::new(ChannelKind::Telegram, "chat-a");
     state
@@ -5498,6 +5533,7 @@ async fn startup_skips_command_cards_and_preserves_explicit_help() {
                 .push(SessionId::new("thr_offline"));
             let channel = Arc::new(FakeChannel {
                 channel_kind: Some(kind),
+                legacy_direct_chats: HashSet::from([ConversationRef::new(kind, "chat-a")]),
                 ..FakeChannel::default()
             });
             let state = SqliteState::in_memory().await.unwrap();
@@ -5543,6 +5579,7 @@ async fn restart_silently_syncs_menus_without_posting_command_cards() {
         let agent = Arc::new(FakeAgent::new());
         let channel = Arc::new(FakeChannel {
             channel_kind: Some(kind),
+            legacy_direct_chats: HashSet::from([ConversationRef::new(kind, "chat-a")]),
             ..FakeChannel::default()
         });
         let state = SqliteState::in_memory().await.unwrap();
@@ -5813,7 +5850,10 @@ async fn shutdown_skips_disabled_channels_and_preserves_their_state() {
 #[tokio::test]
 async fn graceful_shutdown_persists_the_binding_and_detaches_the_im() {
     let agent = Arc::new(FakeAgent::new());
-    let channel = Arc::new(FakeChannel::default());
+    let channel = Arc::new(FakeChannel {
+        legacy_direct_chats: HashSet::from([ConversationRef::new(ChannelKind::Telegram, "chat-a")]),
+        ..Default::default()
+    });
     let state = SqliteState::in_memory().await.unwrap();
     let conversation = ConversationRef::new(ChannelKind::Telegram, "chat-a");
     let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
@@ -5867,7 +5907,10 @@ async fn graceful_shutdown_persists_the_binding_and_detaches_the_im() {
 #[tokio::test]
 async fn restore_discards_an_attachment_when_its_session_is_no_longer_running() {
     let agent = Arc::new(FakeAgent::rejecting_attachment("thr_missing"));
-    let channel = Arc::new(FakeChannel::default());
+    let channel = Arc::new(FakeChannel {
+        legacy_direct_chats: HashSet::from([ConversationRef::new(ChannelKind::Telegram, "chat-a")]),
+        ..Default::default()
+    });
     let state = SqliteState::in_memory().await.unwrap();
     let conversation = ConversationRef::new(ChannelKind::Telegram, "chat-a");
     state
@@ -7080,6 +7123,9 @@ async fn stream_and_working_timer_share_the_channel_interval_but_completion_flus
 
 #[path = "support/topic_help.rs"]
 mod topic_help;
+
+#[path = "support/service_notices.rs"]
+mod service_notices;
 
 #[path = "support/task_board.rs"]
 mod task_board;
@@ -14456,6 +14502,173 @@ async fn session_topics_open_independently_and_follow_exit_and_resume() {
         .await
         .unwrap();
     assert!(!state.topic_exited(&chat, &root).await.unwrap());
+}
+
+#[tokio::test]
+async fn stale_session_listing_does_not_supersede_a_newer_title_notification() {
+    let channel = Arc::new(FakeChannel::default());
+    let agent = Arc::new(FakeAgent::new());
+    let engine = Engine::new(
+        agent.clone(),
+        SqliteState::in_memory().await.unwrap(),
+        vec![channel.clone()],
+    );
+    let entered = tokio_util::sync::CancellationToken::new();
+    let release = tokio_util::sync::CancellationToken::new();
+    *agent.next_list_gate.lock().unwrap() = Some((entered.clone(), release.clone()));
+
+    let listing = async {
+        engine
+            .handle_inbound(inbound("title-race", "/sessions"))
+            .await
+            .unwrap();
+    };
+    let event = async {
+        entered.cancelled().await;
+        engine
+            .handle_agent_event(AgentEvent::SessionTitleChanged {
+                session_id: "thr_a".into(),
+                title: "New authoritative name".into(),
+            })
+            .await
+            .unwrap();
+        release.cancel();
+    };
+    tokio::join!(listing, event);
+    assert!(
+        channel
+            .sent()
+            .iter()
+            .any(|(_, view)| view.title.contains("New authoritative name"))
+    );
+}
+
+async fn await_root_title(
+    state: &SqliteState,
+    session: &SessionId,
+    channel: &FakeChannel,
+    message: &MessageRef,
+    expected: &str,
+) -> (OutboundView, agentix_storage::StoredSessionTopic) {
+    // Wait for the acknowledgement to be persisted as well as applied remotely.
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let roots = state.session_topics_for_session(session).await.unwrap();
+            if let [topic] = roots.as_slice()
+                && topic.rendered_title.as_deref() == Some(expected)
+            {
+                let view = channel.messages.lock().unwrap()[message].clone();
+                assert_eq!(view.title, expected);
+                return (view, topic.clone());
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the existing root must use the discovered session name")
+}
+
+#[tokio::test]
+async fn session_topic_root_reconciles_a_late_title_on_the_original_message() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let agent = Arc::new(FakeAgent::new());
+    let session = SessionId::new("thr_a");
+    {
+        let mut sessions = agent.sessions.lock().unwrap();
+        let summary = sessions.iter_mut().find(|s| s.id == session).unwrap();
+        summary.name = None;
+        summary.preview = Some("Provisional preview".into());
+    }
+    let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
+    let parent = ConversationRef::new(ChannelKind::Slack, "T:C");
+    let list = |event| InboundEnvelope::text(event, parent.clone(), "owner", "/sessions");
+    engine.handle_inbound(list("picker")).await.unwrap();
+    let action = channel.sent().last().unwrap().1.actions[0].token.clone();
+    engine
+        .handle_inbound(InboundEnvelope::action(
+            "create",
+            parent.clone(),
+            "owner",
+            action,
+        ))
+        .await
+        .unwrap();
+    let root = state
+        .session_topic(&parent, &session)
+        .await
+        .unwrap()
+        .unwrap();
+    let message = MessageRef::new(parent.clone(), &root);
+    let initial = channel.messages.lock().unwrap()[&message].clone();
+    assert_eq!(initial.title, "Provisional preview");
+    let set_name = |name: &str| {
+        agent
+            .sessions
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|summary| summary.id == session)
+            .unwrap()
+            .name = Some(name.into());
+    };
+    *channel.next_update_failures.lock().unwrap() = 1;
+    set_name("Canonical name");
+    engine.handle_inbound(list("title-acquired")).await.unwrap();
+    assert_eq!(
+        await_root_title(&state, &session, &channel, &message, "Canonical name")
+            .await
+            .0
+            .body,
+        initial.body
+    );
+    assert_eq!(*channel.next_update_failures.lock().unwrap(), 0);
+
+    engine
+        .handle_agent_event(AgentEvent::SessionExited {
+            session_id: session.to_string(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        channel.messages.lock().unwrap()[&message].body,
+        "Session exited"
+    );
+    engine
+        .handle_agent_event(AgentEvent::SessionTitleChanged {
+            session_id: session.to_string(),
+            title: "Canonical name after exit".into(),
+        })
+        .await
+        .unwrap();
+    let (updated, stored) = await_root_title(
+        &state,
+        &session,
+        &channel,
+        &message,
+        "Canonical name after exit",
+    )
+    .await;
+    assert_eq!(updated.body, "Session exited");
+    assert_eq!(stored.root, root);
+    assert!(stored.exited);
+    assert_eq!(
+        channel
+            .messages
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(message, view)| {
+                message.conversation == parent
+                    && (view.body == initial.body || view.body == "Session exited")
+            })
+            .count(),
+        1,
+        "title updates must never publish a replacement topic"
+    );
 }
 
 #[tokio::test]

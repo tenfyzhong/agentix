@@ -504,7 +504,18 @@ where
     if let Some(service) = task_board {
         engine = engine.with_task_board(service);
     }
-    let engine = Arc::new(engine);
+    spawn_channel_stack(client, channel, shutdown, Arc::new(engine))
+}
+
+fn spawn_channel_stack<C>(
+    client: Arc<dyn AgentAdapter>,
+    channel: Arc<C>,
+    shutdown: CancellationToken,
+    engine: Arc<Engine>,
+) -> StackTasks
+where
+    C: ChannelAdapter + 'static,
+{
     let (inbound_tx, inbound_rx) = mpsc::channel(32);
     let channel_task = tokio::spawn({
         let shutdown = shutdown.clone();
@@ -1027,6 +1038,9 @@ mod slack_e2e;
 #[path = "../../agentix-slack/tests/support/mod.rs"]
 #[allow(dead_code)]
 mod slack_support;
+
+#[path = "support/topic_lifecycle.rs"]
+mod topic_lifecycle;
 
 // The SDK's unoptimized WebSocket endpoint/HTTP future has a deep poll chain.
 // Give these full-stack fixtures a deterministic budget across nextest platforms

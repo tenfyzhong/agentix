@@ -276,6 +276,18 @@ fn decode_notification(method: &str, params: &Value) -> Result<ServerMessage, Pr
             item_id: required_string(params, method, "itemId")?,
             delta: required_string(params, method, "delta")?,
         },
+        "thread/name/updated" => {
+            let Some(title) = params["threadName"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+            else {
+                return Ok(ServerMessage::Ignored);
+            };
+            AgentEvent::SessionTitleChanged {
+                session_id: required_string(params, method, "threadId")?,
+                title: title.to_owned(),
+            }
+        }
         "thread/status/changed" => AgentEvent::SessionStatusChanged {
             session_id: required_string(params, method, "threadId")?,
             status: parse_session_status(params.get("status")),

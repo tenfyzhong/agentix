@@ -215,6 +215,41 @@ impl ChannelAdapter for FeishuAdapter {
             .append_pair("thread_position", "-1");
         Ok(Some(link.into()))
     }
+    async fn existing_topic_root(
+        &self,
+        parent: &ConversationRef,
+        root: &str,
+    ) -> Result<Option<OutboundView>, ChannelError> {
+        let option = RequestOption::default();
+        let response = with_tenant_token_refresh(self, Some(parent), || async {
+            self.client.im().message.get(root, None, &option).await
+        })
+        .await
+        .map_err(|error| delivery_error(&error))?;
+        if !response.success() {
+            return Err(ChannelError::Rejected(response.code_error.to_string()));
+        }
+        let messages = response
+            .data
+            .and_then(|data| data.items)
+            .unwrap_or_default();
+        Ok(messages
+            .into_iter()
+            .filter(|message| {
+                message.message_id.as_deref() == Some(root)
+                    && message.chat_id.as_deref() == Some(parent.conversation_id.as_str())
+                    && message.msg_type.as_deref() == Some("interactive")
+                    && message
+                        .sender
+                        .as_ref()
+                        .and_then(|sender| sender.id.as_deref())
+                        == Some(self.client.config().app_id())
+            })
+            .find_map(|message| {
+                card_sections::session_topic_root(message.body?.content.as_deref()?)
+            }))
+    }
+
     async fn recover_topic_root(
         &self,
         parent: &ConversationRef,
@@ -286,6 +321,35 @@ impl ChannelAdapter for FeishuAdapter {
             .owner_open_ids
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = owners.iter().cloned().collect();
+    }
+
+    async fn accepts_lifecycle_recipient(&self, owner_id: &str) -> bool {
+        self.policy.contains_owner(owner_id)
+    }
+
+    async fn is_direct_chat(
+        &self,
+        conversation: &ConversationRef,
+        owner_id: Option<&str>,
+    ) -> Result<bool, ChannelError> {
+        let chat = &conversation.conversation_id;
+        let valid_chat = conversation.channel == ChannelKind::Feishu
+            && chat.strip_prefix("oc_").is_some_and(|id| {
+                !id.is_empty()
+                    && id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+            });
+        if !valid_chat || !owner_id.is_some_and(|owner| self.policy.contains_owner(owner)) {
+            return Ok(false);
+        }
+        let option = RequestOption::default();
+        let result = with_tenant_token_refresh(self, Some(conversation), || async {
+            self.client.im().chat.get(chat, None, &option).await
+        })
+        .await
+        .map_err(|error| delivery_error(&error))?;
+        Ok(result.data.and_then(|chat| chat.chat_mode).as_deref() == Some("p2p"))
     }
 
     async fn identity(&self) -> Result<Option<String>, ChannelError> {
@@ -530,7 +594,8 @@ async fn handle_message(
             .messages
             .inbound(
                 &inbound,
-                InboundEnvelope::text(message.message_id, conversation, owner_id, text),
+                InboundEnvelope::text(message.message_id, conversation, owner_id, text)
+                    .with_direct_chat(private_chat),
             )
             .await
             .is_err()

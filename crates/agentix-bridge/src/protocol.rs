@@ -25,6 +25,17 @@ impl From<wire::TurnStatus> for core::TurnStatus {
         }
     }
 }
+pub(super) fn session_title_event(session: &wire::Session) -> Option<core::AgentEvent> {
+    let title = session
+        .name
+        .as_ref()
+        .filter(|title| !title.trim().is_empty())?;
+    Some(core::AgentEvent::SessionTitleChanged {
+        session_id: session.id.clone(),
+        title: title.clone(),
+    })
+}
+
 impl From<wire::Session> for core::SessionSummary {
     fn from(value: wire::Session) -> Self {
         Self {

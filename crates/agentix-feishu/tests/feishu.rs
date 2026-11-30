@@ -1199,6 +1199,7 @@ async fn feishu_mock_long_connection_forwards_messages_and_card_actions() {
         .unwrap()
         .unwrap();
     assert_eq!(message.event_id, "om_inbound");
+    assert!(message.direct_chat);
     assert_eq!(message.owner_id, "ou_owner");
     assert_eq!(
         message.payload,
@@ -2087,6 +2088,52 @@ fn topic_navigation_uses_a_native_feishu_url_button() {
 }
 
 #[tokio::test]
+async fn reads_only_the_bots_session_topic_root_for_title_repair() {
+    let server = MockFeishuApi::start().await;
+    let client = LarkClient::builder("mock-app", "mock-secret")
+        .base_url(server.base_url())
+        .build()
+        .unwrap();
+    let channel = FeishuAdapter::with_client(client, ["ou_owner"]);
+    let parent = ConversationRef::new(ChannelKind::Feishu, "oc_chat");
+    let body = "Session thr_a\n\nTopic reference: 30fd684e-cf1f-4717-89bd-b28d82379c2d";
+    let view = OutboundView::text("Provisional", body);
+    let raw = render_card(&view).unwrap().card().to_json().into_value();
+    let received =
+        serde_json::json!({"title": "Provisional", "elements": [[{"tag":"text","text":body}]]});
+    for (sender, chat, content, expected) in [
+        ("mock-app", "oc_chat", raw.clone(), Some(view.clone())),
+        ("mock-app", "oc_chat", received, Some(view)),
+        ("another-app", "oc_chat", raw.clone(), None),
+        ("mock-app", "another-chat", raw, None),
+        (
+            "mock-app",
+            "oc_chat",
+            serde_json::json!({"title":"Report","elements":[[{"tag":"text","text":"unrelated"}]]}),
+            None,
+        ),
+    ] {
+        server
+            .set_message(
+                "om_root",
+                serde_json::json!({
+                    "chat_id":chat, "message_id":"om_root","msg_type":"interactive",
+                    "sender":{"id_type":"app_id","id":sender,"sender_type":"app"},
+                    "body":{"content":content.to_string()}
+                }),
+            )
+            .await;
+        assert_eq!(
+            channel
+                .existing_topic_root(&parent, "om_root")
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+}
+
+#[tokio::test]
 async fn topic_applink_uses_thread_metadata_when_available_and_root_before_first_reply() {
     let server = support::MockFeishuApi::start().await;
     let client = larksuite_oapi_sdk_rs::LarkClient::builder("mock-app", "mock-secret")
@@ -2112,4 +2159,50 @@ async fn topic_applink_uses_thread_metadata_when_available_and_root_before_first
             )
         );
     }
+}
+
+#[tokio::test]
+async fn lifecycle_contact_requires_feishu_p2p_chat_mode() {
+    let server = MockFeishuApi::start().await;
+    let client = LarkClient::builder("mock-app", "mock-secret")
+        .base_url(server.base_url())
+        .max_retries(1)
+        .build()
+        .unwrap();
+    let channel = FeishuAdapter::with_client(client, ["ou_owner"]);
+    for (address, owner, expected) in [
+        ("oc_p2p", Some("ou_owner"), true),
+        ("oc_group", Some("ou_owner"), false),
+        ("oc_topic", Some("ou_owner"), false),
+        ("oc_unknown", Some("ou_owner"), false),
+        ("oc_p2p", Some("ou_removed"), false),
+        ("oc_p2p", None, false),
+        ("oc_p2p:om_root", Some("ou_owner"), false),
+    ] {
+        let conversation = ConversationRef::new(ChannelKind::Feishu, address);
+        assert_eq!(
+            channel.is_direct_chat(&conversation, owner).await.unwrap(),
+            expected,
+            "{address}"
+        );
+    }
+    assert_eq!(
+        server
+            .requests()
+            .await
+            .iter()
+            .filter(|request| request.target.starts_with("/open-apis/im/v1/chats/"))
+            .count(),
+        4
+    );
+    server
+        .fail_next("/open-apis/im/v1/chats/oc_p2p", 230_027, "forbidden")
+        .await;
+    let conversation = ConversationRef::new(ChannelKind::Feishu, "oc_p2p");
+    assert!(
+        channel
+            .is_direct_chat(&conversation, Some("ou_owner"))
+            .await
+            .is_err()
+    );
 }

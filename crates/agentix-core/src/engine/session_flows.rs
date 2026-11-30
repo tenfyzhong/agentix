@@ -275,6 +275,7 @@ impl Engine {
         owner_id: &str,
         kind: Option<crate::AgentKind>,
     ) -> Result<(), EngineError> {
+        let title_revision = self.sessions.title_revision();
         let page = self
             .sessions
             .filtered_sessions(self.agent.as_ref(), kind)
@@ -287,7 +288,10 @@ impl Engine {
         let picker_messages = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
         let action_group = Uuid::new_v4().simple().to_string();
         let topic_picker = super::workspace_picker::Picker::default();
-        for (index, session) in page.into_iter().enumerate() {
+        for (index, mut session) in page.into_iter().enumerate() {
+            self.sessions
+                .remember_session_summary(&mut session, title_revision)
+                .await;
             let title = format!(
                 "{} · {}",
                 self.agent.session_display_name(&session.id),
@@ -353,11 +357,6 @@ impl Engine {
                 expanded: None,
                 action_tokens,
             });
-            self.sessions
-                .cache
-                .lock()
-                .await
-                .insert(session.id.clone(), session);
         }
         if !telegram_cards.is_empty() {
             self.send_telegram_picker(conversation, telegram_cards, &picker_messages)
@@ -1081,10 +1080,8 @@ impl Engine {
             session
         };
         let conversation = &destination;
-        if let Some(name) = renamed_to
-            && let Some(summary) = self.sessions.cache.lock().await.get_mut(&target_session)
-        {
-            summary.name = Some(name);
+        if let Some(name) = renamed_to {
+            self.sessions.set_session_title(&target_session, name).await;
         }
         if let Some(turn_id) = &result.active_turn {
             self.turns

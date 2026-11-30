@@ -126,10 +126,11 @@ impl SqliteState {
             .await?;
         sqlx::query("CREATE TABLE IF NOT EXISTS conversation_owners (channel TEXT NOT NULL, conversation_id TEXT NOT NULL, owner_id TEXT NOT NULL, PRIMARY KEY (channel, conversation_id))")
             .execute(&self.pool).await?;
+        sqlx::query("CREATE TABLE IF NOT EXISTS direct_conversations (channel TEXT NOT NULL, conversation_id TEXT NOT NULL, PRIMARY KEY(channel, conversation_id), FOREIGN KEY(channel, conversation_id) REFERENCES conversation_owners(channel, conversation_id) ON DELETE CASCADE)")
+            .execute(&self.pool).await?;
         sqlx::query("CREATE TABLE IF NOT EXISTS flat_chats (channel TEXT NOT NULL, chat TEXT NOT NULL, PRIMARY KEY(channel,chat))").execute(&self.pool).await?;
         sqlx::query("CREATE TABLE IF NOT EXISTS pending_topic_roots (channel TEXT NOT NULL, chat TEXT NOT NULL, session TEXT NOT NULL, receipt TEXT NOT NULL, PRIMARY KEY(channel,chat,session))").execute(&self.pool).await?;
-        sqlx::query("CREATE TABLE IF NOT EXISTS session_topics (channel TEXT NOT NULL, chat TEXT NOT NULL, session TEXT NOT NULL, root TEXT NOT NULL, exited INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(channel,chat,session), UNIQUE(channel,chat,root))")
-            .execute(&self.pool).await?;
+        self.migrate_session_topics().await?;
         self.migrate_notification_outbox().await?;
         self.migrate_session_switches().await?;
         sqlx::query("CREATE TABLE IF NOT EXISTS channel_identities (channel TEXT PRIMARY KEY, identity TEXT NOT NULL)")

@@ -1,8 +1,109 @@
 //! Durable IM topic roots, independent of live session bindings.
 use crate::SqliteState;
 use agentix_domain::{ConversationRef, SessionId};
+use sqlx::Row;
+
+/// A persisted topic root and the last message contents acknowledged by the channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredSessionTopic {
+    pub parent: ConversationRef,
+    pub root: String,
+    pub exited: bool,
+    pub rendered_title: Option<String>,
+    pub rendered_body: Option<String>,
+}
 
 impl SqliteState {
+    pub(crate) async fn migrate_session_topics(&self) -> Result<(), sqlx::Error> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS session_topics (
+                channel TEXT NOT NULL,
+                chat TEXT NOT NULL,
+                session TEXT NOT NULL,
+                root TEXT NOT NULL,
+                exited INTEGER NOT NULL DEFAULT 0,
+                rendered_title TEXT,
+                rendered_body TEXT,
+                PRIMARY KEY(channel,chat,session),
+                UNIQUE(channel,chat,root)
+            )",
+        )
+        .execute(&mut *tx)
+        .await?;
+        let columns =
+            sqlx::query_scalar::<_, String>("SELECT name FROM pragma_table_info('session_topics')")
+                .fetch_all(&mut *tx)
+                .await?;
+        for column in ["rendered_title", "rendered_body"] {
+            if !columns.iter().any(|name| name == column) {
+                sqlx::query(&format!(
+                    "ALTER TABLE session_topics ADD COLUMN {column} TEXT"
+                ))
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS session_topics_by_session ON session_topics(session)",
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await
+    }
+
+    pub async fn session_topics_for_session(
+        &self,
+        session: &SessionId,
+    ) -> Result<Vec<StoredSessionTopic>, sqlx::Error> {
+        let rows = sqlx::query(
+            "SELECT channel,chat,root,exited,rendered_title,rendered_body
+             FROM session_topics WHERE session=?",
+        )
+        .bind(session.as_str())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                let channel = row
+                    .try_get::<&str, _>("channel")?
+                    .parse()
+                    .map_err(sqlx::Error::Protocol)?;
+                Ok(StoredSessionTopic {
+                    parent: ConversationRef::new(channel, row.try_get::<String, _>("chat")?),
+                    root: row.try_get("root")?,
+                    exited: row.try_get("exited")?,
+                    rendered_title: row.try_get("rendered_title")?,
+                    rendered_body: row.try_get("rendered_body")?,
+                })
+            })
+            .collect()
+    }
+
+    /// Record a successful write only while the same session and lifecycle own the root.
+    pub async fn mark_topic_rendered(
+        &self,
+        topic: &StoredSessionTopic,
+        session: &SessionId,
+        title: &str,
+        body: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let updated = sqlx::query(
+            "UPDATE session_topics SET rendered_title=?,rendered_body=?
+             WHERE channel=? AND chat=? AND root=? AND session=? AND exited=?",
+        )
+        .bind(title)
+        .bind(body)
+        .bind(topic.parent.channel.to_string())
+        .bind(&topic.parent.conversation_id)
+        .bind(&topic.root)
+        .bind(session.as_str())
+        .bind(topic.exited)
+        .execute(&self.pool)
+        .await?;
+        Ok(updated.rows_affected() == 1)
+    }
+
     pub async fn record_flat_chat(&self, parent: &ConversationRef) -> Result<(), sqlx::Error> {
         sqlx::query("INSERT OR IGNORE INTO flat_chats(channel,chat) VALUES (?,?)")
             .bind(parent.channel.to_string())
@@ -146,6 +247,139 @@ impl SqliteState {
 mod tests {
     use crate::SqliteState;
     use agentix_domain::{ChannelKind, ConversationRef, SessionId};
+
+    #[tokio::test]
+    async fn legacy_topic_render_metadata_starts_unknown_and_keeps_the_root() {
+        use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("legacy-state.sqlite3");
+        let pool = SqlitePoolOptions::new()
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE session_topics (channel TEXT NOT NULL, chat TEXT NOT NULL, session TEXT NOT NULL, root TEXT NOT NULL, exited INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(channel,chat,session), UNIQUE(channel,chat,root))")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO session_topics(channel,chat,session,root,exited) VALUES ('feishu','oc_room','codex:legacy','om_root',1)")
+            .execute(&pool).await.unwrap();
+        pool.close().await;
+
+        let state = SqliteState::open(&path).await.unwrap();
+        let session = SessionId::new("codex:legacy");
+        let mut topics = state.session_topics_for_session(&session).await.unwrap();
+        let topic = topics.pop().unwrap();
+        assert!(topics.is_empty());
+        assert_eq!(
+            topic.parent,
+            ConversationRef::new(ChannelKind::Feishu, "oc_room")
+        );
+        assert_eq!(topic.root, "om_root");
+        assert!(topic.exited);
+        assert_eq!(
+            (
+                topic.rendered_title.as_deref(),
+                topic.rendered_body.as_deref()
+            ),
+            (None, None)
+        );
+
+        assert!(
+            state
+                .mark_topic_rendered(&topic, &session, "Actual title", "Session exited")
+                .await
+                .unwrap()
+        );
+        state.pool.close().await;
+        let reopened = SqliteState::open(&path).await.unwrap();
+        let confirmed = reopened
+            .session_topics_for_session(&session)
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(confirmed.root, topic.root);
+        assert!(confirmed.exited);
+        assert_eq!(confirmed.rendered_title.as_deref(), Some("Actual title"));
+        assert_eq!(confirmed.rendered_body.as_deref(), Some("Session exited"));
+    }
+
+    #[tokio::test]
+    async fn rendered_topic_write_is_fenced_by_root_chat_channel_session_and_lifecycle() {
+        let state = SqliteState::in_memory().await.unwrap();
+        let session = SessionId::new("codex:shared");
+        let different_session = SessionId::new("codex:other");
+        let chat = ConversationRef::new(ChannelKind::Slack, "T:C");
+        let different_chat = ConversationRef::new(ChannelKind::Slack, "T:D");
+        let different_channel = ConversationRef::new(ChannelKind::Feishu, "T:C");
+        for parent in [&chat, &different_chat, &different_channel] {
+            state
+                .save_session_topic(parent, &session, "root")
+                .await
+                .unwrap();
+        }
+        state
+            .save_session_topic(&chat, &different_session, "other-root")
+            .await
+            .unwrap();
+        let mut topic = state
+            .session_topics_for_session(&session)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|topic| topic.parent == chat)
+            .unwrap();
+
+        assert!(
+            !state
+                .mark_topic_rendered(&topic, &different_session, "Wrong", "Wrong")
+                .await
+                .unwrap()
+        );
+        topic.root = "other-root".into();
+        assert!(
+            !state
+                .mark_topic_rendered(&topic, &session, "Wrong", "Wrong")
+                .await
+                .unwrap()
+        );
+        topic.root = "root".into();
+        assert!(
+            state
+                .mark_topic_rendered(&topic, &session, "Title", "Original receipt")
+                .await
+                .unwrap()
+        );
+        state.update_topic_lifecycle(&session, true).await.unwrap();
+        assert!(
+            !state
+                .mark_topic_rendered(&topic, &session, "Stale", "Session resumed")
+                .await
+                .unwrap()
+        );
+
+        for persisted in state.session_topics_for_session(&session).await.unwrap() {
+            assert!(persisted.exited);
+            if persisted.parent == chat {
+                assert_eq!(persisted.rendered_title.as_deref(), Some("Title"));
+                assert_eq!(persisted.rendered_body.as_deref(), Some("Original receipt"));
+            } else {
+                assert!(persisted.rendered_title.is_none());
+                assert!(persisted.rendered_body.is_none());
+            }
+        }
+        let other = state
+            .session_topics_for_session(&different_session)
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert!(other.rendered_title.is_none());
+        assert!(other.rendered_body.is_none());
+    }
 
     #[tokio::test]
     async fn session_topics_survive_restart_and_are_scoped_to_chat_and_bot() {

@@ -88,7 +88,7 @@ When a turn finishes outside the currently attached session, Agentix delivers th
 - The Codex CLI Tab queue is independent from the app-server queue. Neither side synchronizes or deduplicates the other. When both contain pending input, they may both submit after the active turn ends, producing back-to-back turns with no shared ordering guarantee; users should not operate both queues concurrently for one session.
 - Backends without persistent queue support continue to send ordinary text through their steering operation while a turn is active.
 - Codex automatically starts the next queued message after a completed or failed turn. Interrupting a turn leaves its queue paused until Codex resumes it.
-- During streaming, the turn card is updated at most once every five seconds on Telegram and once per second on Feishu, and once every two seconds on Slack. Completion bypasses that refresh interval. Telegram chats, Feishu topics, and Slack threads complete a live turn by updating its existing card, including retries. Session topic roots and turn cards use the session title, falling back to its preview or short ID. In flat conversations, Feishu and Slack send the full response in a fresh card at the bottom of the conversation, like `/last`, after a bounded best-effort final update of the streaming card. Repeated completion events and late content updates reuse the final card. Telegram outbound pacing and cooldowns still apply.
+- During streaming, the turn card is updated at most once every five seconds on Telegram and once per second on Feishu, and once every two seconds on Slack. Completion bypasses that refresh interval. Telegram chats, Feishu topics, and Slack threads complete a live turn by updating its existing card, including retries. Session topic roots and turn cards use the session title, falling back to its preview or short ID. When a title becomes available or changes, Agentix edits the existing topic root in place. In flat conversations, Feishu and Slack send the full response in a fresh card at the bottom of the conversation, like `/last`, after a bounded best-effort final update of the streaming card. Repeated completion events and late content updates reuse the final card. Telegram outbound pacing and cooldowns still apply.
 
 ### Approval and input
 
@@ -126,8 +126,8 @@ Status colors are semantic: blue for running, orange for waiting/warning, green 
 
 - Two simultaneous sessions cannot cross-post deltas or overwrite each other's message.
 - A switch during an active turn shows only critical old-session events.
-- Graceful shutdown checkpoints durable bindings, removes IM controls, shows the detached menu, and announces that the service is offline without stopping the agent session.
-- Restart announces that the service is online, restores still-running sessions and in-progress turn messages with fresh Stop actions, and discards saved bindings whose sessions are no longer attachable.
+- Graceful shutdown checkpoints durable bindings, removes IM controls, shows the detached menu, and sends one offline notice per authorized Agentix private chat.
+- Restart sends one online notice per authorized Agentix private chat, restores still-running sessions and in-progress turn messages with fresh Stop actions, and discards saved bindings whose sessions are no longer attachable.
 - Transport loss and a confirmed local Codex process exit do not remove a durable binding. Manual detach, replacement by another attachment, or a rejected startup reattachment does.
 - A stale, repeated, cross-chat, or cross-owner button action is rejected.
 - A transport reconnect reinitializes the protocol and restores subscriptions.

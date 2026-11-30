@@ -51,6 +51,38 @@ impl SqliteState {
             })
             .collect()
     }
+
+    pub async fn mark_direct_conversation(
+        &self,
+        conversation: &ConversationRef,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO direct_conversations (channel, conversation_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+        )
+        .bind(conversation.channel.to_string())
+        .bind(&conversation.conversation_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn list_direct_conversations(&self) -> Result<Vec<ConversationRef>, sqlx::Error> {
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT channel, conversation_id FROM direct_conversations")
+                .fetch_all(&self.pool)
+                .await?;
+        rows.into_iter()
+            .map(|(kind, id)| {
+                let channel = kind.parse::<ChannelKind>().map_err(|error| {
+                    sqlx::Error::Decode(Box::new(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        error,
+                    )))
+                })?;
+                Ok(ConversationRef::new(channel, id))
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -76,6 +108,7 @@ mod tests {
             .save_conversation_owner(&feishu, "old-owner")
             .await
             .unwrap();
+        state.mark_direct_conversation(&feishu).await.unwrap();
         state
             .save_conversation_owner(&feishu, "new-owner")
             .await
@@ -88,7 +121,11 @@ mod tests {
         let state = SqliteState::open(&path).await.unwrap();
         let owners = state.list_conversation_owners().await.unwrap();
         assert_eq!(owners.len(), 2);
-        assert!(owners.contains(&(feishu, "new-owner".into())));
+        assert!(owners.contains(&(feishu.clone(), "new-owner".into())));
+        assert_eq!(
+            state.list_direct_conversations().await.unwrap(),
+            vec![feishu]
+        );
         state
             .reconcile_channel_identity(ChannelKind::Feishu, "bot-a")
             .await
@@ -102,5 +139,6 @@ mod tests {
             state.list_conversation_owners().await.unwrap(),
             vec![(telegram, "telegram-owner".into())]
         );
+        assert!(state.list_direct_conversations().await.unwrap().is_empty());
     }
 }

@@ -87,6 +87,7 @@ impl Engine {
             AgentEvent::SessionSwitchStarted { .. }
             | AgentEvent::SessionReplaced { .. }
             | AgentEvent::SessionSwitchFailed { .. }
+            | AgentEvent::SessionTitleChanged { .. }
             | AgentEvent::SessionStatusChanged { .. }
             | AgentEvent::SessionExited { .. }
             | AgentEvent::SessionResumed { .. }
@@ -398,27 +399,26 @@ impl Engine {
         session: &SessionId,
         exited: bool,
     ) -> Result<(), EngineError> {
-        let changed = self.state.update_topic_lifecycle(session, exited).await?;
+        let changed = {
+            let _guard = self.sessions.topic_titles.lock(session).await;
+            let changed = self.state.update_topic_lifecycle(session, exited).await?;
+            if !changed.is_empty() {
+                let name = self.sessions.named_title(session).await;
+                self.sessions
+                    .topic_titles
+                    .patch_lifecycle(&self.state, session, &changed, name.as_deref())
+                    .await?;
+            }
+            changed
+        };
         let bound = self.sessions.bound_conversation(session).await;
+        let label = self.sessions.topic_title(session).await;
+        let view = OutboundView::text(label, super::topic_titles::lifecycle_label(exited));
         for (parent, root) in changed {
             if !self.topic_mode(&parent) {
                 continue;
             }
             let topic = parent.with_topic_root(&root);
-            let label = self.sessions.topic_title(session).await;
-            let status = if exited {
-                "Session exited"
-            } else {
-                "Session resumed"
-            };
-            let view = OutboundView::text(label, status);
-            let channel = self.channel(parent.channel)?;
-            if let Err(error) = channel
-                .update(&parent, &MessageRef::new(parent.clone(), &root), &view)
-                .await
-            {
-                tracing::warn!(%error,"could not update session topic root");
-            }
             if bound.as_ref() != Some(&topic)
                 && (exited || self.state.current_session(&topic).await?.is_none())
                 && let Err(error) = self.send_view(&topic, &view).await

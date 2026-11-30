@@ -552,6 +552,38 @@ mod streaming_tests {
         assert!(!registry.question_is_pending(&serde_json::json!(99)));
         assert!(registry.lifecycle_since(0).is_empty());
     }
+    #[test]
+    fn projected_title_notification_preserves_owned_session_and_name() {
+        let registry = crate::ClientRegistry::default();
+        let connection = registry.connect(None);
+        registry.client_frame(connection, r#"{"id":1,"method":"thread/start"}"#);
+        registry.server_frame(connection, r#"{"id":1,"result":{"thread":{"id":"live"}}}"#);
+        let mut observer = Observer::new(Role::Client);
+        let notification = serde_json::json!({
+            "method": "thread/name/updated",
+            "params": {"threadId": "live", "threadName": "会话标题", "extra": "x".repeat(SMALL_MESSAGE)},
+        }).to_string();
+        observer
+            .feed_with(
+                &frame(notification.as_bytes(), 1, true, false),
+                |text, projected| {
+                    assert!(projected);
+                    registry.projected_frame(connection, text, false);
+                },
+            )
+            .unwrap();
+
+        let events = registry.lifecycle_since(0);
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].1,
+            agentix_domain::AgentEvent::SessionTitleChanged {
+                session_id: "live".into(),
+                title: "会话标题".into(),
+            },
+        );
+    }
+
     fn frame(payload: &[u8], opcode: u8, fin: bool, masked: bool) -> Vec<u8> {
         let mut bytes = vec![
             opcode | if fin { 128 } else { 0 },

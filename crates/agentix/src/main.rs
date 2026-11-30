@@ -1754,6 +1754,14 @@ mod tests {
             }
         }
 
+        async fn is_direct_chat(
+            &self,
+            _: &ConversationRef,
+            _: Option<&str>,
+        ) -> Result<bool, ChannelError> {
+            Ok(true)
+        }
+
         fn kind(&self) -> ChannelKind {
             ChannelKind::Telegram
         }

@@ -433,19 +433,22 @@ pub(super) fn session_status_label(status: &SessionStatus) -> (&'static str, &'s
     }
 }
 
-pub(super) fn session_title(session: &SessionSummary) -> Option<&str> {
+pub(super) fn session_name(session: &SessionSummary) -> Option<&str> {
     session
         .name
         .as_deref()
         .map(str::trim)
         .filter(|title| !title.is_empty())
-        .or_else(|| {
-            session
-                .preview
-                .as_deref()
-                .map(str::trim)
-                .filter(|title| !title.is_empty())
-        })
+}
+
+pub(super) fn session_title(session: &SessionSummary) -> Option<&str> {
+    session_name(session).or_else(|| {
+        session
+            .preview
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+    })
 }
 
 pub(super) fn session_display_label(session: &SessionSummary) -> String {

@@ -85,6 +85,9 @@ pub struct InboundEnvelope {
     pub event_id: String,
     pub conversation: ConversationRef,
     pub owner_id: String,
+    /// True when the authenticated event arrived in a private chat with this bot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub direct_chat: bool,
     pub payload: InboundPayload,
 }
 
@@ -100,6 +103,7 @@ impl InboundEnvelope {
             event_id: event_id.into(),
             conversation,
             owner_id: owner_id.into(),
+            direct_chat: false,
             payload: InboundPayload::Text(text.into()),
         }
     }
@@ -115,6 +119,7 @@ impl InboundEnvelope {
             event_id: event_id.into(),
             conversation,
             owner_id: owner_id.into(),
+            direct_chat: false,
             payload: InboundPayload::Action {
                 token: token.into(),
                 message: None,
@@ -134,11 +139,18 @@ impl InboundEnvelope {
             event_id: event_id.into(),
             conversation,
             owner_id: owner_id.into(),
+            direct_chat: false,
             payload: InboundPayload::Action {
                 token: token.into(),
                 message: Some(message),
             },
         }
+    }
+
+    #[must_use]
+    pub fn with_direct_chat(mut self, direct_chat: bool) -> Self {
+        self.direct_chat = direct_chat;
+        self
     }
 }
 
@@ -200,6 +212,31 @@ pub struct OutboundView {
 }
 
 impl OutboundView {
+    /// Recover a root created by a previous version of Agentix from its card body.
+    #[must_use]
+    pub fn from_session_topic_root(title: &str, body: &str) -> Option<Self> {
+        let body = body.trim();
+        if matches!(body, "Session exited" | "Session resumed") {
+            return Some(Self::text(title, body));
+        }
+        let mut lines = body.lines().map(str::trim).filter(|line| !line.is_empty());
+        let header = lines.next()?;
+        let session = header.strip_prefix("Session ")?;
+        let id = session
+            .strip_suffix(" · Reply in this topic to continue.")
+            .unwrap_or(session);
+        let reference = lines.next()?;
+        let receipt = reference.strip_prefix("Topic reference: ")?;
+        if id.is_empty()
+            || id.len() > 8
+            || uuid::Uuid::parse_str(receipt).is_err()
+            || lines.next().is_some()
+        {
+            return None;
+        }
+        Some(Self::text(title, format!("{header}\n\n{reference}")))
+    }
+
     #[must_use]
     pub fn text(title: impl Into<String>, body: impl Into<String>) -> Self {
         Self {
@@ -260,6 +297,15 @@ pub trait ChannelAdapter: Send + Sync {
         Ok(None)
     }
 
+    /// Read an existing Agentix-authored session root. Foreign messages are never returned.
+    async fn existing_topic_root(
+        &self,
+        _parent: &ConversationRef,
+        _root: &str,
+    ) -> Result<Option<OutboundView>, ChannelError> {
+        Ok(None)
+    }
+
     /// Search this bot's recent top-level messages after an ambiguous creation result.
     async fn recover_topic_root(
         &self,
@@ -280,6 +326,20 @@ pub trait ChannelAdapter: Send + Sync {
     /// Replace the authorization policy shared by existing receive callbacks.
     /// Owners have already been validated by the service configuration loader.
     async fn replace_owners(&self, _owners: &[String]) {}
+
+    /// Check whether an observed direct chat's owner is still authorized.
+    async fn accepts_lifecycle_recipient(&self, _owner_id: &str) -> bool {
+        true
+    }
+
+    /// Identify a legacy destination whose direct-chat status was not recorded.
+    async fn is_direct_chat(
+        &self,
+        _conversation: &ConversationRef,
+        _owner_id: Option<&str>,
+    ) -> Result<bool, ChannelError> {
+        Ok(false)
+    }
 
     /// Minimum interval for non-terminal stream and working-duration updates.
     fn streaming_update_interval(&self) -> std::time::Duration {

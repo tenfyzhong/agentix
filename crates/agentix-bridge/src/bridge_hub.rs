@@ -330,6 +330,9 @@ async fn accept(
             client_id: client,
         });
     }
+    if let Some(event) = crate::protocol::session_title_event(&record.snapshot.session) {
+        let _ = events.send(event);
+    }
     let _ = events.send(AgentEvent::SessionResumed {
         session_id: record.session_id,
     });

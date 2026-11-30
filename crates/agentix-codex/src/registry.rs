@@ -1,3 +1,4 @@
+use crate::{ServerMessage, decode_server_frame};
 use agentix_domain::AgentEvent;
 mod content;
 mod questions;
@@ -7,6 +8,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
+
+const TITLE_NOTIFICATION: &str = "thread/name/updated";
+const MAX_TITLE_REPLAY_BYTES: usize = 4096;
 
 /// A live transport connection. PID is absent when the OS cannot establish it.
 #[derive(Clone, Debug, Serialize)]
@@ -48,6 +52,16 @@ struct State {
     sequence: u64,
     lifecycle: std::collections::VecDeque<(u64, AgentEvent)>,
     connections: BTreeMap<u64, Connection>,
+}
+
+impl State {
+    fn publish(&mut self, event: AgentEvent) {
+        self.sequence += 1;
+        self.lifecycle.push_back((self.sequence, event));
+        while self.lifecycle.len() > 1024 {
+            self.lifecycle.pop_front();
+        }
+    }
 }
 
 /// Connection-owned registrations; neither cwd nor loaded threads imply ownership.
@@ -156,19 +170,17 @@ impl ClientRegistry {
         }
     }
 
-    /// Observe owned content notifications without allocating their payloads.
+    /// Observe lifecycle and routing metadata without retaining content payloads.
     pub fn server_frame(&self, connection: u64, text: &str) {
         if let Some(method) = leading_method(text) {
-            self.observe_question_frame(connection, &method, text);
-            self.observe_content_frame(connection, &method, text);
+            self.observe_notification_frame(connection, &method, text);
             return;
         }
         let Ok(header) = serde_json::from_str::<FrameHeader<'_>>(text) else {
             return;
         };
         if let Some(method) = header.method {
-            self.observe_question_frame(connection, &method, text);
-            self.observe_content_frame(connection, &method, text);
+            self.observe_notification_frame(connection, &method, text);
             return;
         }
         let Some(id) = header.id else { return };
@@ -210,12 +222,63 @@ impl ClientRegistry {
             ) {
                 self.client_message(connection, &value);
             }
+        } else if value["method"] == TITLE_NOTIFICATION {
+            self.observe_title_update(connection, &value);
         } else if let Some(method) = value["method"].as_str() {
             self.observe_content_frame(connection, method, text);
         } else {
             self.observe_async_question_acceptance(connection, &value);
             self.server_message(connection, &value);
         }
+    }
+
+    fn observe_notification_frame(&self, connection: u64, method: &str, text: &str) {
+        if method == TITLE_NOTIFICATION {
+            if let Ok(message) = serde_json::from_str(text) {
+                self.observe_title_update(connection, &message);
+            }
+            return;
+        }
+        self.observe_question_frame(connection, method, text);
+        self.observe_content_frame(connection, method, text);
+    }
+
+    fn observe_title_update(&self, connection: u64, message: &Value) {
+        let Ok(ServerMessage::Event(AgentEvent::SessionTitleChanged { session_id, title })) =
+            decode_server_frame(message)
+        else {
+            return;
+        };
+        if title.len() > MAX_TITLE_REPLAY_BYTES {
+            return;
+        }
+        let mut state = self.state.lock().unwrap();
+        if !state
+            .connections
+            .get(&connection)
+            .is_some_and(|client| client.sessions.contains(&session_id))
+        {
+            return;
+        }
+        // Keep only the latest title for each session in the bounded journal.
+        // Several clients may observe the exact same upstream notification.
+        let previous = state.lifecycle.iter().position(|(_, event)| match event {
+            AgentEvent::SessionTitleChanged {
+                session_id: previous,
+                ..
+            } => previous == &session_id,
+            _ => false,
+        });
+        let event = AgentEvent::SessionTitleChanged { session_id, title };
+        if let Some(index) = previous {
+            if state.lifecycle[index].1 == event {
+                return;
+            }
+            state.lifecycle.remove(index);
+        }
+        state.publish(event);
+        drop(state);
+        self.wake();
     }
 
     fn observe_content_frame(&self, connection: u64, method: &str, text: &str) {
@@ -414,7 +477,10 @@ impl ClientRegistry {
 
     pub fn server_message(&self, connection: u64, message: &Value) {
         // A server request can reuse a client request's id. It is not its response.
-        if message.get("method").is_some() {
+        if let Some(method) = message.get("method") {
+            if method == TITLE_NOTIFICATION {
+                self.observe_title_update(connection, message);
+            }
             return;
         }
         let mut state = self.state.lock().unwrap();
@@ -482,12 +548,7 @@ impl ClientRegistry {
         }
         prune_content_versions(&mut state);
         for event in events {
-            state.sequence += 1;
-            let sequence = state.sequence;
-            state.lifecycle.push_back((sequence, event));
-            while state.lifecycle.len() > 1024 {
-                state.lifecycle.pop_front();
-            }
+            state.publish(event);
         }
         drop(state);
         self.changed

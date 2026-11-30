@@ -55,6 +55,79 @@ fn failed_resume_notifications_and_server_requests_do_not_create_bindings() {
 }
 
 #[test]
+fn native_title_updates_require_ownership_and_replay_only_the_latest_title() {
+    use agentix_domain::AgentEvent;
+
+    let registry = ClientRegistry::default();
+    let first = registry.connect(None);
+    let second = registry.connect(None);
+    let unrelated = registry.connect(None);
+    for connection in [first, second] {
+        registry.client_frame(connection, r#"{"id":1,"method":"thread/resume"}"#);
+        registry.server_frame(connection, r#"{"id":1,"result":{"thread":{"id":"owned"}}}"#);
+    }
+    let mut changes = registry.subscribe();
+
+    let initial = json!({
+        "method": "thread/name/updated", "params": {"threadId": "owned", "threadName": "First title"},
+    });
+    registry.server_message(unrelated, &initial);
+    registry.server_frame(first, r#"{"method":"thread/name/updated","params":{"threadId":"foreign","threadName":"Foreign"}}"#);
+    registry.server_frame(first, r#"{"method":"thread/name/updated","id":1,"params":{"threadId":"owned","threadName":"Request"}}"#);
+    registry.server_frame(
+        first,
+        r#"{"method":"thread/name/updated","params":{"threadId":"owned","threadName":" "}}"#,
+    );
+    registry.server_frame(first, r#"{"method":"thread/name/updated","params":{"threadId":"owned","threadName":"Incomplete"}"#);
+    assert!(registry.lifecycle_since(0).is_empty());
+    assert!(!changes.has_changed().unwrap());
+
+    registry.server_frame(first, &initial.to_string());
+    assert!(changes.has_changed().unwrap());
+    changes.borrow_and_update();
+    let earlier = registry.lifecycle_since(0);
+    assert_eq!(earlier.len(), 1);
+    assert_eq!(
+        earlier[0].1,
+        AgentEvent::SessionTitleChanged {
+            session_id: "owned".into(),
+            title: "First title".into()
+        },
+    );
+
+    registry.server_message(second, &initial);
+    assert!(!changes.has_changed().unwrap());
+    assert!(registry.lifecycle_since(earlier[0].0).is_empty());
+
+    let middle = json!({
+        "method": "thread/name/updated", "params": {"threadId": "owned", "threadName": "Middle title"},
+    });
+    registry.server_message(second, &middle);
+    let pending = registry.lifecycle_since(earlier[0].0);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(
+        pending[0].1,
+        AgentEvent::SessionTitleChanged {
+            session_id: "owned".into(),
+            title: "Middle title".into(),
+        },
+    );
+
+    registry.server_frame(second, r#"{"params":{"threadId":"owned","threadName":"Final title"},"method":"thread/name/updated"}"#);
+    let latest = registry.lifecycle_since(0);
+    assert_eq!(latest.len(), 1);
+    assert_eq!(latest, registry.lifecycle_since(earlier[0].0));
+    assert!(changes.has_changed().unwrap());
+    assert_eq!(
+        latest[0].1,
+        AgentEvent::SessionTitleChanged {
+            session_id: "owned".into(),
+            title: "Final title".into()
+        },
+    );
+}
+
+#[test]
 fn unsubscribe_and_shared_thread_preserve_other_subscriber() {
     let r = ClientRegistry::default();
     let a = r.connect(Some(1));

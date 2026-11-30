@@ -1,11 +1,85 @@
 //! Startup restoration and shutdown orchestration.
 use super::{
-    DeliveryClass, Engine, EngineError, Instant, OutboundView, RestoredBinding,
-    RestoredBindingStatus, RestoredBindings, RestoredTurn, ShutdownNotification, TurnBuffer,
-    TurnStatus, ViewStatus, live_turn_view,
+    ConversationRef, DeliveryClass, Engine, EngineError, Instant, MessageRef, OutboundView,
+    RestoredBinding, RestoredBindingStatus, RestoredBindings, RestoredTurn, SessionId,
+    ShutdownNotification, StoredTurnView, TurnBuffer, TurnStatus, ViewStatus, live_turn_view,
 };
+use futures_util::{StreamExt, stream};
+use std::{collections::HashMap, time::Duration};
+
+#[derive(Default)]
+pub(super) struct ServiceRecipient {
+    owner_id: Option<String>,
+    observed_direct: bool,
+}
 
 impl Engine {
+    async fn service_recipients<'a>(
+        &self,
+        bindings: impl Iterator<Item = &'a ConversationRef>,
+    ) -> Result<HashMap<ConversationRef, ServiceRecipient>, EngineError> {
+        let mut recipients: HashMap<_, ServiceRecipient> = HashMap::new();
+        for conversation in bindings {
+            let parent = conversation
+                .topic_parts()
+                .map_or_else(|| conversation.clone(), |(parent, _)| parent);
+            recipients.entry(parent).or_default();
+        }
+        for (conversation, owner_id) in self.state.list_conversation_owners().await? {
+            if let Some((parent, _)) = conversation.topic_parts() {
+                recipients
+                    .entry(parent)
+                    .or_default()
+                    .owner_id
+                    .get_or_insert(owner_id);
+            } else {
+                recipients.entry(conversation).or_default().owner_id = Some(owner_id);
+            }
+        }
+        for conversation in self.state.list_direct_conversations().await? {
+            if let Some(recipient) = recipients.get_mut(&conversation) {
+                recipient.observed_direct = true;
+            }
+        }
+        recipients.retain(|conversation, _| {
+            self.transports.contains_key(&conversation.channel)
+                && conversation.topic_parts().is_none()
+        });
+        Ok(recipients)
+    }
+
+    async fn is_service_recipient(
+        &self,
+        conversation: &ConversationRef,
+        recipient: &ServiceRecipient,
+    ) -> bool {
+        let Some(channel) = self.transports.get(&conversation.channel) else {
+            return false;
+        };
+        if let Some(owner) = recipient.owner_id.as_deref()
+            && !channel.accepts_lifecycle_recipient(owner).await
+        {
+            return false;
+        }
+        if recipient.observed_direct {
+            return true;
+        }
+        // Bound provider lookups for destinations saved before private chats were recorded.
+        match tokio::time::timeout(
+            Duration::from_secs(2),
+            channel.is_direct_chat(conversation, recipient.owner_id.as_deref()),
+        )
+        .await
+        {
+            Ok(Ok(direct)) => direct,
+            Ok(Err(error)) => {
+                tracing::debug!(%error, ?conversation, "could not verify legacy direct chat");
+                false
+            }
+            Err(_) => false,
+        }
+    }
+
     async fn reconcile_channel_identities(&self) -> Result<(), EngineError> {
         // Resolve every identity before mutating persistence. Authentication failure
         // must not adopt stale destinations or partially migrate other channels.
@@ -162,6 +236,10 @@ impl Engine {
         &self,
         updates: RestoredBindings,
     ) -> Result<(), EngineError> {
+        let mut recipients = self
+            .service_recipients(updates.bindings.iter().map(|binding| &binding.conversation))
+            .await?;
+        let mut notices = Vec::new();
         for binding in updates.bindings {
             let RestoredBinding {
                 conversation,
@@ -177,7 +255,6 @@ impl Engine {
                     .cache_session_summary(self.agent.clone(), &session)
                     .await;
             }
-            let session_label = self.session_label(&session).await;
             if self.sessions.epoch(&conversation).await != epoch {
                 continue;
             }
@@ -193,50 +270,32 @@ impl Engine {
                     .await;
                 continue;
             }
-            let view = if status == RestoredBindingStatus::Offline {
-                OutboundView {
-                    sections: Vec::new(),
-                    title: "Agentix serve".into(),
-                    subtitle: Some("Online · Waiting for agent".into()),
-                    body: format!(
-                        "Agentix serve is online. Saved {} session {} is temporarily unavailable. Its binding is retained while waiting for the agent to reconnect.",
-                        self.agent.display_name(),
-                        session_label
-                    ),
-                    status: ViewStatus::Warning,
-                    actions: Vec::new(),
-                }
-            } else if status == RestoredBindingStatus::Attached {
-                OutboundView {
-                    sections: Vec::new(),
-                    title: "Agentix serve".into(),
-                    subtitle: Some("Online · Reattached".into()),
-                    body: format!(
-                        "Agentix serve is online. Reattached to {} session {}.",
-                        self.agent.display_name(),
-                        session_label
-                    ),
-                    status: ViewStatus::Success,
-                    actions: Vec::new(),
-                }
-            } else {
-                OutboundView {
-                    sections: Vec::new(),
-                    title: "Agentix serve".into(),
-                    subtitle: Some("Online · Detached".into()),
-                    body: format!(
-                        "Agentix serve is online. Saved {} session {} is no longer running, so this IM conversation remains detached.",
-                        self.agent.display_name(),
-                        session_label
-                    ),
-                    status: ViewStatus::Warning,
-                    actions: Vec::new(),
-                }
-            };
-            if let Err(error) = self.send_view(&conversation, &view).await {
-                tracing::warn!(%error, ?conversation, "failed to notify a restored conversation");
+            if let Some(recipient) = recipients.remove(&conversation) {
+                notices.push((conversation, recipient, Some((session, status, epoch))));
             }
         }
+        notices.extend(
+            recipients
+                .into_iter()
+                .map(|(conversation, recipient)| (conversation, recipient, None)),
+        );
+        notices.sort_by_key(|(_, recipient, _)| !recipient.observed_direct);
+        stream::iter(notices)
+            .for_each_concurrent(8, |(conversation, recipient, binding)| async move {
+                if !self.is_service_recipient(&conversation, &recipient).await {
+                    return;
+                }
+                let view = match binding {
+                    Some((session, status, epoch)) if self.sessions.epoch(&conversation).await == epoch => {
+                        self.online_binding_notice(&session, status).await
+                    }
+                    _ => service_notice("Online", "Agentix serve is online.", ViewStatus::Success),
+                };
+                if let Err(error) = self.send_view(&conversation, &view).await {
+                    tracing::warn!(%error, ?conversation, "failed to notify a direct chat that Agentix serve is online");
+                }
+            })
+            .await;
         for RestoredTurn {
             conversation,
             session,
@@ -261,14 +320,47 @@ impl Engine {
         Ok(())
     }
 
+    async fn online_binding_notice(
+        &self,
+        session: &super::SessionId,
+        status: RestoredBindingStatus,
+    ) -> OutboundView {
+        let label = self.session_label(session).await;
+        let name = self.agent.display_name();
+        let (subtitle, body, view_status) = match status {
+            RestoredBindingStatus::Offline => (
+                "Online · Waiting for agent",
+                format!(
+                    "Agentix serve is online. Saved {name} session {label} is temporarily unavailable. Its binding is retained while waiting for the agent to reconnect."
+                ),
+                ViewStatus::Warning,
+            ),
+            RestoredBindingStatus::Attached => (
+                "Online · Reattached",
+                format!("Agentix serve is online. Reattached to {name} session {label}."),
+                ViewStatus::Success,
+            ),
+            RestoredBindingStatus::Detached => (
+                "Online · Detached",
+                format!(
+                    "Agentix serve is online. Saved {name} session {label} is no longer running, so this IM conversation remains detached."
+                ),
+                ViewStatus::Warning,
+            ),
+        };
+        service_notice(subtitle, body, view_status)
+    }
+
     /// Checkpoints local state, detaches routes, and prepares IM effects without sending them.
     pub async fn prepare_shutdown_notifications(
         &self,
     ) -> Result<Vec<ShutdownNotification>, EngineError> {
         self.state.checkpoint().await?;
         let persisted = self.state.list_bindings().await?;
-        let mut stored_turns: std::collections::HashMap<_, Vec<_>> =
-            std::collections::HashMap::new();
+        let mut recipients = self
+            .service_recipients(persisted.iter().map(|(conversation, _)| conversation))
+            .await?;
+        let mut stored_turns: HashMap<_, Vec<_>> = HashMap::new();
         for stored in self.state.list_turn_views().await? {
             stored_turns
                 .entry((
@@ -291,66 +383,106 @@ impl Engine {
             if !self.transports.contains_key(&conversation.channel) {
                 continue;
             }
-            let session_label = self.session_label(&session).await;
-            let agent_name = self.agent.session_display_name(&session);
-            let card_title = self.session_card_title(&conversation, &session).await;
             self.sessions
                 .bindings
                 .lock()
                 .await
                 .detach(&conversation, false);
-            let turn_views = stored_turns
-                .remove(&(conversation.clone(), session))
-                .unwrap_or_default()
-                .into_iter()
-                .map(|stored| {
-                    let buffer = TurnBuffer {
-                        answer_complete: false,
-                        final_card_delivered: false,
-                        user_text: stored.user_text,
-                        agent_text: stored.agent_text,
-                        output_items: Vec::new(),
-                        status: stored.status,
-                        started_at: None,
-                        rendered_elapsed_seconds: None,
-                        terminal_elapsed: None,
-                    };
-                    let view = live_turn_view(
-                        agent_name,
-                        &card_title,
-                        &stored.turn_id,
-                        &buffer,
-                        DeliveryClass::Live,
-                    );
-                    (stored.message, view)
-                })
-                .collect();
+            let turns = stored_turns
+                .remove(&(conversation.clone(), session.clone()))
+                .unwrap_or_default();
+            let turn_views = self
+                .shutdown_turn_views(&conversation, &session, turns)
+                .await;
+            let offline_notice = if let Some(recipient) = recipients.remove(&conversation) {
+                let label = self.session_label(&session).await;
+                let view = service_notice(
+                    "Offline · Detached",
+                    format!(
+                        "Saved {} session {label} for automatic reattachment. This IM conversation is detached while Agentix serve is offline.",
+                        self.agent.display_name(),
+                    ),
+                    ViewStatus::Warning,
+                );
+                Some((recipient, view))
+            } else {
+                None
+            };
             notifications.push(ShutdownNotification {
                 conversation,
+                reset_binding: true,
                 turn_views,
-                offline_view: OutboundView {
-                    sections: Vec::new(),
-                    title: "Agentix serve".into(),
-                    subtitle: Some("Offline · Detached".into()),
-                    body: format!(
-                        "Saved {} session {} for automatic reattachment. This IM conversation is detached while Agentix serve is offline.",
-                        self.agent.display_name(), session_label
-                    ),
-                    status: ViewStatus::Warning,
-                    actions: Vec::new(),
-                },
+                offline_notice,
             });
         }
-        Ok(notifications)
+        let mut direct_notices: Vec<_> = recipients
+            .into_iter()
+            .map(|(conversation, recipient)| ShutdownNotification {
+                conversation,
+                reset_binding: false,
+                turn_views: Vec::new(),
+                offline_notice: Some((
+                    recipient,
+                    service_notice("Offline", "Agentix serve is offline.", ViewStatus::Warning),
+                )),
+            })
+            .collect();
+        direct_notices.append(&mut notifications);
+        direct_notices.sort_by_key(|notification| {
+            !notification
+                .offline_notice
+                .as_ref()
+                .is_some_and(|(recipient, _)| recipient.observed_direct)
+        });
+        Ok(direct_notices)
+    }
+
+    async fn shutdown_turn_views(
+        &self,
+        conversation: &ConversationRef,
+        session: &SessionId,
+        turns: Vec<StoredTurnView>,
+    ) -> Vec<(MessageRef, OutboundView)> {
+        if turns.is_empty() {
+            return Vec::new();
+        }
+        let agent_name = self.agent.session_display_name(session);
+        let card_title = self.session_card_title(conversation, session).await;
+        turns
+            .into_iter()
+            .map(|stored| {
+                let buffer = TurnBuffer {
+                    answer_complete: false,
+                    final_card_delivered: false,
+                    user_text: stored.user_text,
+                    agent_text: stored.agent_text,
+                    output_items: Vec::new(),
+                    status: stored.status,
+                    started_at: None,
+                    rendered_elapsed_seconds: None,
+                    terminal_elapsed: None,
+                };
+                let view = live_turn_view(
+                    agent_name,
+                    &card_title,
+                    &stored.turn_id,
+                    &buffer,
+                    DeliveryClass::Live,
+                );
+                (stored.message, view)
+            })
+            .collect()
     }
 
     pub async fn send_shutdown_notification(
         &self,
         notification: ShutdownNotification,
-    ) -> Result<(), EngineError> {
+    ) -> Result<bool, EngineError> {
         let conversation = &notification.conversation;
-        self.sync_command_menu_best_effort(conversation, false)
-            .await;
+        if notification.reset_binding {
+            self.sync_command_menu_best_effort(conversation, false)
+                .await;
+        }
         for (message, view) in notification.turn_views {
             if let Err(error) = self
                 .channel(conversation.channel)?
@@ -360,8 +492,19 @@ impl Engine {
                 tracing::warn!(%error, ?conversation, "failed to remove live turn controls during shutdown");
             }
         }
-        self.send_view(conversation, &notification.offline_view)
-            .await?;
-        Ok(())
+        if let Some((recipient, view)) = notification.offline_notice
+            && self.is_service_recipient(conversation, &recipient).await
+        {
+            self.send_view(conversation, &view).await?;
+            return Ok(true);
+        }
+        Ok(false)
     }
+}
+
+fn service_notice(subtitle: &str, body: impl Into<String>, status: ViewStatus) -> OutboundView {
+    let mut view = OutboundView::text("Agentix serve", body);
+    view.subtitle = Some(subtitle.into());
+    view.status = status;
+    view
 }

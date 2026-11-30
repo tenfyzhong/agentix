@@ -205,6 +205,74 @@ impl ChannelAdapter for SlackAdapter {
             .and_then(|m| m["ts"].as_str())
             .map(str::to_owned))
     }
+    async fn existing_topic_root(
+        &self,
+        parent: &ConversationRef,
+        root: &str,
+    ) -> Result<Option<OutboundView>, ChannelError> {
+        let Some((team, channel)) = parent.conversation_id.split_once(':') else {
+            return Err(ChannelError::InvalidPayload("invalid Slack chat".into()));
+        };
+        if parent.channel != ChannelKind::Slack
+            || team.is_empty()
+            || channel.is_empty()
+            || channel.contains(':')
+        {
+            return Err(ChannelError::InvalidPayload("invalid Slack chat".into()));
+        }
+        let auth = self.api.call("auth.test", &json!({})).await?;
+        if auth["team_id"] != team {
+            return Ok(None);
+        }
+        let user = auth["user_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| {
+                ChannelError::InvalidPayload("Slack auth.test omitted bot identity".into())
+            })?;
+        let page = self
+            .api
+            .call(
+                "conversations.history",
+                &json!({"channel":channel,"latest":root,"inclusive":true,"limit":1}),
+            )
+            .await?;
+        Ok(page["messages"].as_array().and_then(|messages| {
+            let message = messages.first()?;
+            if message["ts"] != root || message["thread_ts"].as_str().is_some_and(|ts| ts != root) {
+                return None;
+            }
+            let message_user = message["user"].as_str();
+            let bot_matches = match (auth["bot_id"].as_str(), message["bot_id"].as_str()) {
+                (Some(expected), Some(actual)) => {
+                    !expected.is_empty()
+                        && expected == actual
+                        && message_user.is_none_or(|author| author == user)
+                }
+                _ => message_user == Some(user),
+            };
+            if !bot_matches {
+                return None;
+            }
+            let [header, section] = message["blocks"].as_array()?.as_slice() else {
+                return None;
+            };
+            if header["type"] != "header"
+                || header["text"]["type"] != "plain_text"
+                || section["type"] != "section"
+                || section["text"]["type"] != "mrkdwn"
+            {
+                return None;
+            }
+            // Slack escaped these three characters in the original Markdown block.
+            let body = section["text"]["text"]
+                .as_str()?
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&amp;", "&");
+            OutboundView::from_session_topic_root(header["text"]["text"].as_str()?, &body)
+        }))
+    }
     async fn register_session_topic(&self, topic: &ConversationRef) {
         self.topics.lock().await.insert(topic.clone());
     }
@@ -221,6 +289,31 @@ impl ChannelAdapter for SlackAdapter {
 
     async fn replace_owners(&self, owners: &[String]) {
         *self.owners.lock().await = owners.to_vec();
+    }
+
+    async fn accepts_lifecycle_recipient(&self, owner_id: &str) -> bool {
+        self.owners
+            .lock()
+            .await
+            .iter()
+            .any(|owner| owner == owner_id)
+    }
+
+    async fn is_direct_chat(
+        &self,
+        conversation: &ConversationRef,
+        owner_id: Option<&str>,
+    ) -> Result<bool, ChannelError> {
+        let address = conversation.conversation_id.split_once(':');
+        let Some(owner) = owner_id.filter(|_| {
+            conversation.channel == ChannelKind::Slack
+                && address.is_some_and(|(team, channel)| {
+                    !team.is_empty() && events::is_direct_channel(channel)
+                })
+        }) else {
+            return Ok(false);
+        };
+        Ok(self.accepts_lifecycle_recipient(owner).await)
     }
 
     async fn identity(&self) -> Result<Option<String>, ChannelError> {

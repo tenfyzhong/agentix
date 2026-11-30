@@ -1,13 +1,15 @@
 //! Session discovery, metadata and durable binding transitions.
-use super::EngineError;
+use super::{EngineError, presentation::session_name, topic_titles::TopicTitles};
 use crate::{
-    AgentAdapter, AgentError, AttachOutcome, BindingTable, ConversationRef, DeliveryClass,
-    EventImportance, HistoryPage, SessionId, SessionSummary, SqliteState,
+    AgentAdapter, AgentError, AttachOutcome, BindingTable, ChannelAdapter, ChannelKind,
+    ConversationRef, DeliveryClass, EventImportance, HistoryPage, SessionId, SessionSummary,
+    SqliteState,
 };
+use agentix_storage::StoredSessionTopic;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     future::Future,
-    sync::Arc,
+    sync::{Arc, Mutex as StdMutex},
     task::Poll,
 };
 use tokio::sync::Mutex;
@@ -25,20 +27,43 @@ pub(super) enum RestoredBindingStatus {
     Detached,
 }
 
-type TopicCreationLocks = HashMap<(ConversationRef, SessionId), std::sync::Weak<Mutex<()>>>;
-
 pub(super) struct SessionService {
     state: SqliteState,
     pub(super) cleanup: super::subscription_cleanup::SubscriptionCleanup,
-    topic_creation: Mutex<TopicCreationLocks>,
+    pub(super) topic_titles: Arc<TopicTitles>,
     transitions: Mutex<()>,
     pub(super) bindings: Mutex<BindingTable>,
     pub(super) cache: Arc<Mutex<HashMap<SessionId, SessionSummary>>>,
     title_read: Mutex<Option<TitleRead>>,
+    title_observations: Arc<StdMutex<TitleObservations>>,
     title_retry_after: Mutex<HashMap<SessionId, tokio::time::Instant>>,
     title_queue: Arc<Mutex<(VecDeque<SessionId>, bool)>>,
     title_pending: Arc<Mutex<HashSet<SessionId>>>,
     pub(super) history_cursors: Mutex<HashMap<ConversationRef, HistoryCursors>>,
+}
+
+#[derive(Default)]
+struct TitleObservations {
+    revision: u64,
+    names: HashMap<SessionId, (u64, String)>,
+}
+
+impl TitleObservations {
+    fn record(&mut self, session: &SessionId, name: &str) {
+        self.revision += 1;
+        self.names
+            .insert(session.clone(), (self.revision, name.to_owned()));
+    }
+
+    fn merge(&mut self, summary: &mut SessionSummary, read_revision: u64) {
+        if let Some((revision, name)) = self.names.get(&summary.id)
+            && (*revision > read_revision || session_name(summary).is_none())
+        {
+            summary.name = Some(name.clone());
+        } else if let Some(name) = session_name(summary) {
+            self.record(&summary.id, name);
+        }
+    }
 }
 
 struct TitleRead(tokio::task::JoinHandle<()>);
@@ -54,16 +79,24 @@ impl SessionService {
         Self {
             state,
             cleanup: super::subscription_cleanup::SubscriptionCleanup::default(),
-            topic_creation: Mutex::default(),
+            topic_titles: Arc::default(),
             transitions: Mutex::new(()),
             bindings: Mutex::new(BindingTable::default()),
             cache: Arc::new(Mutex::new(HashMap::new())),
             title_read: Mutex::new(None),
+            title_observations: Arc::default(),
             title_retry_after: Mutex::new(HashMap::new()),
             title_queue: Arc::new(Mutex::new((VecDeque::new(), false))),
             title_pending: Arc::new(Mutex::new(HashSet::new())),
             history_cursors: Mutex::new(HashMap::new()),
         }
+    }
+    pub(super) fn with_topic_channels(
+        mut self,
+        channels: HashMap<ChannelKind, Arc<dyn ChannelAdapter>>,
+    ) -> Self {
+        self.topic_titles = Arc::new(TopicTitles::new(channels));
+        self
     }
 }
 
@@ -95,18 +128,7 @@ impl SessionService {
         let parent = conversation
             .topic_parts()
             .map_or_else(|| conversation.clone(), |(parent, _)| parent);
-        let key = (parent.clone(), session.clone());
-        let lock = {
-            let mut locks = self.topic_creation.lock().await;
-            locks.retain(|_, lock| lock.strong_count() > 0);
-            let entry = locks.entry(key).or_default();
-            entry.upgrade().unwrap_or_else(|| {
-                let lock = Arc::new(Mutex::new(()));
-                *entry = Arc::downgrade(&lock);
-                lock
-            })
-        };
-        let _guard = lock.lock().await;
+        let _guard = self.topic_titles.lock(session).await;
         let root = if let Some(root) = self.state.session_topic(&parent, session).await? {
             root
         } else {
@@ -115,8 +137,9 @@ impl SessionService {
                 .state
                 .claim_topic_root(&parent, session, &proposed)
                 .await?;
+            let title = self.named_title(session).await;
             let view = crate::OutboundView::text(
-                label,
+                title.as_deref().unwrap_or(label),
                 format!(
                     "Session {}\n\nTopic reference: {receipt}",
                     super::short_identifier(session.native_str())
@@ -143,6 +166,20 @@ impl SessionService {
                 .state
                 .save_session_topic(&parent, session, &root)
                 .await?;
+            if receipt == proposed && saved == root {
+                let topic = StoredSessionTopic {
+                    parent: parent.clone(),
+                    root,
+                    exited: false,
+                    rendered_title: None,
+                    rendered_body: None,
+                };
+                self.state
+                    .mark_topic_rendered(&topic, session, &view.title, &view.body)
+                    .await?;
+            } else if let Some(title) = title {
+                self.topic_titles.schedule(&self.state, session, &title);
+            }
             self.state
                 .release_topic_root(&parent, session, &receipt)
                 .await?;
@@ -350,6 +387,65 @@ impl SessionService {
         );
     }
 
+    pub(super) async fn named_title(&self, session: &SessionId) -> Option<String> {
+        self.cache
+            .lock()
+            .await
+            .get(session)
+            .and_then(session_name)
+            .map(str::to_owned)
+    }
+
+    pub(super) fn title_revision(&self) -> u64 {
+        self.title_observations.lock().unwrap().revision
+    }
+
+    pub(super) async fn set_session_title(&self, session: &SessionId, title: String) {
+        let title = title.trim();
+        if title.is_empty() {
+            return;
+        }
+        let mut cache = self.cache.lock().await;
+        let summary = cache
+            .entry(session.clone())
+            .or_insert_with(|| SessionSummary {
+                id: session.clone(),
+                name: None,
+                preview: None,
+                cwd: None,
+                updated_at: None,
+                status: crate::SessionStatus::Unknown,
+                terminal: None,
+            });
+        summary.name = Some(title.to_owned());
+        self.title_observations
+            .lock()
+            .unwrap()
+            .record(session, title);
+        self.topic_titles.schedule(&self.state, session, title);
+    }
+
+    pub(super) async fn remember_session_summary(
+        &self,
+        summary: &mut SessionSummary,
+        read_revision: u64,
+    ) {
+        let mut cache = self.cache.lock().await;
+        self.title_observations
+            .lock()
+            .unwrap()
+            .merge(summary, read_revision);
+        if session_name(summary).is_none() {
+            summary.name = cache
+                .get(&summary.id)
+                .and_then(|cached| cached.name.clone());
+        }
+        if let Some(name) = session_name(summary) {
+            self.topic_titles.schedule(&self.state, &summary.id, name);
+        }
+        cache.insert(summary.id.clone(), summary.clone());
+    }
+
     async fn has_title(&self, session_id: &SessionId) -> bool {
         self.cache
             .lock()
@@ -365,7 +461,7 @@ impl SessionService {
         agent: Arc<dyn AgentAdapter>,
         session_id: &SessionId,
     ) {
-        if self.has_title(session_id).await {
+        if self.named_title(session_id).await.is_some() {
             return;
         }
         let now = tokio::time::Instant::now();
@@ -392,11 +488,11 @@ impl SessionService {
         agent: Arc<dyn AgentAdapter>,
         session_id: &SessionId,
     ) {
-        if self.has_title(session_id).await {
+        if self.named_title(session_id).await.is_some() {
             return;
         }
         let mut reader = self.title_read.lock().await;
-        if self.has_title(session_id).await {
+        if self.named_title(session_id).await.is_some() {
             return;
         }
         let mut pending = self.title_pending.lock().await;
@@ -414,56 +510,72 @@ impl SessionService {
         let cache = self.cache.clone();
         let queue = self.title_queue.clone();
         let pending = self.title_pending.clone();
-        let mut fetch =
-            Box::pin(async move {
-                loop {
-                    let session = {
-                        let mut scheduling = queue.lock().await;
-                        if let Some(session) = scheduling.0.pop_front() {
-                            session
-                        } else {
-                            scheduling.1 = false;
-                            break;
-                        }
-                    };
-                    if cache.lock().await.get(&session).is_some_and(|summary| {
-                        super::presentation::session_title(summary).is_some()
-                    }) {
-                        pending.lock().await.remove(&session);
-                        continue;
+        let topic_titles = Arc::downgrade(&self.topic_titles);
+        let observations = self.title_observations.clone();
+        let state = self.state.clone();
+        let mut fetch = Box::pin(async move {
+            loop {
+                let session = {
+                    let mut scheduling = queue.lock().await;
+                    if let Some(session) = scheduling.0.pop_front() {
+                        session
+                    } else {
+                        scheduling.1 = false;
+                        break;
                     }
-                    match tokio::time::timeout(
-                        std::time::Duration::from_secs(1),
-                        agent.session_metadata(&session),
-                    )
+                };
+                if cache
+                    .lock()
                     .await
-                    {
-                        Ok(Ok(summaries)) => {
-                            let mut sessions = cache.lock().await;
-                            for summary in summaries {
-                                // Fill missing titles without overwriting newer named metadata
-                                // or the live status of a session already in the cache.
-                                sessions
-                                    .entry(summary.id.clone())
-                                    .and_modify(|cached| {
-                                        if super::presentation::session_title(cached).is_none() {
-                                            cached.name.clone_from(&summary.name);
-                                            cached.preview.clone_from(&summary.preview);
-                                        }
-                                    })
-                                    .or_insert(summary);
+                    .get(&session)
+                    .and_then(session_name)
+                    .is_some()
+                {
+                    pending.lock().await.remove(&session);
+                    continue;
+                }
+                let read_revision = observations.lock().unwrap().revision;
+                match tokio::time::timeout(
+                    std::time::Duration::from_secs(1),
+                    agent.session_metadata(&session),
+                )
+                .await
+                {
+                    Ok(Ok(summaries)) => {
+                        let mut sessions = cache.lock().await;
+                        for mut summary in summaries {
+                            observations
+                                .lock()
+                                .unwrap()
+                                .merge(&mut summary, read_revision);
+                            let cached = sessions
+                                .entry(summary.id.clone())
+                                .and_modify(|cached| {
+                                    if session_name(cached).is_none() {
+                                        cached.name.clone_from(&summary.name);
+                                    }
+                                    if cached.preview.is_none() {
+                                        cached.preview.clone_from(&summary.preview);
+                                    }
+                                })
+                                .or_insert(summary);
+                            if let Some(name) = session_name(cached)
+                                && let Some(topic_titles) = topic_titles.upgrade()
+                            {
+                                topic_titles.schedule(&state, &cached.id, name);
                             }
                         }
-                        Ok(Err(error)) => {
-                            tracing::debug!(%error, %session, "failed to load session title");
-                        }
-                        Err(_) => {
-                            tracing::debug!(%session, "session title lookup exceeded its deadline");
-                        }
                     }
-                    pending.lock().await.remove(&session);
+                    Ok(Err(error)) => {
+                        tracing::debug!(%error, %session, "failed to load session title");
+                    }
+                    Err(_) => {
+                        tracing::debug!(%session, "session title lookup exceeded its deadline");
+                    }
                 }
-            });
+                pending.lock().await.remove(&session);
+            }
+        });
         let ready =
             std::future::poll_fn(|cx| Poll::Ready(fetch.as_mut().poll(cx).is_ready())).await;
         if !ready {

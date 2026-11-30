@@ -256,6 +256,8 @@ async fn serve_request(
             }
         })
         .to_string()
+    } else if method == "GET" && target.starts_with("/open-apis/im/v1/chats/") {
+        mock_chat_info(&target)
     } else if method == "GET"
         && let Some(message_id) = request_message_id(&target)
     {
@@ -297,6 +299,28 @@ async fn serve_request(
             .to_string()
     };
     write_response(&mut stream, &body, status).await;
+}
+
+fn mock_chat_info(target: &str) -> String {
+    let chat_id = target
+        .split('?')
+        .next()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
+    let chat_mode = match chat_id {
+        "oc_p2p" => Some("p2p"),
+        "oc_group" => Some("group"),
+        "oc_topic" => Some("topic"),
+        _ => None,
+    };
+    serde_json::json!({
+        "code": 0,
+        "msg": "ok",
+        "data": {"chat_mode": chat_mode, "chat_type": "private"}
+    })
+    .to_string()
 }
 
 async fn planned_response(

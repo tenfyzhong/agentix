@@ -361,6 +361,10 @@ pub enum AgentEvent {
         generation: u64,
         reason: String,
     },
+    SessionTitleChanged {
+        session_id: String,
+        title: String,
+    },
     SessionStatusChanged {
         session_id: String,
         status: SessionStatus,
@@ -442,6 +446,7 @@ impl AgentEvent {
             }
             Self::SessionSwitchStarted { session_id, .. }
             | Self::SessionSwitchFailed { session_id, .. }
+            | Self::SessionTitleChanged { session_id, .. }
             | Self::SessionStatusChanged { session_id, .. }
             | Self::SessionExited { session_id }
             | Self::SessionResumed { session_id }
@@ -465,6 +470,7 @@ impl AgentEvent {
             Self::SessionReplaced { session_id, .. }
             | Self::SessionSwitchStarted { session_id, .. }
             | Self::SessionSwitchFailed { session_id, .. }
+            | Self::SessionTitleChanged { session_id, .. }
             | Self::SessionStatusChanged { session_id, .. }
             | Self::SessionExited { session_id }
             | Self::SessionResumed { session_id }
