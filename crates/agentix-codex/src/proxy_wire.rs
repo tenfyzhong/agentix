@@ -561,7 +561,7 @@ mod streaming_tests {
         let mut observer = Observer::new(Role::Client);
         let notification = serde_json::json!({
             "method": "thread/name/updated",
-            "params": {"threadId": "live", "threadName": "会话标题", "extra": "x".repeat(SMALL_MESSAGE)},
+            "params": {"threadId": "live", "threadName": "Session title", "extra": "x".repeat(SMALL_MESSAGE)},
         }).to_string();
         observer
             .feed_with(
@@ -579,7 +579,7 @@ mod streaming_tests {
             events[0].1,
             agentix_domain::AgentEvent::SessionTitleChanged {
                 session_id: "live".into(),
-                title: "会话标题".into(),
+                title: "Session title".into(),
             },
         );
     }

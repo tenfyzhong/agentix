@@ -228,7 +228,7 @@ fn feishu_repairs_a_saved_topic_root_on_startup_without_an_attachment() {
 async fn feishu_saved_topic_title_scenario() {
     let native_id = SessionId::new("01a22c4a-0000-7000-8000-000000000001");
     let session = SessionRef::new(AgentKind::Codex, native_id.clone()).encode();
-    let name = "设计跨平台 Session 话题聚合";
+    let name = "Group session messages into topics";
     let body = "Session resumed";
     let parent = ConversationRef::new(ChannelKind::Feishu, "oc_p2p");
     let root = "om_saved_root";
@@ -301,15 +301,15 @@ fn feishu_sessions_repairs_the_remote_title_when_the_cached_title_already_matche
 
 async fn feishu_sessions_title_reconciliation_scenario() {
     let session = SessionId::new("01a22c4a-0000-7000-8000-000000000001");
-    let name = "设计跨平台 Session 话题聚合";
-    let previous_title = "Codex · 01a22c4a · 设计跨平台 Session 话题聚合";
+    let name = "Group session messages into topics";
+    let previous_title = format!("Codex · {} · {name}", session.short());
     let body = "Session resumed";
     let parent = ConversationRef::new(ChannelKind::Feishu, "oc_mock_chat");
     let root = "om_drifted_root";
     let root_target = format!("/open-apis/im/v1/messages/{root}");
     let raw_card_target = format!("{root_target}?card_msg_content_type=user_card_content");
     let api = MockFeishuApi::start().await;
-    set_remote_root(&api, &parent, root, previous_title, body).await;
+    set_remote_root(&api, &parent, root, &previous_title, body).await;
 
     let codex = MockCodexAppServer::start();
     codex

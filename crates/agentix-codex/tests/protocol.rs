@@ -76,14 +76,14 @@ fn thread_name_updates_forward_the_title_for_the_named_session() {
         }))
         .unwrap()
     };
-    let ServerMessage::Event(mut event) = decode(Some("正式标题")) else {
+    let ServerMessage::Event(mut event) = decode(Some("Final title")) else {
         panic!("a new thread name should reach the engine");
     };
     event.map_session_id(|id| format!("codex:{id}"));
     assert_eq!(event.session_id(), Some("codex:thr_a"));
     assert_eq!(
         serde_json::to_value(event).unwrap(),
-        json!({"SessionTitleChanged": {"session_id":"codex:thr_a", "title":"正式标题"}})
+        json!({"SessionTitleChanged": {"session_id":"codex:thr_a", "title":"Final title"}})
     );
     assert_eq!(decode(None), ServerMessage::Ignored);
     assert_eq!(decode(Some("   ")), ServerMessage::Ignored);
