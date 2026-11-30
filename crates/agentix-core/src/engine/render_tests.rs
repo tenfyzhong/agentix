@@ -67,6 +67,190 @@ impl AgentAdapter for UnusedAgent {
 struct UnusedChannel;
 
 #[derive(Default)]
+struct DirectChatChannel {
+    sent: tokio::sync::Mutex<Vec<ConversationRef>>,
+}
+
+#[async_trait]
+impl ChannelAdapter for DirectChatChannel {
+    fn kind(&self) -> ChannelKind {
+        ChannelKind::Feishu
+    }
+
+    async fn accepts_lifecycle_recipient(&self, owner_id: &str) -> bool {
+        owner_id != "removed"
+    }
+
+    async fn is_direct_chat(
+        &self,
+        conversation: &ConversationRef,
+        owner_id: Option<&str>,
+    ) -> Result<bool, ChannelError> {
+        if conversation.conversation_id == "direct-lookup-unavailable" {
+            return Err(ChannelError::Transport("metadata unavailable".into()));
+        }
+        Ok(conversation.conversation_id == "legacy-direct" && owner_id == Some("next-owner"))
+    }
+
+    async fn send(
+        &self,
+        conversation: &ConversationRef,
+        _: &OutboundView,
+    ) -> Result<MessageRef, ChannelError> {
+        self.sent.lock().await.push(conversation.clone());
+        Ok(MessageRef::new(conversation.clone(), "notice"))
+    }
+
+    async fn update(
+        &self,
+        _: &ConversationRef,
+        _: &MessageRef,
+        _: &OutboundView,
+    ) -> Result<(), ChannelError> {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn task_notice_fallback_checks_direct_chat_and_current_owner() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let observed = ConversationRef::new(ChannelKind::Feishu, "direct");
+    let legacy = ConversationRef::new(ChannelKind::Feishu, "legacy-direct");
+    let group = ConversationRef::new(ChannelKind::Feishu, "legacy-group");
+    let removed = ConversationRef::new(ChannelKind::Feishu, "removed-direct");
+    let disabled = ConversationRef::new(ChannelKind::Telegram, "42");
+    for (chat, owner_id) in [
+        (observed.clone(), "owner"),
+        (observed.with_topic_root("topic"), "extra-topic-owner"),
+        (legacy.with_topic_root("topic"), "next-owner"),
+        (group.with_topic_root("topic"), "owner"),
+        (removed.clone(), "removed"),
+        (disabled.clone(), "owner"),
+    ] {
+        state
+            .save_conversation_owner(&chat, owner_id)
+            .await
+            .unwrap();
+    }
+    for chat in [&observed, &removed, &disabled] {
+        state.mark_direct_conversation(chat).await.unwrap();
+    }
+    let engine = Engine::new(
+        Arc::new(UnusedAgent),
+        state,
+        vec![Arc::new(DirectChatChannel::default())],
+    );
+    let owner = (observed, "owner".into());
+    let legacy_owner = (legacy, "next-owner".into());
+    let all = engine.task_notification_direct_chats(None).await.unwrap();
+    assert_eq!(all.len(), 2);
+    assert!(all.contains(&owner));
+    assert!(all.contains(&legacy_owner));
+    assert_eq!(
+        engine
+            .task_notification_direct_chats(Some("owner"))
+            .await
+            .unwrap(),
+        vec![owner],
+    );
+    assert!(
+        engine
+            .task_notification_direct_chats(Some("removed"))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn queued_task_notice_revalidates_recipient_before_delivery() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let kind = ChannelKind::Feishu;
+    let revoked = ConversationRef::new(kind, "revoked-direct");
+    let replaced = ConversationRef::new(kind, "replaced-direct");
+    let valid = ConversationRef::new(kind, "valid-direct");
+    let legacy = ConversationRef::new(kind, "legacy-direct");
+    let legacy_group = ConversationRef::new(kind, "legacy-group");
+    let transient = ConversationRef::new(kind, "direct-lookup-unavailable");
+    let parent = ConversationRef::new(kind, "bound-group");
+    let topic = parent.with_topic_root("topic");
+    let disabled = ConversationRef::new(ChannelKind::Telegram, "42");
+    for (chat, owner) in [
+        (&revoked, "removed"),
+        (&replaced, "previous"),
+        (&valid, "owner"),
+        (&legacy.with_topic_root("topic"), "next-owner"),
+        (&legacy_group.with_topic_root("topic"), "owner"),
+        (&transient.with_topic_root("topic"), "owner"),
+        (&parent, "group-owner"),
+        (&disabled, "disabled-owner"),
+    ] {
+        state.save_conversation_owner(chat, owner).await.unwrap();
+    }
+    let consumer = "task-updates";
+    let view = OutboundView::text("Task update", "Task needs your review.");
+    state.notification_cursor(consumer, 0).await.unwrap();
+    state
+        .stage_notifications(
+            consumer,
+            1,
+            &[
+                (revoked.clone(), view.clone(), Some("removed".into())),
+                (replaced.clone(), view.clone(), Some("previous".into())),
+                (valid.clone(), view.clone(), Some("owner".into())),
+                (legacy.clone(), view.clone(), Some("next-owner".into())),
+                (legacy_group, view.clone(), Some("owner".into())),
+                (transient.clone(), view.clone(), Some("owner".into())),
+                (topic.clone(), view.clone(), Some("group-owner".into())),
+                (disabled.clone(), view, Some("disabled-owner".into())),
+            ],
+        )
+        .await
+        .unwrap();
+    state
+        .save_conversation_owner(&replaced, "new")
+        .await
+        .unwrap();
+    let channel = Arc::new(DirectChatChannel::default());
+    let engine = Engine::new(Arc::new(UnusedAgent), state.clone(), vec![channel.clone()]);
+    let claimed = state
+        .claim_notifications(consumer, 0, 60, 10)
+        .await
+        .unwrap();
+    assert_eq!(claimed.len(), 8);
+    for notification in claimed {
+        let destination = notification.conversation.clone();
+        let result = engine.deliver_task_notification(notification).await;
+        if destination == disabled {
+            assert!(matches!(
+                result,
+                Err(crate::EngineError::MissingChannel(ChannelKind::Telegram))
+            ));
+        } else if destination == transient {
+            assert!(matches!(
+                result,
+                Err(crate::EngineError::Channel(ChannelError::Transport(_)))
+            ));
+        } else {
+            result.unwrap();
+        }
+    }
+    let sent = channel.sent.lock().await;
+    assert_eq!(sent.len(), 3);
+    for destination in [valid, legacy, topic] {
+        assert!(sent.contains(&destination));
+    }
+    let remaining = state
+        .claim_notifications(consumer, i64::MAX - 60, 60, 10)
+        .await
+        .unwrap();
+    assert_eq!(remaining.len(), 2);
+    for destination in [disabled, transient] {
+        assert!(remaining.iter().any(|row| row.conversation == destination));
+    }
+}
+
+#[derive(Default)]
 struct CompletedTurnChannel {
     feishu: bool,
     interval: Duration,

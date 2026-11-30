@@ -24,6 +24,14 @@ pub struct JobFilter {
     pub archived_before: Option<i64>,
 }
 
+/// Session routing metadata for a Job notification.
+#[derive(Debug)]
+pub struct JobSessionRoutes {
+    pub session_id: Option<String>,
+    pub followup_session_id: Option<String>,
+    pub agent: Option<String>,
+}
+
 const SESSION_PROJECTS_QUERY: &str = "SELECT DISTINCT project_id FROM (
     SELECT json_extract(data,'$.project_id') AS project_id FROM tasks WHERE json_extract(data,'$.last_session')=?1
     UNION ALL SELECT project_id FROM jobs WHERE json_extract(data,'$.session_id')=?1
@@ -551,6 +559,24 @@ impl Store {
             "ambiguous Project for this session; select a registered project directory"
         );
         Ok(entities(&mut tx, "projects", &projects).await?.pop())
+    }
+
+    /// Read only the indexed Job row's routing fields, excluding authored content.
+    pub async fn job_session_routes(&self, id: &str) -> Result<Option<JobSessionRoutes>> {
+        let row: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT json_extract(data,'$.session_id'), json_extract(data,'$.followup_session_id'),
+                    json_extract(data,'$.agent') FROM jobs WHERE id=?",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(
+            |(session_id, followup_session_id, agent)| JobSessionRoutes {
+                session_id,
+                followup_session_id,
+                agent,
+            },
+        ))
     }
 
     pub async fn job_record(&self, id: &str) -> Result<crate::Job> {

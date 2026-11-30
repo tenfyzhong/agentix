@@ -231,6 +231,14 @@ impl AgentAdapter for AgentRegistry {
             self.target(&key.encode())?;
             return Ok(key.encode());
         }
+        self.lookup_native_session(session)
+            .await?
+            .ok_or_else(|| AgentError::Rejected("unknown session".into()))
+    }
+    async fn lookup_native_session(
+        &self,
+        session: &SessionId,
+    ) -> Result<Option<SessionId>, AgentError> {
         let mut found = None;
         for (&kind, agent) in &self.agents {
             let mut cursor = None;
@@ -251,7 +259,7 @@ impl AgentAdapter for AgentRegistry {
                 }
             }
         }
-        found.ok_or_else(|| AgentError::Rejected("unknown session".into()))
+        Ok(found)
     }
     async fn list_sessions(
         &self,

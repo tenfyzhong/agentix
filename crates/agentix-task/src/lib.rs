@@ -38,7 +38,7 @@ mod projection;
 mod publication;
 mod routing;
 mod scoped;
-pub use scoped::JobFilter;
+pub use scoped::{JobFilter, JobSessionRoutes};
 mod state_index;
 mod store;
 mod stored_paths;

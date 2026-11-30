@@ -80,6 +80,31 @@ impl Engine {
         }
     }
 
+    pub(super) async fn task_notification_direct_chats(
+        &self,
+        owner_id: Option<&str>,
+    ) -> Result<Vec<(ConversationRef, String)>, EngineError> {
+        let recipients = self.service_recipients(std::iter::empty()).await?;
+        let candidates = recipients.into_iter().filter(|(_, recipient)| {
+            recipient
+                .owner_id
+                .as_deref()
+                .is_some_and(|owner| owner_id.is_none_or(|requested| owner == requested))
+        });
+        Ok(stream::iter(candidates)
+            .map(|(conversation, recipient)| async move {
+                if self.is_service_recipient(&conversation, &recipient).await {
+                    recipient.owner_id.map(|owner| (conversation, owner))
+                } else {
+                    None
+                }
+            })
+            .buffer_unordered(8)
+            .filter_map(futures_util::future::ready)
+            .collect()
+            .await)
+    }
+
     async fn reconcile_channel_identities(&self) -> Result<(), EngineError> {
         // Resolve every identity before mutating persistence. Authentication failure
         // must not adopt stale destinations or partially migrate other channels.

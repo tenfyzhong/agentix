@@ -642,6 +642,14 @@ pub trait AgentAdapter: Send + Sync {
     async fn canonical_session(&self, session: &SessionId) -> Result<SessionId, AgentError> {
         Ok(session.clone())
     }
+    /// Resolve a native identifier from the backend's current session listing.
+    /// A completed lookup with no match yields `None`. Ambiguity or listing failures are errors.
+    async fn lookup_native_session(
+        &self,
+        session: &SessionId,
+    ) -> Result<Option<SessionId>, AgentError> {
+        self.canonical_session(session).await.map(Some)
+    }
     async fn session_access(&self, session: &SessionId) -> crate::SessionAccess {
         if self.is_read_only(session).await {
             crate::SessionAccess::ReadOnly(crate::ReadOnlyReason::OriginalHostUnavailable)

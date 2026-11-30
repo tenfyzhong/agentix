@@ -1080,13 +1080,21 @@ impl TaskBoardUi for Engine {
     fn sessions(&self) -> &SessionService {
         &self.sessions
     }
-    async fn conversation_owner(&self, conversation: &ConversationRef) -> Option<String> {
-        self.interactions
-            .owners
-            .lock()
-            .await
-            .get(conversation)
-            .cloned()
+    async fn task_notification_recipients(
+        &self,
+        event: &agentix_task::TaskEvent,
+    ) -> Result<Vec<(ConversationRef, Option<String>)>, EngineError> {
+        let sessions = self.task_session_destinations(event).await?;
+        if !sessions.is_empty() {
+            return Ok(sessions);
+        }
+        let chats = self
+            .task_notification_direct_chats(task_board::notification_actor_owner(event))
+            .await?;
+        Ok(chats
+            .into_iter()
+            .map(|(chat, owner)| (chat, Some(owner)))
+            .collect())
     }
     async fn send_view(
         &self,
@@ -1191,10 +1199,22 @@ impl Engine {
     ) -> Result<(), EngineError> {
         // The deadline is shorter than the lease, so live workers cannot overlap
         // after lease expiry. Sending and acknowledging cannot be atomic with IM.
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(20),
-            self.send_view(&notification.conversation, &notification.view),
-        )
+        let result = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            if let Some(owner) = notification.owner_id.as_deref()
+                && !self
+                    .task_notification_owner_valid(&notification.conversation, owner)
+                    .await?
+            {
+                tracing::debug!(
+                    sequence = notification.sequence,
+                    "discarding task notification with an obsolete recipient"
+                );
+                return Ok(());
+            }
+            self.send_view(&notification.conversation, &notification.view)
+                .await
+                .map(|_| ())
+        })
         .await
         .map_err(|_| {
             EngineError::Channel(crate::ChannelError::Transport(
@@ -1209,7 +1229,51 @@ impl Engine {
             .await?;
         tracing::debug!(target: "agentix::telemetry", sequence = notification.sequence,
             attempt = notification.attempts, acknowledged, success = result.is_ok(), "task notification delivery");
-        result.map(|_| ())
+        result
+    }
+
+    async fn task_notification_owner_valid(
+        &self,
+        conversation: &ConversationRef,
+        expected_owner: &str,
+    ) -> Result<bool, EngineError> {
+        let channel = self
+            .transports
+            .get(&conversation.channel)
+            .ok_or(EngineError::MissingChannel(conversation.channel))?;
+        if !channel.accepts_lifecycle_recipient(expected_owner).await {
+            return Ok(false);
+        }
+        if let Some(owner) = self.task_conversation_owner(conversation).await? {
+            return Ok(owner == expected_owner);
+        }
+        if let Some((parent, _)) = conversation.topic_parts() {
+            let owner = self.task_conversation_owner(&parent).await?;
+            return Ok(owner.as_deref() == Some(expected_owner));
+        }
+        // A flat legacy address can inherit a topic's owner only if the provider
+        // confirms the address is a direct chat. Lookup errors remain retryable.
+        let owner = self.state.first_topic_owner(conversation).await?;
+        Ok(owner.as_deref() == Some(expected_owner)
+            && channel
+                .is_direct_chat(conversation, owner.as_deref())
+                .await?)
+    }
+
+    async fn task_conversation_owner(
+        &self,
+        conversation: &ConversationRef,
+    ) -> Result<Option<String>, EngineError> {
+        if let Some(owner) = self.state.conversation_owner(conversation).await? {
+            return Ok(Some(owner));
+        }
+        Ok(self
+            .interactions
+            .owners
+            .lock()
+            .await
+            .get(conversation)
+            .cloned())
     }
 }
 

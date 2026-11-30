@@ -52,6 +52,19 @@ impl SqliteState {
         tx.commit().await
     }
 
+    /// Whether this exact session is known to local IM routing, including offline bindings.
+    pub async fn has_saved_session_route(&self, session: &SessionId) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1 FROM session_topics WHERE session=?1
+                UNION ALL SELECT 1 FROM bindings WHERE session_id=?1
+            )",
+        )
+        .bind(session.as_str())
+        .fetch_one(&self.pool)
+        .await
+    }
+
     pub async fn session_topics_for_session(
         &self,
         session: &SessionId,

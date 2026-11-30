@@ -353,6 +353,22 @@ impl SqliteState {
         Ok(u64::try_from(epoch).unwrap_or_default())
     }
 
+    pub async fn saved_session_binding(
+        &self,
+        session: &SessionId,
+    ) -> Result<Option<ConversationRef>, sqlx::Error> {
+        let row: Option<(String, String)> =
+            sqlx::query_as("SELECT channel, conversation_id FROM bindings WHERE session_id = ?")
+                .bind(session.as_str())
+                .fetch_optional(&self.pool)
+                .await?;
+        row.map(|(channel, conversation)| {
+            let channel = channel.parse().map_err(sqlx::Error::Protocol)?;
+            Ok(ConversationRef::new(channel, conversation))
+        })
+        .transpose()
+    }
+
     pub async fn list_bindings(&self) -> Result<Vec<(ConversationRef, SessionId)>, sqlx::Error> {
         let rows = sqlx::query(
             "SELECT channel, conversation_id, session_id FROM bindings ORDER BY attached_at",

@@ -964,6 +964,47 @@ async fn issue_edit_and_session_rename_replace_each_others_reply_mode() {
 }
 
 #[tokio::test]
+async fn issue_review_without_a_session_reaches_the_requesting_owners_private_chat() {
+    let (_dir, service, _) = task_fixture().await;
+    let project = service.store().snapshot().await.unwrap().projects[0]
+        .id
+        .clone();
+    let item = write(&service, json!({"command":"issue.create","project":project,"title":"Review from a DM","requirement":"Deliver","acceptance":"Verified"})).await;
+    let (engine, channel) = engine(service.clone()).await;
+    for (chat, owner) in [("chat-a", "owner"), ("chat-b", "other")] {
+        engine
+            .handle_inbound(inbound_as(chat, owner, "/help").with_direct_chat(true))
+            .await
+            .unwrap();
+    }
+    service
+        .execute(
+            json!({"command":"issue.submit","issue":item["id"]}),
+            WriteOptions {
+                actor_ref: "user:im:owner".into(),
+                ..WriteOptions::default()
+            },
+        )
+        .await
+        .unwrap();
+    refresh_and_deliver_tasks(&engine).await.unwrap();
+    let updates: Vec<_> = channel
+        .sent()
+        .into_iter()
+        .filter(|(_, view)| view.title == "Task update")
+        .collect();
+    let [(destination, view)] = updates.as_slice() else {
+        panic!("expected one private review card, got {updates:?}");
+    };
+    assert_eq!(
+        destination,
+        &ConversationRef::new(ChannelKind::Telegram, "chat-a")
+    );
+    click(&engine, button(view, "Open Issue")).await;
+    assert_eq!(last(&channel).title, "Review from a DM");
+}
+
+#[tokio::test]
 async fn issue_submission_notifies_bound_session_with_acceptance_controls() {
     let (_dir, service, _) = task_fixture().await;
     let project = service.store().snapshot().await.unwrap().projects[0]

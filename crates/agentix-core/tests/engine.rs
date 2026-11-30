@@ -1459,6 +1459,12 @@ fn inbound_as(chat: &str, owner: &str, text: &str) -> InboundEnvelope {
 }
 
 async fn task_fixture() -> (tempfile::TempDir, Arc<agentix_task::Service>, String) {
+    task_fixture_in_session(None).await
+}
+
+async fn task_fixture_in_session(
+    original_session: Option<&str>,
+) -> (tempfile::TempDir, Arc<agentix_task::Service>, String) {
     use agentix_task::{Config, DocumentConfig, Service, StorageConfig, WriteOptions};
     use serde_json::json;
     let dir = tempdir().unwrap();
@@ -1487,7 +1493,14 @@ async fn task_fixture() -> (tempfile::TempDir, Arc<agentix_task::Service>, Strin
         .await
         .unwrap()
         .result;
-    let job=service.execute(json!({"command":"job.create","project":project["id"],"title":"Task board","goal":"Ship"}),WriteOptions::default()).await.unwrap().result;
+    let job = service
+        .execute(
+            json!({"command":"job.create","project":project["id"],"title":"Task board","goal":"Ship"}),
+            WriteOptions { session_ref: original_session.map(str::to_owned), ..WriteOptions::default() },
+        )
+        .await
+        .unwrap()
+        .result;
     let task = service
         .execute(
             json!({"command":"task.add","job":job["id"],"title":"Implement task board"}),
@@ -1985,6 +1998,153 @@ async fn task_wait_fail_and_job_completion_notify_only_the_bound_session() {
                 .count(),
             1
         );
+    }
+}
+
+#[tokio::test]
+async fn qualified_task_update_reaches_an_exited_topic_without_a_live_binding() {
+    let (_dir, service, id) = task_fixture().await;
+    let state = SqliteState::in_memory().await.unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let agent = Arc::new(
+        agentix_core::AgentRegistry::new(vec![
+            (
+                agentix_core::AgentKind::Pi,
+                Arc::new(FakeAgent::new()) as Arc<dyn AgentAdapter>,
+            ),
+            (
+                agentix_core::AgentKind::Codex,
+                Arc::new(FakeAgent::new()) as Arc<dyn AgentAdapter>,
+            ),
+        ])
+        .unwrap(),
+    );
+    let engine =
+        Engine::new(agent, state.clone(), vec![channel.clone()]).with_task_board(service.clone());
+    let chat = ConversationRef::new(ChannelKind::Slack, "T:C");
+    state.save_conversation_owner(&chat, "owner").await.unwrap();
+    let pi = SessionId::new("pi:thr_a");
+    let codex = SessionId::new("codex:thr_a");
+    for (session, root) in [(&pi, "pi-root"), (&codex, "codex-root")] {
+        state
+            .save_session_topic(&chat, session, root)
+            .await
+            .unwrap();
+    }
+    state.update_topic_lifecycle(&codex, true).await.unwrap();
+
+    let mut options = task_write_options(&service, &id).await;
+    options.actor_ref = "agent:codex".into();
+    service.execute(
+        serde_json::json!({"command":"task.wait","task":id,"reason":"Waiting within the Codex topic"}),
+        options,
+    ).await.unwrap();
+    refresh_and_deliver_tasks(&engine).await.unwrap();
+    let deliveries: Vec<_> = channel
+        .sent()
+        .into_iter()
+        .filter(|(_, card)| card.title == "Task update")
+        .collect();
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0].0, chat.with_topic_root("codex-root"));
+    assert_eq!(
+        state
+            .session_topics_for_session(&codex)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn unqualified_task_update_uses_the_only_saved_topic_when_its_backend_lists_no_sessions() {
+    let (_dir, service, id) = task_fixture().await;
+    let state = SqliteState::in_memory().await.unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let offline = Arc::new(FakeAgent::new());
+    offline.sessions.lock().unwrap().clear();
+    let agent = Arc::new(
+        agentix_core::AgentRegistry::new(vec![
+            (
+                agentix_core::AgentKind::Codex,
+                offline.clone() as Arc<dyn AgentAdapter>,
+            ),
+            (
+                agentix_core::AgentKind::Pi,
+                offline as Arc<dyn AgentAdapter>,
+            ),
+        ])
+        .unwrap(),
+    );
+    let chat = ConversationRef::new(ChannelKind::Slack, "T:known");
+    let revoked = ConversationRef::new(ChannelKind::Slack, "T:unknown-owner");
+    let session = SessionId::new("codex:thr_a");
+    state.save_conversation_owner(&chat, "owner").await.unwrap();
+    for (parent, root) in [(&chat, "known-root"), (&revoked, "skip-root")] {
+        state
+            .save_session_topic(parent, &session, root)
+            .await
+            .unwrap();
+    }
+    state.update_topic_lifecycle(&session, true).await.unwrap();
+    let engine = Engine::new(agent, state, vec![channel.clone()]).with_task_board(service.clone());
+    service
+        .execute(
+            serde_json::json!({"command":"task.wait","task":id,"reason":"Offline task update"}),
+            task_write_options(&service, &id).await,
+        )
+        .await
+        .unwrap();
+    refresh_and_deliver_tasks(&engine).await.unwrap();
+    let deliveries: Vec<_> = channel
+        .sent()
+        .into_iter()
+        .filter(|(_, card)| card.title == "Task update")
+        .collect();
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0].0, chat.with_topic_root("known-root"));
+}
+
+#[tokio::test]
+async fn task_update_uses_saved_flat_binding_only_while_it_still_names_the_session() {
+    for reassigned in [false, true] {
+        let (_dir, service, id) = task_fixture().await;
+        let state = SqliteState::in_memory().await.unwrap();
+        let channel = Arc::new(FakeChannel::default());
+        let chat = ConversationRef::new(ChannelKind::Telegram, "legacy-group");
+        state.save_conversation_owner(&chat, "owner").await.unwrap();
+        state.attach(&chat, &SessionId::new("thr_a")).await.unwrap();
+        if reassigned {
+            state.attach(&chat, &SessionId::new("thr_b")).await.unwrap();
+        }
+        let engine = Engine::new(Arc::new(FakeAgent::new()), state, vec![channel.clone()])
+            .with_task_board(service.clone());
+        service
+            .execute(
+                serde_json::json!({"command":"task.wait","task":id,"reason":"Saved binding"}),
+                task_write_options(&service, &id).await,
+            )
+            .await
+            .unwrap();
+        refresh_and_deliver_tasks(&engine).await.unwrap();
+        let deliveries: Vec<_> = channel
+            .sent()
+            .into_iter()
+            .filter(|(_, card)| card.title == "Task update")
+            .map(|(destination, _)| destination)
+            .collect();
+        if reassigned {
+            assert!(deliveries.is_empty());
+        } else {
+            assert_eq!(deliveries, [chat]);
+        }
     }
 }
 
@@ -7129,6 +7289,9 @@ mod service_notices;
 
 #[path = "support/task_board.rs"]
 mod task_board;
+
+#[path = "support/task_notification_routes.rs"]
+mod task_notification_routes;
 
 #[tokio::test]
 async fn registry_attachment_persists_qualified_identity_for_unambiguous_input() {
