@@ -274,12 +274,27 @@ impl Engine {
             if self.expire_session_switch(&switch.conversation).await? {
                 continue;
             }
+            let previous = switch.conversation.clone();
+            let destination = self.switch_destination(&switch, &target).await?;
             if !self
                 .state
-                .complete_session_switch(&mut switch, &target)
+                .complete_session_switch_at(&mut switch, &target, destination)
                 .await?
             {
                 continue;
+            }
+            if previous != switch.conversation {
+                self.sessions.detach(&previous, false).await;
+                if let Some(owner) = &switch.owner_id {
+                    self.state
+                        .save_conversation_owner(&switch.conversation, owner)
+                        .await?;
+                    self.interactions
+                        .owners
+                        .lock()
+                        .await
+                        .insert(switch.conversation.clone(), owner.clone());
+                }
             }
             let outcome = self
                 .sessions
@@ -302,11 +317,76 @@ impl Engine {
             }
             self.apply_binding_effects(&switch.conversation, &target, false, outcome)
                 .await;
-            self.switch_notice(&switch, "Attached to the new session.")
-                .await?;
+            if let Err(error) = self
+                .notify_switch_destination(&previous, &switch, &target)
+                .await
+            {
+                tracing::warn!(%error, "could not notify about the completed session switch");
+            }
             self.drain_session_switch(&switch.conversation).await?;
         }
         Ok(())
+    }
+
+    async fn notify_switch_destination(
+        &self,
+        previous: &ConversationRef,
+        switch: &SessionSwitch,
+        target: &SessionId,
+    ) -> Result<(), EngineError> {
+        let mut notice = String::from("Attached to the new session.");
+        if previous != &switch.conversation {
+            self.send_view(
+                &switch.conversation,
+                &OutboundView::text("New session", "Reply in this topic to continue."),
+            )
+            .await?;
+            if let Ok(Some(link)) = self
+                .channel(previous.channel)?
+                .topic_link(&switch.conversation)
+                .await
+            {
+                notice.push_str(&format!("\n\n{link}"));
+            } else {
+                notice.push_str(&format!(
+                    " Open /sessions and select {}.",
+                    self.session_label(target).await
+                ));
+            }
+        }
+        self.switch_notice(switch, &notice).await?;
+        Ok(())
+    }
+
+    async fn switch_destination(
+        &self,
+        switch: &SessionSwitch,
+        target: &SessionId,
+    ) -> Result<ConversationRef, EngineError> {
+        let previous = switch.conversation.clone();
+        let provisional = agentix_domain::SessionKey::decode(&switch.old_session)
+            .is_some_and(|key| key.agent == agentix_domain::AgentKind::Antigravity)
+            && switch
+                .old_session
+                .native_str()
+                .strip_suffix("-pending")
+                .is_some_and(|prefix| {
+                    prefix.len() == 64 && prefix.bytes().all(|b| b.is_ascii_hexdigit())
+                });
+        let destination = if self.topic_mode(&previous) && !provisional {
+            let label = self.session_label(target).await;
+            self.sessions
+                .ensure_topic(
+                    self.channel(previous.channel)?.as_ref(),
+                    &previous,
+                    target,
+                    &label,
+                )
+                .await?
+        } else {
+            previous.clone()
+        };
+        Ok(destination)
     }
 
     pub(super) async fn fail_session_switch(
@@ -408,15 +488,17 @@ impl Engine {
         if let Some(message) = &switch.notice
             && self
                 .channel(switch.conversation.channel)?
-                .update(&switch.conversation, message, &view)
+                .update(&message.conversation, message, &view)
                 .await
                 .is_ok()
         {
             return Ok(());
         }
-        self.send_view(&switch.conversation, &view)
-            .await
-            .map(|_| ())
+        let destination = switch
+            .notice
+            .as_ref()
+            .map_or(&switch.conversation, |message| &message.conversation);
+        self.send_view(destination, &view).await.map(|_| ())
     }
 
     pub async fn session_switch_conversations(&self) -> Result<Vec<ConversationRef>, EngineError> {

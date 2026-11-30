@@ -157,6 +157,16 @@ impl SqliteState {
         switch: &mut SessionSwitch,
         target: &SessionId,
     ) -> Result<bool, sqlx::Error> {
+        self.complete_session_switch_at(switch, target, switch.conversation.clone())
+            .await
+    }
+
+    pub async fn complete_session_switch_at(
+        &self,
+        switch: &mut SessionSwitch,
+        target: &SessionId,
+        destination: ConversationRef,
+    ) -> Result<bool, sqlx::Error> {
         let mut next = switch.clone();
         next.target = Some(target.clone());
         next.epoch += 1;
@@ -176,7 +186,31 @@ impl SqliteState {
         .bind(&switch.conversation.conversation_id)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("UPDATE session_switches SET revision=?,payload=? WHERE id=?")
+        if destination == switch.conversation
+            && let Some((parent, root)) = destination.topic_parts()
+        {
+            sqlx::query("UPDATE session_topics SET session=?, exited=0 WHERE channel=? AND chat=? AND root=? AND session=?")
+                .bind(target.as_str()).bind(parent.channel.to_string()).bind(parent.conversation_id).bind(root).bind(switch.old_session.as_str()).execute(&mut *tx).await?;
+        }
+        if destination != switch.conversation {
+            let epoch:i64 = sqlx::query_scalar("INSERT INTO binding_epochs(channel,conversation_id,epoch) VALUES(?,?,1) ON CONFLICT(channel,conversation_id) DO UPDATE SET epoch=epoch+1 RETURNING epoch")
+                .bind(destination.channel.to_string()).bind(&destination.conversation_id).fetch_one(&mut *tx).await?;
+            sqlx::query(
+                "UPDATE bindings SET conversation_id=?,epoch=? WHERE channel=? AND session_id=?",
+            )
+            .bind(&destination.conversation_id)
+            .bind(epoch)
+            .bind(destination.channel.to_string())
+            .bind(target.as_str())
+            .execute(&mut *tx)
+            .await?;
+            next.conversation = destination;
+            next.epoch = epoch
+                .try_into()
+                .map_err(|_| sqlx::Error::Protocol("negative binding epoch".into()))?;
+        }
+        sqlx::query("UPDATE session_switches SET conversation=?,revision=?,payload=? WHERE id=?")
+            .bind(encode(&next.conversation)?)
             .bind(next.revision)
             .bind(encode(&next)?)
             .bind(&next.id)

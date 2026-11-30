@@ -81,7 +81,7 @@ impl CommandAffixes {
                     .as_str()
                     .and_then(|name| self.decode(name))
                     .is_some_and(|name| {
-                        matches!(name, "agentix" | "claim")
+                        matches!(name, "agentix" | "claim" | "attach" | "detach")
                             || commands.iter().any(|c| c.name == name)
                     })
             });

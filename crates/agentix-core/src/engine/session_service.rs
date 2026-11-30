@@ -25,9 +25,12 @@ pub(super) enum RestoredBindingStatus {
     Detached,
 }
 
+type TopicCreationLocks = HashMap<(ConversationRef, SessionId), std::sync::Weak<Mutex<()>>>;
+
 pub(super) struct SessionService {
     state: SqliteState,
     pub(super) cleanup: super::subscription_cleanup::SubscriptionCleanup,
+    topic_creation: Mutex<TopicCreationLocks>,
     transitions: Mutex<()>,
     pub(super) bindings: Mutex<BindingTable>,
     pub(super) cache: Arc<Mutex<HashMap<SessionId, SessionSummary>>>,
@@ -51,6 +54,7 @@ impl SessionService {
         Self {
             state,
             cleanup: super::subscription_cleanup::SubscriptionCleanup::default(),
+            topic_creation: Mutex::default(),
             transitions: Mutex::new(()),
             bindings: Mutex::new(BindingTable::default()),
             cache: Arc::new(Mutex::new(HashMap::new())),
@@ -64,6 +68,81 @@ impl SessionService {
 }
 
 impl SessionService {
+    pub(super) async fn record_flat_chat(
+        &self,
+        parent: &ConversationRef,
+    ) -> Result<(), EngineError> {
+        Ok(self.state.record_flat_chat(parent).await?)
+    }
+
+    pub(super) async fn ensure_topic(
+        &self,
+        channel: &dyn crate::ChannelAdapter,
+        conversation: &ConversationRef,
+        session: &SessionId,
+        label: &str,
+    ) -> Result<ConversationRef, EngineError> {
+        let parent = conversation
+            .topic_parts()
+            .map_or_else(|| conversation.clone(), |(parent, _)| parent);
+        let key = (parent.clone(), session.clone());
+        let lock = {
+            let mut locks = self.topic_creation.lock().await;
+            locks.retain(|_, lock| lock.strong_count() > 0);
+            let entry = locks.entry(key).or_default();
+            entry.upgrade().unwrap_or_else(|| {
+                let lock = Arc::new(Mutex::new(()));
+                *entry = Arc::downgrade(&lock);
+                lock
+            })
+        };
+        let _guard = lock.lock().await;
+        let root = if let Some(root) = self.state.session_topic(&parent, session).await? {
+            root
+        } else {
+            let proposed = uuid::Uuid::new_v4().to_string();
+            let receipt = self
+                .state
+                .claim_topic_root(&parent, session, &proposed)
+                .await?;
+            let view = crate::OutboundView::text(
+                label,
+                format!(
+                    "Session {} · Reply in this topic to continue.\n\nTopic reference: {receipt}",
+                    super::short_identifier(session.native_str())
+                ),
+            );
+            let root = if receipt == proposed {
+                match channel.send(&parent, &view).await {
+                    Ok(message) => message.message_id,
+                    Err(error) => {
+                        if !matches!(error, crate::ChannelError::Transport(_)) {
+                            self.state
+                                .release_topic_root(&parent, session, &receipt)
+                                .await?;
+                        }
+                        return Err(error.into());
+                    }
+                }
+            } else {
+                channel.recover_topic_root(&parent, &receipt).await?.ok_or_else(|| {
+                    EngineError::InvalidInput(format!("Delivery of topic {receipt} is unconfirmed. Check the original chat before retrying."))
+                })?
+            };
+            let saved = self
+                .state
+                .save_session_topic(&parent, session, &root)
+                .await?;
+            self.state
+                .release_topic_root(&parent, session, &receipt)
+                .await?;
+            saved
+        };
+        let topic = parent.with_topic_root(&root);
+        channel.register_session_topic(&topic).await;
+        Ok(topic)
+    }
+
     /// Give a first background card a bounded chance to use uncached metadata.
     /// Timing out preserves the shared reader for subsequent notifications.
     pub(super) async fn await_background_title(&self, session_id: &SessionId) {

@@ -72,7 +72,7 @@ impl FeishuPolicy {
         // stays in handle_message/card callbacks, which read the live owner set.
         ChannelPolicy::default()
             .allow_message_type("text")
-            .require_mention(true)
+            .require_mention(false)
             .dm_mode(DmMode::Open)
     }
 }
@@ -104,6 +104,8 @@ type CommandMenuState = Arc<Mutex<Option<MessageRef>>>;
 #[derive(Clone)]
 pub struct FeishuAdapter {
     client: LarkClient,
+    topics: Arc<Mutex<HashSet<ConversationRef>>>,
+    flat_chats: Arc<RwLock<HashSet<ConversationRef>>>,
     policy: FeishuPolicy,
     owner_claim: Option<OwnerClaim>,
     views: Arc<Mutex<HashMap<MessageRef, Arc<Mutex<card_delivery::CardGroup>>>>>,
@@ -138,6 +140,8 @@ impl FeishuAdapter {
     {
         Self {
             client,
+            topics: Arc::default(),
+            flat_chats: Arc::default(),
             policy: FeishuPolicy::new(owners),
             owner_claim: None,
             views: Arc::new(Mutex::new(HashMap::new())),
@@ -160,6 +164,87 @@ impl FeishuAdapter {
 
 #[async_trait]
 impl ChannelAdapter for FeishuAdapter {
+    fn supports_session_topics(&self, chat: &ConversationRef) -> bool {
+        let parent = chat.topic_parts().map(|(parent, _)| parent);
+        !self
+            .flat_chats
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(parent.as_ref().unwrap_or(chat))
+    }
+    fn register_flat_chat(&self, parent: &ConversationRef) {
+        self.flat_chats
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(parent.clone());
+    }
+
+    async fn topic_link(&self, topic: &ConversationRef) -> Result<Option<String>, ChannelError> {
+        let Some((parent, root)) = topic.topic_parts() else {
+            return Ok(None);
+        };
+        let option = RequestOption::default();
+        let result = with_tenant_token_refresh(self, Some(topic), || async {
+            self.client.im().message.get(root, None, &option).await
+        })
+        .await
+        .map_err(|e| delivery_error(&e))?;
+        let thread = result
+            .data
+            .and_then(|d| d.items)
+            .and_then(|items| items.into_iter().find_map(|m| m.thread_id));
+        Ok(thread.map(|id| {
+            format!(
+                "https://applink.feishu.cn/client/thread/open?openchatid={}&openthreadid={id}",
+                parent.conversation_id
+            )
+        }))
+    }
+    async fn recover_topic_root(
+        &self,
+        parent: &ConversationRef,
+        receipt: &str,
+    ) -> Result<Option<String>, ChannelError> {
+        let option = RequestOption::default();
+        let page = with_tenant_token_refresh(self, Some(parent), || async {
+            self.client
+                .im()
+                .message
+                .list(
+                    "chat",
+                    &parent.conversation_id,
+                    None,
+                    None,
+                    Some("ByCreateTimeDesc"),
+                    Some(50),
+                    None,
+                    &option,
+                )
+                .await
+        })
+        .await
+        .map_err(|e| delivery_error(&e))?;
+        if !page.success() {
+            return Err(ChannelError::Rejected(page.code_error.to_string()));
+        }
+        Ok(page
+            .data
+            .and_then(|p| p.items)
+            .into_iter()
+            .flatten()
+            .find(|m| {
+                m.sender.as_ref().and_then(|s| s.id.as_deref())
+                    == Some(self.client.config().app_id())
+                    && m.body
+                        .as_ref()
+                        .and_then(|b| b.content.as_deref())
+                        .is_some_and(|c| c.contains(receipt))
+            })
+            .and_then(|m| m.message_id))
+    }
+    async fn register_session_topic(&self, topic: &ConversationRef) {
+        self.topics.lock().await.insert(topic.clone());
+    }
     async fn prepare_connection(&self) -> Result<(), ChannelError> {
         let request = larksuite_oapi_sdk_rs::token::SelfBuiltTenantTokenReq {
             app_id: self.client.config().app_id().to_owned(),
@@ -251,7 +336,12 @@ impl ChannelAdapter for FeishuAdapter {
                         action.open_message_id.as_deref().unwrap_or("unknown"),
                         event_value
                     );
-                    let conversation = ConversationRef::new(ChannelKind::Feishu, chat_id);
+                    let parent = ConversationRef::new(ChannelKind::Feishu, chat_id);
+                    let conversation = action
+                        .action_value
+                        .get("topic_root")
+                        .and_then(|v| v.as_str())
+                        .map_or_else(|| parent.clone(), |root| parent.with_topic_root(root));
                     let envelope = if let Some(command) = command {
                         InboundEnvelope::text(event_id, conversation, owner_id, command)
                     } else if let Some(message_id) = action.open_message_id {
@@ -314,6 +404,10 @@ impl ChannelAdapter for FeishuAdapter {
     ) -> Result<(), ChannelError> {
         ensure_feishu(conversation)?;
         let card = render_command_menu(menu)?;
+        let scoped = card_delivery::scoped_card(
+            &card_sections::wire_json(&card)?,
+            conversation.topic_parts().map(|(_, root)| root),
+        )?;
         let state = {
             let mut messages = self.command_menu_messages.lock().await;
             messages
@@ -324,25 +418,37 @@ impl ChannelAdapter for FeishuAdapter {
         let mut stored = state.lock().await;
         if let Some(message) = stored.as_ref() {
             let option = RequestOption::default();
+            let patch = PatchMessageReqBody {
+                content: Some(scoped),
+            };
             with_tenant_token_refresh(self, Some(conversation), || async {
                 self.client
-                    .channel_messaging()
-                    .edit_card(&message.message_id, &card, &option)
+                    .im()
+                    .message
+                    .patch(&message.message_id, &patch, &option)
                     .await
             })
             .await
             .map_err(|error| ChannelError::Transport(error.to_string()))?;
             return Ok(());
         }
-        let card_json = card_sections::wire_json(&card)?;
+        let card_json = scoped;
         let input = SendInput {
-            chat_id: Some(conversation.conversation_id.clone()),
+            chat_id: conversation
+                .topic_parts()
+                .is_none()
+                .then(|| conversation.conversation_id.clone()),
             card: Some(card_json),
             ..SendInput::default()
         };
         let option = RequestOption::default();
         let result = with_tenant_token_refresh(self, Some(conversation), || async {
-            self.client.channel_messaging().send(&input, &option).await
+            let api = self.client.channel_messaging();
+            if let Some((_, root)) = conversation.topic_parts() {
+                api.reply_in_thread(root, &input, &option).await
+            } else {
+                api.send(&input, &option).await
+            }
         })
         .await
         .map_err(|error| ChannelError::Transport(error.to_string()))?;
@@ -376,14 +482,20 @@ async fn handle_message(
         handle_owner_claim(adapter, &message.chat_id, &owner_id, code, private_chat).await;
         return;
     }
+    let parent = ConversationRef::new(ChannelKind::Feishu, message.chat_id.clone());
+    let topic = parent.with_topic_root(&message.root_id);
+    let in_topic = adapter.supports_session_topics(&parent)
+        && !message.thread_id.is_empty()
+        && !message.root_id.is_empty()
+        && adapter.topics.lock().await.contains(&topic);
     if !adapter
         .policy
-        .accept(&owner_id, private_chat, message.mentioned_bot)
+        .accept(&owner_id, private_chat, message.mentioned_bot || in_topic)
     {
         return;
     }
-    let conversation = ConversationRef::new(ChannelKind::Feishu, message.chat_id.clone());
-    let text = if message.parent_id.is_empty() || text.trim_start().starts_with('/') {
+    let conversation = if in_topic { topic } else { parent };
+    let text = if in_topic || message.parent_id.is_empty() || text.trim_start().starts_with('/') {
         text
     } else {
         match fetch_message_text(adapter, &conversation, &message.parent_id).await {

@@ -40,7 +40,8 @@ pub fn merge_command_manifest(
     }
     slash.retain(|c| {
         c["command"].as_str().is_some_and(|name| {
-            name != "/claim"
+            !matches!(name, "/attach" | "/detach")
+                && name != "/claim"
                 && name != "/agentix"
                 && !name.starts_with("/agentix-")
                 && !commands

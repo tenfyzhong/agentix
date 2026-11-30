@@ -683,3 +683,28 @@ async fn malformed_success_response_is_not_a_definite_rejection() {
         .unwrap_err();
     assert!(matches!(error, agentix_domain::ChannelError::Transport(_)));
 }
+
+#[tokio::test]
+async fn permalink_lookup_sends_the_root_timestamp_in_the_query_string() {
+    let mut server = Server::new(|_| {
+        (
+            200,
+            vec![],
+            json!({"ok":true, "permalink":"https://workspace.slack.com/archives/C1/p1000001"}),
+        )
+    })
+    .await;
+    let link = adapter(&server)
+        .topic_link(&ConversationRef::new(ChannelKind::Slack, "T1:C1:1.000001"))
+        .await
+        .unwrap();
+    assert_eq!(
+        link.as_deref(),
+        Some("https://workspace.slack.com/archives/C1/p1000001")
+    );
+    let request = server.requests.recv().await.unwrap();
+    assert!(request.path.starts_with("/api/chat.getPermalink?"));
+    assert!(request.path.contains("channel=C1"));
+    assert!(request.path.contains("message_ts=1.000001"));
+    assert!(request.body.is_null());
+}

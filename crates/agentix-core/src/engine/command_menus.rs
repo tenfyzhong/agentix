@@ -41,6 +41,7 @@ struct MenuContext {
     multiplexer_kind: MultiplexerKind,
     multiplexer_enabled: bool,
     has_tasks: bool,
+    topic_mode: bool,
 }
 
 impl CommandMenus {
@@ -145,6 +146,7 @@ impl Engine {
                     multiplexer_kind: self.multiplexer_kind,
                     multiplexer_enabled: self.multiplexer_enabled,
                     has_tasks: self.tasks.backend.is_some(),
+                    topic_mode: self.topic_mode(conversation),
                 },
                 channel: channel.clone(),
                 attached,
@@ -216,6 +218,10 @@ impl MenuContext {
                     ChannelCommand::new("jobs", "Browse this session's jobs").contextual(),
                 ]);
             }
+        }
+        if self.topic_mode {
+            menu.commands
+                .retain(|command| !matches!(command.name.as_str(), "attach" | "detach"));
         }
         menu.commands.sort_by(|left, right| {
             left.contextual

@@ -237,6 +237,8 @@ pub enum ChannelError {
     /// The provider explicitly rejected the operation without committing it.
     #[error("channel rejected the message: {0}")]
     Rejected(String),
+    #[error("this chat does not support thread replies")]
+    TopicsUnsupported,
     /// Local validation failed before dispatch; never use for invalid responses.
     #[error("channel payload is invalid: {0}")]
     InvalidPayload(String),
@@ -244,6 +246,29 @@ pub enum ChannelError {
 
 #[async_trait]
 pub trait ChannelAdapter: Send + Sync {
+    /// Some providers support both threaded and flat chats.
+    fn supports_session_topics(&self, _chat: &ConversationRef) -> bool {
+        false
+    }
+
+    fn register_flat_chat(&self, _parent: &ConversationRef) {}
+
+    async fn topic_link(&self, _topic: &ConversationRef) -> Result<Option<String>, ChannelError> {
+        Ok(None)
+    }
+
+    /// Search this bot's recent top-level messages after an ambiguous creation result.
+    async fn recover_topic_root(
+        &self,
+        _parent: &ConversationRef,
+        _receipt: &str,
+    ) -> Result<Option<String>, ChannelError> {
+        Ok(None)
+    }
+
+    /// Admit owner replies without a mention in a known session topic.
+    async fn register_session_topic(&self, _topic: &ConversationRef) {}
+
     /// Validate replacement credentials without starting another event consumer.
     async fn prepare_connection(&self) -> Result<(), ChannelError> {
         self.identity().await.map(|_| ())

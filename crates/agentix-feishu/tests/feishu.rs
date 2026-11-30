@@ -2038,3 +2038,22 @@ fn task_board_sections_keep_each_button_next_to_its_description_and_style_footer
     assert_eq!(elements[5]["type"], "primary");
     assert_eq!(elements[7]["type"], "danger");
 }
+
+#[tokio::test]
+async fn topic_cards_reply_to_the_root() {
+    let server = MockFeishuApi::start().await;
+    let client = LarkClient::builder("mock-app", "mock-secret")
+        .base_url(server.base_url())
+        .build()
+        .unwrap();
+    let adapter = FeishuAdapter::with_client(client, ["owner"]);
+    let topic = ConversationRef::new(ChannelKind::Feishu, "oc_chat:om_root");
+    adapter
+        .send(&topic, &OutboundView::text("Session", "Output"))
+        .await
+        .unwrap();
+    assert!(server.requests().await.iter().any(|req| req.target
+        == "/open-apis/im/v1/messages/om_root/reply"
+        && serde_json::from_str::<serde_json::Value>(&req.body).unwrap()["reply_in_thread"]
+            == true));
+}

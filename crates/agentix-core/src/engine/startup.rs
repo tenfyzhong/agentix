@@ -27,6 +27,28 @@ impl Engine {
         Ok(())
     }
 
+    async fn restore_topic_routes_and_owners(&self) -> Result<(), EngineError> {
+        for (kind, channel) in &self.transports {
+            for parent in self.state.flat_chats(*kind).await? {
+                channel.register_flat_chat(&parent);
+            }
+            for (topic, _) in self.state.topics_for_channel(*kind).await? {
+                channel.register_session_topic(&topic).await;
+            }
+        }
+        for (conversation, owner) in self.state.list_conversation_owners().await? {
+            if self.transports.contains_key(&conversation.channel) {
+                self.interactions
+                    .owners
+                    .lock()
+                    .await
+                    .entry(conversation)
+                    .or_insert(owner);
+            }
+        }
+        Ok(())
+    }
+
     /// Restores durable conversation bindings and their upstream subscriptions.
     pub async fn restore_bindings(&self) -> Result<usize, EngineError> {
         let updates = self.restore_bindings_deferred().await?;
@@ -38,24 +60,22 @@ impl Engine {
     /// Resolve bot identities, then restore bindings without sending IM messages.
     pub async fn restore_bindings_deferred(&self) -> Result<RestoredBindings, EngineError> {
         self.reconcile_channel_identities().await?;
-        for (conversation, owner) in self.state.list_conversation_owners().await? {
-            if self.transports.contains_key(&conversation.channel) {
-                self.interactions
-                    .owners
-                    .lock()
-                    .await
-                    .entry(conversation)
-                    .or_insert(owner);
-            }
-        }
+        self.restore_topic_routes_and_owners().await?;
         let persisted = self.state.list_bindings().await?;
-        let mut updates = RestoredBindings {
-            bindings: Vec::new(),
-            turns: Vec::new(),
-        };
+        let mut updates = RestoredBindings::default();
         for (conversation, session) in &persisted {
             if !self.transports.contains_key(&conversation.channel) {
                 continue;
+            }
+            if self.topic_mode(conversation)
+                && let Some((parent, root)) = conversation.topic_parts()
+            {
+                self.state
+                    .save_session_topic(&parent, session, root)
+                    .await?;
+                self.channel(conversation.channel)?
+                    .register_session_topic(conversation)
+                    .await;
             }
             let status = self
                 .sessions

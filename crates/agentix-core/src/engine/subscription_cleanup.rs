@@ -79,7 +79,7 @@ impl SubscriptionCleanup {
         Ok(())
     }
 
-    fn attachment_conversations(&self, session: &SessionId) -> Vec<ConversationRef> {
+    pub(super) fn attachment_conversations(&self, session: &SessionId) -> Vec<ConversationRef> {
         self.state
             .lock()
             .unwrap()
@@ -311,6 +311,7 @@ impl super::Engine {
         conversation: &crate::ConversationRef,
         session_id: &SessionId,
         owner_id: &str,
+        deferred: bool,
     ) -> Result<bool, super::EngineError> {
         if let Some(pending) = self.sessions.cleanup.pending(session_id) {
             self.send_view(
@@ -321,7 +322,7 @@ impl super::Engine {
                 ),
             )
             .await?;
-            if super::pending_prompts::Delivery::current().is_some() {
+            if deferred && super::pending_prompts::Delivery::current().is_some() {
                 self.sessions.cleanup.defer_attachment(Reattachment {
                     conversation: conversation.clone(),
                     session: session_id.clone(),

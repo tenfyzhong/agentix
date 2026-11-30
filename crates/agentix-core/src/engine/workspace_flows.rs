@@ -499,7 +499,14 @@ impl Engine {
                     actions.push(Vec::new());
                     continue;
                 }
-                ("Attach".into(), UiAction::Attach(codex_session.clone()))
+                if self.topic_mode(conversation) {
+                    (
+                        "Open topic".into(),
+                        UiAction::OpenTopic(codex_session.clone()),
+                    )
+                } else {
+                    ("Attach".into(), UiAction::Attach(codex_session.clone()))
+                }
             } else if is_shell_command(&pane.current_command) {
                 (
                     "Run agent".into(),
@@ -748,6 +755,27 @@ impl Engine {
                 .lock()
                 .await
                 .insert(session_id.clone(), session);
+            let destination = self
+                .topic_for_session(conversation, owner_id, &session_id)
+                .await?;
+            let pending = if destination == *conversation {
+                None
+            } else {
+                self.tasks
+                    .issue_executions
+                    .lock()
+                    .await
+                    .remove(conversation)
+            };
+            if let Some(mut pending) = pending {
+                pending.epoch = self.sessions.epoch(&destination).await;
+                self.tasks
+                    .issue_executions
+                    .lock()
+                    .await
+                    .insert(destination.clone(), pending);
+            }
+            let conversation = &destination;
             self.bind_subscribed_session(conversation, &session_id, old_active)
                 .await?;
             Box::pin(self.resume_issue_execution(conversation, &session_id, true)).await?;

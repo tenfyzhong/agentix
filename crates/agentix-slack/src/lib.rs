@@ -34,6 +34,7 @@ pub struct SlackAdapter {
     command_sync: Option<SlackCommandSync>,
     command_affixes: CommandAffixes,
     owner_claimer: Option<Arc<dyn SlackOwnerClaimer>>,
+    topics: Arc<Mutex<std::collections::HashSet<ConversationRef>>>,
     owners: Arc<Mutex<Vec<String>>>,
     messages: MessageCenter,
     views: Arc<Mutex<cache::ViewCache>>,
@@ -55,6 +56,7 @@ impl SlackAdapter {
             ));
         }
         Ok(Self {
+            topics: Arc::default(),
             owner_claimer: None,
             command_sync: None,
             command_affixes: CommandAffixes::default(),
@@ -138,6 +140,57 @@ fn destination(conversation: &ConversationRef, body: &mut Value) -> Result<(), C
 
 #[async_trait]
 impl ChannelAdapter for SlackAdapter {
+    fn supports_session_topics(&self, _: &ConversationRef) -> bool {
+        true
+    }
+    async fn topic_link(&self, topic: &ConversationRef) -> Result<Option<String>, ChannelError> {
+        let Some((parent, root)) = topic.topic_parts() else {
+            return Ok(None);
+        };
+        let (_, channel) = parent
+            .conversation_id
+            .split_once(':')
+            .ok_or_else(|| ChannelError::InvalidPayload("invalid Slack chat".into()))?;
+        let result = self
+            .api
+            .call(
+                "chat.getPermalink",
+                &json!({"channel":channel,"message_ts":root}),
+            )
+            .await?;
+        Ok(result["permalink"].as_str().map(str::to_owned))
+    }
+    async fn recover_topic_root(
+        &self,
+        parent: &ConversationRef,
+        receipt: &str,
+    ) -> Result<Option<String>, ChannelError> {
+        let (_, channel) = parent
+            .conversation_id
+            .split_once(':')
+            .ok_or_else(|| ChannelError::InvalidPayload("invalid Slack chat".into()))?;
+        let auth = self.api.call("auth.test", &json!({})).await?;
+        let user = auth["user_id"]
+            .as_str()
+            .ok_or_else(|| ChannelError::Transport("Slack omitted bot identity".into()))?;
+        let page = self
+            .api
+            .call(
+                "conversations.history",
+                &json!({"channel":channel,"limit":100}),
+            )
+            .await?;
+        Ok(page["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|m| m["user"] == user && m.to_string().contains(receipt))
+            .and_then(|m| m["ts"].as_str())
+            .map(str::to_owned))
+    }
+    async fn register_session_topic(&self, topic: &ConversationRef) {
+        self.topics.lock().await.insert(topic.clone());
+    }
     async fn prepare_connection(&self) -> Result<(), ChannelError> {
         self.identity().await?;
         let response = self.api.call("apps.connections.open", &json!({})).await?;

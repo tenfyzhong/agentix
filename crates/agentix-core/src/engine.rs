@@ -166,6 +166,8 @@ enum UiAction {
     Task(TaskAction),
     Issue(IssueAction),
     TaskBrowse(TaskBrowse),
+    OpenTopic(SessionId),
+    ReviewTopic(SessionId),
     Attach(SessionId),
     AttachFromPicker {
         session_id: SessionId,
@@ -205,6 +207,8 @@ impl UiAction {
             Self::TerminalInput {
                 session_id: target, ..
             }
+            | Self::ReviewTopic(target)
+            | Self::OpenTopic(target)
             | Self::Attach(target)
             | Self::AttachFromPicker {
                 session_id: target, ..
@@ -308,6 +312,7 @@ enum PendingSessionInput {
 
 /// IM updates prepared during durable state restoration.
 /// Deliver these after starting the service to keep IM latency off the startup path.
+#[derive(Default)]
 pub struct RestoredBindings {
     bindings: Vec<RestoredBinding>,
     turns: Vec<RestoredTurn>,
@@ -498,6 +503,16 @@ impl Engine {
             return Ok(());
         }
         let result = async {
+            if let Some((parent, _)) = envelope.conversation.topic_parts() {
+                self.state
+                    .save_conversation_owner(&parent, &envelope.owner_id)
+                    .await?;
+                self.interactions
+                    .owners
+                    .lock()
+                    .await
+                    .insert(parent, envelope.owner_id.clone());
+            }
             self.state
                 .save_conversation_owner(&envelope.conversation, &envelope.owner_id)
                 .await?;
@@ -633,6 +648,27 @@ impl Engine {
                     .await;
             }
         };
+        if self.topic_mode(conversation)
+            && matches!(
+                &input,
+                ParsedInput::Prompt(_)
+                    | ParsedInput::Command(
+                        AgentCommand::Session(_)
+                            | AgentCommand::Stop
+                            | AgentCommand::Last
+                            | AgentCommand::Current
+                            | AgentCommand::HistoryRecent
+                            | AgentCommand::HistoryOlder
+                            | AgentCommand::HistoryNewer
+                            | AgentCommand::Queue
+                            | AgentCommand::QueueControl(_)
+                            | AgentCommand::Steer(_)
+                    )
+            )
+            && !self.prepare_topic_input(conversation, owner_id).await?
+        {
+            return Ok(());
+        }
         match input {
             ParsedInput::Prompt(prompt) => self.send_prompt(conversation, &prompt).await,
             ParsedInput::Command(command) => {
@@ -728,6 +764,13 @@ impl Engine {
                 } else {
                     self.show_multiplexer_root(conversation, owner_id).await?;
                 }
+            }
+            AgentCommand::Attach(_) | AgentCommand::Detach if self.topic_mode(conversation) => {
+                self.show_invalid_command(
+                    conversation,
+                    "Open a session with /sessions and reply inside its topic.",
+                )
+                .await?;
             }
             AgentCommand::Attach(session_id) => {
                 self.attach(conversation, owner_id, SessionId::new(session_id))
@@ -925,10 +968,16 @@ impl Engine {
         conversation: &ConversationRef,
         view: &OutboundView,
     ) -> Result<MessageRef, EngineError> {
-        self.channel(conversation.channel)?
+        let result = self
+            .channel(conversation.channel)?
             .send(conversation, view)
-            .await
-            .map_err(EngineError::from)
+            .await;
+        if matches!(result, Err(crate::ChannelError::TopicsUnsupported))
+            && let Some((parent, _)) = conversation.topic_parts()
+        {
+            self.state.record_flat_chat(&parent).await?;
+        }
+        result.map_err(EngineError::from)
     }
 
     async fn update_card_revision(
@@ -945,6 +994,12 @@ impl Engine {
             .update(channel.as_ref(), revision, conversation, view)
             .await
             .map_err(EngineError::from)
+    }
+
+    fn topic_mode(&self, chat: &ConversationRef) -> bool {
+        self.transports
+            .get(&chat.channel)
+            .is_some_and(|c| c.supports_session_topics(chat))
     }
 
     fn channel(&self, kind: ChannelKind) -> Result<&Arc<dyn ChannelAdapter>, EngineError> {

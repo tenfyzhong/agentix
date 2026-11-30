@@ -69,8 +69,12 @@ impl Engine {
                 .await?;
             }
             AgentEvent::InteractionRequested(request) => {
-                self.render_interaction(&conversation, &request, delivery)
-                    .await?;
+                if self.topic_mode(&conversation) && delivery == DeliveryClass::Live {
+                    self.receive_question(&request).await?;
+                } else {
+                    self.render_interaction(&conversation, &request, delivery)
+                        .await?;
+                }
             }
             AgentEvent::InteractionResolved { request_id, .. } => {
                 self.resolve_external_request(&conversation, session_id, request_id)
@@ -138,8 +142,70 @@ impl Engine {
         event: &AgentEvent,
     ) -> Result<Option<(ConversationRef, DeliveryClass)>, EngineError> {
         let route = self.sessions.route(session_id, importance).await;
+        if let Some((chat, DeliveryClass::Live)) = &route
+            && self.topic_mode(chat)
+            && chat.topic_parts().is_none()
+        {
+            // Finish any pre-upgrade approval in the chat where its scoped token was issued.
+            if !self
+                .interactions
+                .pending
+                .lock()
+                .await
+                .keys()
+                .any(|key| &key.session_id == session_id)
+            {
+                let label = self.session_label(session_id).await;
+                let topic = self
+                    .sessions
+                    .ensure_topic(
+                        self.channel(chat.channel)?.as_ref(),
+                        chat,
+                        session_id,
+                        &label,
+                    )
+                    .await?;
+                match self
+                    .send_view(
+                        &topic,
+                        &OutboundView::text(label, "This session continues in this topic."),
+                    )
+                    .await
+                {
+                    Ok(_) => {}
+                    Err(EngineError::Channel(crate::ChannelError::TopicsUnsupported)) => {
+                        return Ok(route);
+                    }
+                    Err(error) => return Err(error),
+                }
+                let owner = self.interactions.owners.lock().await.get(chat).cloned();
+                if let Some(owner) = owner {
+                    self.state.save_conversation_owner(&topic, &owner).await?;
+                    self.interactions
+                        .owners
+                        .lock()
+                        .await
+                        .insert(topic.clone(), owner);
+                }
+                self.bind_subscribed_session(&topic, session_id, false)
+                    .await?;
+                return Ok(Some((topic, DeliveryClass::Live)));
+            }
+        }
         if route.is_some() {
             return Ok(route);
+        }
+        if let AgentEvent::InteractionRequested(request) = event
+            && self.background_turn_notifications
+            && self
+                .interactions
+                .owners
+                .lock()
+                .await
+                .keys()
+                .any(|chat| self.topic_mode(chat))
+        {
+            self.receive_question(request).await?;
         }
         if let AgentEvent::TurnCompleted {
             turn_id,
@@ -323,6 +389,42 @@ impl Engine {
         Ok(())
     }
 
+    async fn update_session_topics(
+        &self,
+        session: &SessionId,
+        exited: bool,
+    ) -> Result<(), EngineError> {
+        let changed = self.state.update_topic_lifecycle(session, exited).await?;
+        let bound = self.sessions.bound_conversation(session).await;
+        for (parent, root) in changed {
+            if !self.topic_mode(&parent) {
+                continue;
+            }
+            let topic = parent.with_topic_root(&root);
+            let label = self.session_label(session).await;
+            let status = if exited {
+                "Session exited"
+            } else {
+                "Session resumed"
+            };
+            let view = OutboundView::text(label, status);
+            let channel = self.channel(parent.channel)?;
+            if let Err(error) = channel
+                .update(&parent, &MessageRef::new(parent.clone(), &root), &view)
+                .await
+            {
+                tracing::warn!(%error,"could not update session topic root");
+            }
+            if bound.as_ref() != Some(&topic)
+                && (exited || self.state.current_session(&topic).await?.is_none())
+                && let Err(error) = self.send_view(&topic, &view).await
+            {
+                tracing::warn!(%error, ?topic, "could not notify topic about session lifecycle");
+            }
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(super) async fn handle_session_exit(
         &self,
@@ -332,6 +434,12 @@ impl Engine {
         self.turns.input_recovery.cancel_session(session_id);
         self.freeze_exited_cards(session_id).await;
         self.turns.pending_prompts.invalidate(session_id);
+        self.interactions
+            .questions
+            .lock()
+            .await
+            .retain(|q| q.request.session_id != session_id.as_str());
+        self.update_session_topics(session_id, true).await?;
         let Some(conversation) = self.sessions.bound_conversation(session_id).await else {
             self.turns.cold.remove_session(session_id).await?;
             self.turns.active.lock().await.remove(session_id);
@@ -483,6 +591,7 @@ impl Engine {
         &self,
         session_id: &SessionId,
     ) -> Result<(), EngineError> {
+        self.update_session_topics(session_id, false).await?;
         let Some((conversation, _)) =
             self.state
                 .list_bindings()
@@ -678,6 +787,7 @@ impl Engine {
     }
 
     // Exit finalization renders only known content and must not restart recovery.
+    #[allow(clippy::too_many_lines)] // Keep one turn revision through rendering and delivery.
     async fn render_turn_view(
         &self,
         conversation: &ConversationRef,
@@ -692,7 +802,14 @@ impl Engine {
             return Ok(());
         }
         let key = (session_id.clone(), turn_id.to_owned());
-        let existing = self.turns.views.lock().await.get(&key).cloned();
+        let existing = self
+            .turns
+            .views
+            .lock()
+            .await
+            .get(&key)
+            .filter(|message| &message.conversation == conversation)
+            .cloned();
         let revision = existing
             .as_ref()
             .map(|message| self.card_writes.reserve_turn(message));
@@ -742,6 +859,7 @@ impl Engine {
             view.actions.push(stop_action);
         }
         if delivery == DeliveryClass::Draining
+            && !self.topic_mode(conversation)
             && !is_running
             && let Some(owner_id) = owner_id.as_deref()
         {

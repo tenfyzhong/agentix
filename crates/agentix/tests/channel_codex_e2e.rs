@@ -109,20 +109,6 @@ async fn feishu_message_traverses_channel_engine_and_codex_then_updates_feishu_s
         .unwrap()
         .as_millis()
         .to_string();
-    feishu
-        .push_event(feishu_message(
-            "om_attach",
-            &timestamp,
-            "/attach thr_feishu_e2e",
-        ))
-        .await;
-    feishu
-        .push_event(feishu_message(
-            "om_prompt",
-            &timestamp,
-            "run the integration",
-        ))
-        .await;
     let lark = LarkClient::builder("mock-app", "mock-secret")
         .base_url(feishu.base_url())
         .max_retries(1)
@@ -131,6 +117,10 @@ async fn feishu_message_traverses_channel_engine_and_codex_then_updates_feishu_s
     let channel = Arc::new(FeishuAdapter::with_client(lark, ["ou_owner"]));
     let shutdown = CancellationToken::new();
     let tasks = run_stack(client.clone(), channel, shutdown.clone()).await;
+    let root = open_feishu_group_topic(&feishu, &timestamp).await;
+    let mut input = topic_message("om_prompt", &timestamp, "run the integration", &root);
+    input["event"]["message"]["chat_type"] = "group".into();
+    feishu.push_event(input).await;
 
     tokio::time::timeout(ROUND_TRIP_TIMEOUT, start_entered)
         .await
@@ -189,14 +179,6 @@ async fn feishu_detach_does_not_wait_for_pending_turn_start_scenario() {
         .unwrap()
         .as_millis()
         .to_string();
-    for (id, text) in [
-        ("om_attach", "/attach thr_pending_detach"),
-        ("om_prompt", "start work before detaching"),
-    ] {
-        feishu
-            .push_event(feishu_message(id, &timestamp, text))
-            .await;
-    }
     let lark = LarkClient::builder("mock-app", "mock-secret")
         .base_url(feishu.base_url())
         .max_retries(1)
@@ -205,6 +187,29 @@ async fn feishu_detach_does_not_wait_for_pending_turn_start_scenario() {
     let channel = Arc::new(FeishuAdapter::with_client(lark, ["ou_owner"]));
     let shutdown = CancellationToken::new();
     let tasks = run_stack(client, channel, shutdown.clone()).await;
+    feishu
+        .fail_next(
+            "/open-apis/im/v1/messages/om_mock_message_1/reply",
+            230_071,
+            "Thread replies unsupported",
+        )
+        .await;
+    open_feishu_picker(&feishu, &timestamp).await;
+    wait_until(|| async {
+        feishu
+            .requests()
+            .await
+            .iter()
+            .any(|r| r.body.contains("Attached"))
+    })
+    .await;
+    feishu
+        .push_event(feishu_message(
+            "om_prompt",
+            &timestamp,
+            "start work before detaching",
+        ))
+        .await;
     tokio::time::timeout(ROUND_TRIP_TIMEOUT, start_entered)
         .await
         .unwrap()
@@ -380,12 +385,10 @@ async fn feishu_round_trip_reaches_original_native_bridges() {
         agentix_core::AgentKind::Claude,
         agentix_core::AgentKind::Antigravity,
     ] {
-        let (native, answer) = if kind == agentix_core::AgentKind::Claude {
-            ("native-claude", "Claude reply")
-        } else if kind == agentix_core::AgentKind::Antigravity {
-            ("native-antigravity", "Antigravity reply")
-        } else {
-            ("native-id", "bridge answer")
+        let answer = match kind {
+            agentix_core::AgentKind::Claude => "Claude reply",
+            agentix_core::AgentKind::Antigravity => "Antigravity reply",
+            _ => "bridge answer",
         };
         let (_directory, mut host, client, _server) = native_bridge(kind).await;
         let api = MockFeishuApi::start().await;
@@ -394,18 +397,6 @@ async fn feishu_round_trip_reaches_original_native_bridges() {
             .unwrap()
             .as_millis()
             .to_string();
-        api.push_event(feishu_message(
-            "bridge_attach",
-            &timestamp,
-            &format!("/attach {}:{native}", kind.as_str()),
-        ))
-        .await;
-        api.push_event(feishu_message(
-            "bridge_prompt",
-            &timestamp,
-            "bridge integration",
-        ))
-        .await;
         let lark = LarkClient::builder("mock-app", "mock-secret")
             .base_url(api.base_url())
             .max_retries(1)
@@ -414,13 +405,21 @@ async fn feishu_round_trip_reaches_original_native_bridges() {
         let channel = Arc::new(FeishuAdapter::with_client(lark, ["ou_owner"]));
         let shutdown = CancellationToken::new();
         let stack = run_stack(client, channel, shutdown.clone()).await;
+        let root = open_feishu_topic(&api, &timestamp).await;
+        api.push_event(topic_message(
+            "bridge_prompt",
+            &timestamp,
+            "bridge integration",
+            &root,
+        ))
+        .await;
         wait_until(|| async { api.requests().await.iter().any(|r| r.body.contains(answer)) }).await;
         for (id, command) in [
             ("bridge_status", "/status"),
             ("bridge_queue", "/queue"),
             ("bridge_unsupported", "/fork"),
         ] {
-            api.push_event(feishu_message(id, &timestamp, command))
+            api.push_event(topic_message(id, &timestamp, command, &root))
                 .await;
         }
         wait_until(|| async {
@@ -692,20 +691,6 @@ async fn feishu_task_card_round_trip() {
         .unwrap()
         .as_millis()
         .to_string();
-    server
-        .push_event(feishu_message(
-            "task_attach",
-            &timestamp,
-            "/attach thr_tasks",
-        ))
-        .await;
-    server
-        .push_event(feishu_message(
-            "task_show",
-            &timestamp,
-            &format!("/task {id}"),
-        ))
-        .await;
     let lark = LarkClient::builder("mock-app", "mock-secret")
         .base_url(server.base_url())
         .max_retries(1)
@@ -715,6 +700,18 @@ async fn feishu_task_card_round_trip() {
     let shutdown = CancellationToken::new();
     let stack =
         run_stack_with_tasks(client, channel, shutdown.clone(), Some(service.clone())).await;
+    let root = open_feishu_topic(&server, &timestamp).await;
+    server
+        .push_event(topic_message("first_status", &timestamp, "/status", &root))
+        .await;
+    server
+        .push_event(topic_message(
+            "task_show",
+            &timestamp,
+            &format!("/task {id}"),
+            &root,
+        ))
+        .await;
     let token = wait_for_value(|| async {
         server
             .requests()
@@ -724,12 +721,13 @@ async fn feishu_task_card_round_trip() {
             .find_map(|v| task_button_token(&v))
     })
     .await;
-    server.push_event(serde_json::json!({"schema":"2.0","header":{"event_id":"task_action","event_type":"card.action.trigger","app_id":"mock-app","tenant_key":"tenant","create_time":timestamp},"event":{"operator":{"open_id":"ou_owner","user_id":"owner_user","tenant_key":"tenant"},"context":{"open_message_id":"om_mock_message","open_chat_id":"oc_mock_chat"},"action":{"tag":"button","name":"wait","value":{"token":token}},"token":"verification-token","host":"feishu","delivery_type":"push"}})).await;
+    server.push_event(serde_json::json!({"schema":"2.0","header":{"event_id":"task_action","event_type":"card.action.trigger","app_id":"mock-app","tenant_key":"tenant","create_time":timestamp},"event":{"operator":{"open_id":"ou_owner","user_id":"owner_user","tenant_key":"tenant"},"context":{"open_message_id":"om_mock_message","open_chat_id":"oc_mock_chat"},"action":{"tag":"button","name":"wait","value":{"token":token,"topic_root":root}},"token":"verification-token","host":"feishu","delivery_type":"push"}})).await;
     server
-        .push_event(feishu_message(
+        .push_event(topic_message(
             "task_reason",
             &timestamp,
             "Task channel reason",
+            &root,
         ))
         .await;
     wait_until(|| async {
@@ -834,6 +832,58 @@ fn telegram_message(update_id: u64, message_id: i32, text: &str) -> serde_json::
             "text": text
         }
     })
+}
+
+async fn open_feishu_picker(api: &MockFeishuApi, timestamp: &str) {
+    api.push_event(feishu_message("picker", timestamp, "/sessions"))
+        .await;
+    select_feishu_topic(api, timestamp).await;
+}
+
+async fn select_feishu_topic(api: &MockFeishuApi, timestamp: &str) {
+    let token = wait_for_value(|| async {
+        api.requests()
+            .await
+            .iter()
+            .filter_map(|r| serde_json::from_str(&r.body).ok())
+            .find_map(|v| task_browse::button_token(&v, "Open topic"))
+    })
+    .await;
+    api.push_event(serde_json::json!({"schema":"2.0","header":{"event_id":"open_topic","event_type":"card.action.trigger","app_id":"mock-app","tenant_key":"tenant","create_time":timestamp},"event":{"operator":{"open_id":"ou_owner","user_id":"owner_user","tenant_key":"tenant"},"context":{"open_message_id":"om_mock_message","open_chat_id":"oc_mock_chat"},"action":{"tag":"button","name":"open","value":{"token":token}},"token":"verification-token","host":"feishu","delivery_type":"push"}})).await;
+}
+
+async fn open_feishu_topic(api: &MockFeishuApi, timestamp: &str) -> String {
+    open_feishu_picker(api, timestamp).await;
+    feishu_topic_root(api).await
+}
+
+async fn open_feishu_group_topic(api: &MockFeishuApi, timestamp: &str) -> String {
+    let mut event = feishu_message("group-picker", timestamp, "@_user_1 /sessions");
+    let message = &mut event["event"]["message"];
+    message["chat_type"] = "group".into();
+    message["mentions"] = serde_json::json!([{"key":"@_user_1", "id":{"open_id":"ou_mock_bot"}, "name":"Mock Bot","tenant_key":"tenant"}]);
+    api.push_event(event).await;
+    select_feishu_topic(api, timestamp).await;
+    feishu_topic_root(api).await
+}
+
+async fn feishu_topic_root(api: &MockFeishuApi) -> String {
+    wait_for_value(|| async {
+        api.requests().await.iter().find_map(|r| {
+            r.target
+                .strip_prefix("/open-apis/im/v1/messages/")?
+                .strip_suffix("/reply")
+                .map(str::to_owned)
+        })
+    })
+    .await
+}
+
+fn topic_message(id: &str, timestamp: &str, text: &str, root: &str) -> serde_json::Value {
+    let mut event = feishu_message(id, timestamp, text);
+    event["event"]["message"]["root_id"] = root.into();
+    event["event"]["message"]["thread_id"] = "omt_topic".into();
+    event
 }
 
 fn feishu_message(message_id: &str, timestamp: &str, text: &str) -> serde_json::Value {

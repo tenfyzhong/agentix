@@ -75,11 +75,14 @@ impl Api {
             agentix_domain::DeliveryAttempt::waiting();
             self.wait_turn(method, body).await;
             agentix_domain::DeliveryAttempt::dispatched().await;
-            let response = self
-                .client
-                .post(url.clone())
+            let request = match method {
+                "chat.getPermalink" | "conversations.history" => {
+                    self.client.get(url.clone()).query(body)
+                }
+                _ => self.client.post(url.clone()).json(body),
+            };
+            let response = request
                 .bearer_auth(token.as_ref())
-                .json(body)
                 .timeout(Duration::from_secs(30))
                 .send()
                 .await

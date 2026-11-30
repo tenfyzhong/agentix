@@ -187,6 +187,10 @@ impl Engine {
                 ]);
             }
         }
+        if self.topic_mode(conversation) {
+            commands.retain(|(usage, _)| !usage.starts_with("/attach "));
+            secondary_commands.retain(|(usage, _)| *usage != "/detach");
+        }
         let mut lines = Vec::new();
         for (heading, group) in [
             ("First-level commands", commands),
@@ -245,6 +249,7 @@ impl Engine {
             .await
     }
 
+    #[allow(clippy::too_many_lines)] // The picker shares one action group across the platform-specific cards.
     pub(super) async fn show_sessions_filtered(
         &self,
         conversation: &ConversationRef,
@@ -288,7 +293,8 @@ impl Engine {
                 index + 1,
             ));
             body.push_str(&item);
-            let token = if is_current {
+            let disabled = is_current && !self.topic_mode(conversation);
+            let token = if disabled {
                 format!("disabled-{}", Uuid::new_v4().simple())
             } else {
                 self.issue_action(
@@ -300,6 +306,8 @@ impl Engine {
                             session_id: session.id.clone(),
                             messages: picker_messages.clone(),
                         }
+                    } else if self.topic_mode(conversation) {
+                        UiAction::OpenTopic(session.id.clone())
                     } else {
                         UiAction::Attach(session.id.clone())
                     },
@@ -308,10 +316,17 @@ impl Engine {
             };
             let action_tokens = vec![token.clone()];
             let action = ActionButton {
-                label: if is_current { "Attached" } else { "Attach" }.into(),
+                label: if self.topic_mode(conversation) {
+                    "Open topic"
+                } else if is_current {
+                    "Attached"
+                } else {
+                    "Attach"
+                }
+                .into(),
                 token,
                 style: ActionStyle::Default,
-                disabled: is_current,
+                disabled,
             };
             if let Some(mut card) = telegram_card {
                 if !is_current {
@@ -365,11 +380,128 @@ impl Engine {
         Ok(())
     }
 
+    pub(super) async fn topic_for_session(
+        &self,
+        conversation: &ConversationRef,
+        owner: &str,
+        session: &SessionId,
+    ) -> Result<ConversationRef, EngineError> {
+        if !self.topic_mode(conversation) {
+            return Ok(conversation.clone());
+        }
+        let label = self.session_label(session).await;
+        let topic = self
+            .sessions
+            .ensure_topic(
+                self.channel(conversation.channel)?.as_ref(),
+                conversation,
+                session,
+                &label,
+            )
+            .await?;
+        match self
+            .send_view(
+                &topic,
+                &OutboundView::text(label, "Reply in this topic to continue."),
+            )
+            .await
+        {
+            Ok(_) => {}
+            Err(EngineError::Channel(crate::ChannelError::TopicsUnsupported)) => {
+                return Ok(topic.topic_parts().expect("session topic has a root").0);
+            }
+            Err(error) => return Err(error),
+        }
+        self.state.save_conversation_owner(&topic, owner).await?;
+        self.interactions
+            .owners
+            .lock()
+            .await
+            .insert(topic.clone(), owner.into());
+        Ok(topic)
+    }
+
+    pub(super) async fn prepare_topic_input(
+        &self,
+        conversation: &ConversationRef,
+        owner: &str,
+    ) -> Result<bool, EngineError> {
+        let Some((parent, root)) = conversation.topic_parts() else {
+            self.send_view(
+                conversation,
+                &OutboundView::text(
+                    "Session topics",
+                    "Open a session with /sessions and reply inside its topic.",
+                ),
+            )
+            .await?;
+            return Ok(false);
+        };
+        if self.state.topic_exited(&parent, root).await? {
+            self.send_view(
+                conversation,
+                &OutboundView::text(
+                    "Session exited",
+                    "Resume this session in its agent to continue.",
+                ),
+            )
+            .await?;
+            return Ok(false);
+        }
+        if self.sessions.current(conversation).await.is_some() {
+            return Ok(true);
+        }
+        let Some(session) = self.state.topic_session(&parent, root).await? else {
+            self.send_view(
+                conversation,
+                &OutboundView::text("Session topics", "Choose a session with /sessions."),
+            )
+            .await?;
+            return Ok(false);
+        };
+        if self
+            .sessions
+            .bound_conversation(&session)
+            .await
+            .is_some_and(|chat| chat != parent)
+            || self
+                .sessions
+                .cleanup
+                .attachment_conversations(&session)
+                .iter()
+                .any(|chat| chat != conversation)
+        {
+            let mut view = OutboundView::text(
+                "Session controlled in another chat",
+                "Take control here, then resend your input.",
+            );
+            let mut button = self.attach_action(conversation, owner, &session).await;
+            button.label = "Take control".into();
+            view.actions.push(button);
+            self.send_view(conversation, &view).await?;
+            return Ok(false);
+        }
+        self.attach_with_delivery(conversation, owner, session.clone(), false)
+            .await?;
+        Ok(self.sessions.current(conversation).await.as_ref() == Some(&session))
+    }
+
     pub(super) async fn attach(
         &self,
         conversation: &ConversationRef,
         owner_id: &str,
         session_id: SessionId,
+    ) -> Result<(), EngineError> {
+        self.attach_with_delivery(conversation, owner_id, session_id, true)
+            .await
+    }
+
+    async fn attach_with_delivery(
+        &self,
+        conversation: &ConversationRef,
+        owner_id: &str,
+        session_id: SessionId,
+        deferred: bool,
     ) -> Result<(), EngineError> {
         self.cancel_reattachment(conversation);
         let session_id = self.agent.canonical_session(&session_id).await?;
@@ -405,12 +537,12 @@ impl Engine {
             return Ok(());
         }
         if self
-            .defer_subscription_cleanup(conversation, &session_id, owner_id)
+            .defer_subscription_cleanup(conversation, &session_id, owner_id, deferred)
             .await?
         {
             return Ok(());
         }
-        if super::pending_prompts::Delivery::current().is_some() {
+        if deferred && super::pending_prompts::Delivery::current().is_some() {
             return self
                 .begin_attachment(conversation, owner_id, session_id)
                 .await;
@@ -918,6 +1050,7 @@ impl Engine {
                 .task_session_event("session.pre-compact", session.as_str())
                 .await;
         }
+        let mut destination = conversation.clone();
         let target_session = if let Some(replacement) = result.replacement_session {
             let replacement_id = replacement.id.clone();
             let old_active = self.turns.active.lock().await.contains_key(&session);
@@ -926,7 +1059,12 @@ impl Engine {
                 .lock()
                 .await
                 .insert(replacement_id.clone(), replacement);
-            self.bind_subscribed_session(conversation, &replacement_id, old_active)
+            if self.topic_mode(conversation) {
+                destination = self
+                    .topic_for_session(conversation, owner_id, &replacement_id)
+                    .await?;
+            }
+            self.bind_subscribed_session(&destination, &replacement_id, old_active)
                 .await
                 .map_err(|error| AgentError::Uncertain(format!(
                     "Session command created {replacement_id}, but the local binding failed: {error}. Use /attach {replacement_id} after recovery."
@@ -935,6 +1073,7 @@ impl Engine {
         } else {
             session
         };
+        let conversation = &destination;
         if let Some(name) = renamed_to
             && let Some(summary) = self.sessions.cache.lock().await.get_mut(&target_session)
         {

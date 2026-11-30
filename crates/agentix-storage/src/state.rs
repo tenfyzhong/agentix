@@ -126,7 +126,9 @@ impl SqliteState {
             .await?;
         sqlx::query("CREATE TABLE IF NOT EXISTS conversation_owners (channel TEXT NOT NULL, conversation_id TEXT NOT NULL, owner_id TEXT NOT NULL, PRIMARY KEY (channel, conversation_id))")
             .execute(&self.pool).await?;
-        sqlx::query("CREATE TABLE IF NOT EXISTS session_topics (channel TEXT NOT NULL, chat TEXT NOT NULL, session TEXT NOT NULL, root TEXT NOT NULL, PRIMARY KEY(channel,chat,session), UNIQUE(channel,chat,root))")
+        sqlx::query("CREATE TABLE IF NOT EXISTS flat_chats (channel TEXT NOT NULL, chat TEXT NOT NULL, PRIMARY KEY(channel,chat))").execute(&self.pool).await?;
+        sqlx::query("CREATE TABLE IF NOT EXISTS pending_topic_roots (channel TEXT NOT NULL, chat TEXT NOT NULL, session TEXT NOT NULL, receipt TEXT NOT NULL, PRIMARY KEY(channel,chat,session))").execute(&self.pool).await?;
+        sqlx::query("CREATE TABLE IF NOT EXISTS session_topics (channel TEXT NOT NULL, chat TEXT NOT NULL, session TEXT NOT NULL, root TEXT NOT NULL, exited INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(channel,chat,session), UNIQUE(channel,chat,root))")
             .execute(&self.pool).await?;
         self.migrate_notification_outbox().await?;
         self.migrate_session_switches().await?;
@@ -276,6 +278,18 @@ impl SqliteState {
             .bind(&conversation.conversation_id)
             .execute(&mut *transaction)
             .await?;
+        if let Some(old) = &displaced_conversation
+            && old != conversation
+            && old.topic_parts().is_some()
+        {
+            sqlx::query(
+                "UPDATE binding_epochs SET epoch=epoch+1 WHERE channel=? AND conversation_id=?",
+            )
+            .bind(old.channel.to_string())
+            .bind(&old.conversation_id)
+            .execute(&mut *transaction)
+            .await?;
+        }
         sqlx::query("DELETE FROM bindings WHERE session_id = ?")
             .bind(session.as_str())
             .execute(&mut *transaction)

@@ -371,7 +371,10 @@ impl CardWrites {
 fn definite(error: &ChannelError) -> bool {
     matches!(
         error,
-        ChannelError::NotSent(_) | ChannelError::Rejected(_) | ChannelError::InvalidPayload(_)
+        ChannelError::NotSent(_)
+            | ChannelError::Rejected(_)
+            | ChannelError::InvalidPayload(_)
+            | ChannelError::TopicsUnsupported
     )
 }
 
@@ -454,6 +457,22 @@ impl OrderedChannel {
 }
 #[async_trait]
 impl ChannelAdapter for OrderedChannel {
+    fn supports_session_topics(&self, chat: &ConversationRef) -> bool {
+        self.inner.supports_session_topics(chat)
+    }
+    async fn topic_link(&self, topic: &ConversationRef) -> Result<Option<String>, ChannelError> {
+        self.inner.topic_link(topic).await
+    }
+    async fn recover_topic_root(
+        &self,
+        parent: &ConversationRef,
+        receipt: &str,
+    ) -> Result<Option<String>, ChannelError> {
+        self.inner.recover_topic_root(parent, receipt).await
+    }
+    async fn register_session_topic(&self, topic: &ConversationRef) {
+        self.inner.register_session_topic(topic).await;
+    }
     fn kind(&self) -> ChannelKind {
         self.inner.kind()
     }

@@ -1165,6 +1165,7 @@ impl SessionControlPort for FakeAgent {
 
 #[derive(Clone, Default)]
 struct FakeChannel {
+    topic_channel: Option<ChannelKind>,
     bot_identity: Option<String>,
     fail_identity: bool,
     channel_kind: Option<ChannelKind>,
@@ -1229,6 +1230,9 @@ impl FakeChannel {
 
 #[async_trait]
 impl ChannelAdapter for FakeChannel {
+    fn supports_session_topics(&self, chat: &ConversationRef) -> bool {
+        self.topic_channel == Some(chat.channel)
+    }
     async fn identity(&self) -> Result<Option<String>, ChannelError> {
         if self.fail_identity {
             return Err(ChannelError::Transport("identity unavailable".into()));
@@ -1242,7 +1246,9 @@ impl ChannelAdapter for FakeChannel {
     }
 
     fn kind(&self) -> ChannelKind {
-        self.channel_kind.unwrap_or(ChannelKind::Telegram)
+        self.topic_channel
+            .or(self.channel_kind)
+            .unwrap_or(ChannelKind::Telegram)
     }
 
     async fn send(
@@ -2405,7 +2411,7 @@ async fn telegram_session_picker_uses_workspace_then_id_for_unnamed_sessions() {
 #[tokio::test]
 async fn slack_session_picker_keeps_one_message_with_section_actions() {
     let channel = Arc::new(FakeChannel {
-        channel_kind: Some(ChannelKind::Slack),
+        topic_channel: Some(ChannelKind::Slack),
         ..FakeChannel::default()
     });
     let engine = Engine::new(
@@ -2427,6 +2433,7 @@ async fn slack_session_picker_keeps_one_message_with_section_actions() {
     assert_eq!(sent[0].1.sections.len(), 2);
     assert_eq!(sent[0].1.actions.len(), 2);
     assert_eq!(sent[0].1.title, "Existing Codex sessions");
+    assert_eq!(sent[0].1.actions[0].label, "Open topic");
     assert!(
         sent[0]
             .1
@@ -14280,5 +14287,386 @@ async fn telegram_replacement_restores_from_reopened_database() {
             .unwrap()
             .body
             .contains("after restart")
+    );
+}
+
+#[tokio::test]
+async fn session_topics_open_independently_and_follow_exit_and_resume() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let agent = Arc::new(FakeAgent::new());
+    let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
+    let chat = ConversationRef::new(ChannelKind::Slack, "T:C");
+    for (index, session) in ["thr_a", "thr_b"].into_iter().enumerate() {
+        engine
+            .handle_inbound(InboundEnvelope::text(
+                format!("picker-{index}"),
+                chat.clone(),
+                "owner",
+                "/sessions",
+            ))
+            .await
+            .unwrap();
+        let actions = channel.sent().last().unwrap().1.actions.clone();
+        let id = SessionId::new(session);
+        engine
+            .handle_inbound(InboundEnvelope::action(
+                format!("open-{session}"),
+                chat.clone(),
+                "owner",
+                &actions[index].token,
+            ))
+            .await
+            .unwrap();
+        let root = state.session_topic(&chat, &id).await.unwrap().unwrap();
+        let topic = chat.with_topic_root(&root);
+        assert_eq!(state.current_session(&topic).await.unwrap(), None);
+        engine
+            .handle_inbound(InboundEnvelope::text(
+                format!("prompt-{session}"),
+                topic.clone(),
+                "owner",
+                format!("prompt for {session}"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(state.current_session(&topic).await.unwrap(), Some(id));
+        assert!(
+            agent
+                .calls()
+                .contains(&format!("start:{session}:prompt for {session}"))
+        );
+    }
+    assert_eq!(state.list_bindings().await.unwrap().len(), 2);
+    let root = state
+        .session_topic(&chat, &SessionId::new("thr_a"))
+        .await
+        .unwrap()
+        .unwrap();
+    engine
+        .handle_agent_event(AgentEvent::SessionExited {
+            session_id: "thr_a".into(),
+        })
+        .await
+        .unwrap();
+    assert!(state.topic_exited(&chat, &root).await.unwrap());
+    engine
+        .handle_agent_event(AgentEvent::SessionResumed {
+            session_id: "thr_a".into(),
+        })
+        .await
+        .unwrap();
+    assert!(!state.topic_exited(&chat, &root).await.unwrap());
+}
+
+#[tokio::test]
+async fn new_session_relocates_the_topic_and_drains_queued_input_once() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let agent = Arc::new(FakeAgent::new());
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let engine = Engine::new(agent.clone(), state.clone(), vec![channel]);
+    let parent = ConversationRef::new(ChannelKind::Slack, "T:C");
+    let old = parent.with_topic_root("old");
+    state
+        .save_session_topic(&parent, &SessionId::new("thr_a"), "old")
+        .await
+        .unwrap();
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "create",
+            old.clone(),
+            "owner",
+            "/new",
+        ))
+        .await
+        .unwrap();
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "queued",
+            old.clone(),
+            "owner",
+            "first",
+        ))
+        .await
+        .unwrap();
+    engine
+        .handle_agent_event(AgentEvent::SessionReplaced {
+            session_id: "thr_a".into(),
+            replacement_session_id: "thr_b".into(),
+            client_id: "host".into(),
+        })
+        .await
+        .unwrap();
+    let root = state
+        .session_topic(&parent, &SessionId::new("thr_b"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(root, "old");
+    assert_eq!(state.current_session(&old).await.unwrap(), None);
+    assert_eq!(
+        state
+            .current_session(&parent.with_topic_root(&root))
+            .await
+            .unwrap(),
+        Some(SessionId::new("thr_b"))
+    );
+    assert_eq!(
+        agent
+            .calls()
+            .iter()
+            .filter(|c| c.as_str() == "start:thr_b:first")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn topic_input_from_another_chat_requires_explicit_takeover() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let agent = Arc::new(FakeAgent::new());
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
+    let session = SessionId::new("thr_a");
+    let first = ConversationRef::new(ChannelKind::Slack, "T:C");
+    let second = ConversationRef::new(ChannelKind::Slack, "T:D");
+    for chat in [&first, &second] {
+        state
+            .save_session_topic(chat, &session, "root")
+            .await
+            .unwrap();
+    }
+    let first = first.with_topic_root("root");
+    let second = second.with_topic_root("root");
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "claim",
+            first.clone(),
+            "owner",
+            "/current",
+        ))
+        .await
+        .unwrap();
+    let mut request = user_input_request("transfer", &serde_json::json!([]));
+    request.kind = InteractionKind::CommandApproval;
+    request.session_id = "thr_a".into();
+    request.title = "Approve transfer test".into();
+    request.available_decisions = vec!["accept".into(), "decline".into()];
+    engine
+        .handle_agent_event(AgentEvent::InteractionRequested(request))
+        .await
+        .unwrap();
+    let old_approval = channel.sent().last().unwrap().1.actions[0].token.clone();
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "conflict",
+            second.clone(),
+            "owner",
+            "private prompt",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        state.current_session(&first).await.unwrap(),
+        Some(session.clone())
+    );
+    let button = channel.sent().last().unwrap().1.actions[0].clone();
+    assert_eq!(button.label, "Take control");
+    assert!(
+        !agent
+            .calls()
+            .iter()
+            .any(|call| call.contains("private prompt"))
+    );
+    engine
+        .handle_inbound(InboundEnvelope::action(
+            "take",
+            second.clone(),
+            "owner",
+            button.token,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(state.current_session(&second).await.unwrap(), Some(session));
+    assert_eq!(state.current_session(&first).await.unwrap(), None);
+    assert!(matches!(
+        engine
+            .handle_inbound(InboundEnvelope::action(
+                "old-approval",
+                first,
+                "owner",
+                old_approval
+            ))
+            .await,
+        Err(EngineError::InvalidAction)
+    ));
+    assert!(channel.sent().iter().any(|(chat, view)| chat == &second
+        && view.title.contains("Approve transfer test")
+        && !view.actions.is_empty()));
+}
+
+#[tokio::test]
+async fn background_approval_and_concurrent_pickers_share_one_session_topic() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let engine = Engine::new(
+        Arc::new(FakeAgent::new()),
+        state.clone(),
+        vec![channel.clone()],
+    );
+    let chat = ConversationRef::new(ChannelKind::Slack, "T:C");
+    let mut tokens = Vec::new();
+    for i in 0..2 {
+        engine
+            .handle_inbound(InboundEnvelope::text(
+                format!("picker-{i}"),
+                chat.clone(),
+                "owner",
+                "/sessions",
+            ))
+            .await
+            .unwrap();
+        tokens.push(channel.sent().last().unwrap().1.actions[0].token.clone());
+    }
+    let open = |i: usize| {
+        engine.handle_inbound(InboundEnvelope::action(
+            format!("open-{i}"),
+            chat.clone(),
+            "owner",
+            tokens[i].clone(),
+        ))
+    };
+    let request = InteractionRequest {
+        rpc_id: serde_json::json!("background-approval"),
+        method: "item/commandExecution/requestApproval".into(),
+        session_id: "thr_a".into(),
+        turn_id: "turn-1".into(),
+        item_id: None,
+        kind: InteractionKind::CommandApproval,
+        title: "Run command?".into(),
+        detail: "cargo test".into(),
+        available_decisions: vec!["accept".into(), "decline".into()],
+        payload: serde_json::json!({}),
+        auto_resolution_ms: None,
+    };
+    let (first, second, approval) = tokio::join!(
+        open(0),
+        open(1),
+        engine.handle_agent_event(AgentEvent::InteractionRequested(request))
+    );
+    first.unwrap();
+    second.unwrap();
+    approval.unwrap();
+    let sent = channel.sent();
+    assert_eq!(
+        sent.iter()
+            .filter(|(dest, v)| dest == &chat && v.body.contains("Topic reference:"))
+            .count(),
+        1
+    );
+    let root = state
+        .session_topic(&chat, &SessionId::new("thr_a"))
+        .await
+        .unwrap()
+        .unwrap();
+    let topic = chat.with_topic_root(&root);
+    let review = sent
+        .iter()
+        .filter(|(dest, _)| dest == &topic)
+        .flat_map(|(_, v)| &v.actions)
+        .find(|button| button.label == "Review request")
+        .expect("background approval should offer review inside its topic");
+    assert!(state.current_session(&topic).await.unwrap().is_none());
+    engine
+        .handle_inbound(InboundEnvelope::action(
+            "review",
+            topic.clone(),
+            "owner",
+            review.token.clone(),
+        ))
+        .await
+        .unwrap();
+    assert!(
+        channel.sent().iter().any(|(dest, v)| dest == &topic
+            && v.body.contains("cargo test")
+            && !v.actions.is_empty())
+    );
+}
+
+#[tokio::test]
+async fn restored_slack_thread_is_reused_and_legacy_chat_moves_on_first_output() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let agent = Arc::new(FakeAgent::new());
+    let parent = ConversationRef::new(ChannelKind::Slack, "T:C");
+    let legacy_thread = parent.with_topic_root("123.000001");
+    let a = SessionId::new("thr_a");
+    let b = SessionId::new("thr_b");
+    for (chat, session) in [(&legacy_thread, &a), (&parent, &b)] {
+        state.attach(chat, session).await.unwrap();
+        state.save_conversation_owner(chat, "owner").await.unwrap();
+    }
+    let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
+    engine.restore_bindings_deferred().await.unwrap();
+    assert_eq!(
+        state.session_topic(&parent, &a).await.unwrap().as_deref(),
+        Some("123.000001")
+    );
+    assert!(state.session_topic(&parent, &b).await.unwrap().is_none());
+    for session in [&a, &b] {
+        engine
+            .handle_agent_event(AgentEvent::TurnStarted {
+                session_id: session.to_string(),
+                turn_id: format!("turn-{session}"),
+            })
+            .await
+            .unwrap();
+        engine
+            .handle_agent_event(AgentEvent::AgentMessageDelta {
+                session_id: session.to_string(),
+                turn_id: format!("turn-{session}"),
+                item_id: "answer".into(),
+                delta: format!("Output from {session}"),
+            })
+            .await
+            .unwrap();
+    }
+    let root = state.session_topic(&parent, &b).await.unwrap().unwrap();
+    let b_topic = parent.with_topic_root(&root);
+    assert_ne!(b_topic, legacy_thread);
+    assert_eq!(state.current_session(&parent).await.unwrap(), None);
+    let views = state.list_turn_views().await.unwrap();
+    for (session, topic) in [(&a, &legacy_thread), (&b, &b_topic)] {
+        assert!(
+            views
+                .iter()
+                .any(|v| &v.session_id == session && &v.message.conversation == topic)
+        );
+    }
+    engine
+        .handle_inbound(InboundEnvelope::text("stop-b", b_topic, "owner", "/stop"))
+        .await
+        .unwrap();
+    assert!(agent.calls().contains(&"stop:thr_b:turn-thr_b".to_string()));
+    assert!(
+        !agent
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("stop:thr_a:"))
     );
 }

@@ -124,7 +124,7 @@ impl ConversationRef {
         let valid_parent = match self.channel {
             ChannelKind::Slack => parent.split_once(':').is_some(),
             ChannelKind::Feishu => !parent.contains(':'),
-            _ => false,
+            ChannelKind::Telegram => false,
         };
         (valid_parent && !root.is_empty()).then(|| (Self::new(self.channel, parent), root))
     }

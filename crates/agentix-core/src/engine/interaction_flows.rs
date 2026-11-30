@@ -350,6 +350,52 @@ impl Engine {
             UiAction::TaskBrowse(action) => {
                 tasks.browse_tasks(conversation, owner_id, action).await?;
             }
+            UiAction::ReviewTopic(session) => {
+                if self.sessions.current(conversation).await.as_ref() == Some(&session) {
+                    self.show_queued_questions(conversation, &session).await?;
+                } else {
+                    self.prepare_topic_input(conversation, owner_id).await?;
+                }
+            }
+            UiAction::OpenTopic(session) => {
+                let label = self.session_label(&session).await;
+                let topic = self
+                    .sessions
+                    .ensure_topic(
+                        self.channel(conversation.channel)?.as_ref(),
+                        conversation,
+                        &session,
+                        &label,
+                    )
+                    .await?;
+                if let Err(error) = self
+                    .send_view(
+                        &topic,
+                        &OutboundView::text(label, "Reply here to continue this session."),
+                    )
+                    .await
+                {
+                    if !matches!(
+                        error,
+                        EngineError::Channel(crate::ChannelError::TopicsUnsupported)
+                    ) {
+                        return Err(error);
+                    }
+                    self.send_view(
+                        conversation,
+                        &OutboundView::text(
+                            "Session topics unavailable",
+                            "This chat uses /attach and /detach.",
+                        ),
+                    )
+                    .await?;
+                    self.attach(conversation, owner_id, session).await?;
+                } else if let Ok(Some(link)) = self.channel(topic.channel)?.topic_link(&topic).await
+                {
+                    self.send_view(conversation, &OutboundView::text("Session topic", link))
+                        .await?;
+                }
+            }
             UiAction::Attach(session) => self.attach(conversation, owner_id, session).await?,
             UiAction::AttachFromPicker {
                 session_id,

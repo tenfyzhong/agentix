@@ -38,6 +38,16 @@ pub fn normalize_event(
     bot: &str,
     owners: &[String],
 ) -> Option<InboundEnvelope> {
+    normalize_with_topics(envelope, team, bot, owners, |_| false)
+}
+
+pub(crate) fn normalize_with_topics(
+    envelope: &Value,
+    team: &str,
+    bot: &str,
+    owners: &[String],
+    known: impl Fn(&ConversationRef) -> bool,
+) -> Option<InboundEnvelope> {
     let payload = envelope.get("payload")?;
     if envelope["type"] == "slash_commands" {
         let owner = string(payload, "user_id")?;
@@ -95,7 +105,7 @@ pub fn normalize_event(
             MessageRef::new(conversation, ts),
         ));
     }
-    normalize_message(envelope, team, bot, owners)
+    normalize_message(envelope, team, bot, owners, known)
 }
 
 fn normalize_message(
@@ -103,6 +113,7 @@ fn normalize_message(
     team: &str,
     bot: &str,
     owners: &[String],
+    known: impl Fn(&ConversationRef) -> bool,
 ) -> Option<InboundEnvelope> {
     let payload = envelope.get("payload")?;
     if envelope["type"] != "events_api" || payload["team_id"] != team {
@@ -132,7 +143,8 @@ fn normalize_message(
         && event["previous_message"]["text"]
             .as_str()
             .is_some_and(|text| text.contains(&mention));
-    if !private && !text.contains(&mention) && !previously_mentioned {
+    let conversation = conversation(team, channel, string(message, "thread_ts"));
+    if !private && !text.contains(&mention) && !previously_mentioned && !known(&conversation) {
         return None;
     }
     let text = text.trim_start();
@@ -147,7 +159,6 @@ fn normalize_message(
         return None;
     }
     let ts = string(message, "ts")?;
-    let conversation = conversation(team, channel, string(message, "thread_ts"));
     let original = format!("{team}:{ts}:{channel}");
     if edited {
         let version = timestamp_version(string(&message["edited"], "ts")?)?;

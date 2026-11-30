@@ -64,17 +64,19 @@ Running turn status includes a working duration that advances every five seconds
 
 1. The owner sends `/sessions`.
 2. Agentix lists each running session in a numbered quote block with a title, visual status, and monospace workspace path. Paths inside the current user's Home directory use `~`; internal session IDs are hidden from the picker.
-3. The owner taps a button labeled with the session title or sends `/attach <id>`.
+3. In Slack and Feishu, **Open topic** finds or creates the session's topic in the current chat. An owner's first reply takes control and submits the input. If another chat controls the session, the owner must first select **Take control** and resend the input. Flat chats use **Attach** or `/attach <id>`.
 4. Agentix subscribes upstream, atomically persists the binding, and loads only the latest turn. If it is still running, it becomes the live turn card with a fresh Stop action. `/history` remains the explicit way to load older turns.
 5. If that session was attached elsewhere, the old conversation receives a “session moved” notice.
 
 ### Attached session exits
 
+Starting a session locally makes it available in `/sessions`. A topic is created when someone opens it or when an eligible background notification needs delivery. Confirmed exit updates existing topic roots and preserves their history. Resuming the same session reuses those roots.
+
 When the underlying Codex process exits, Agentix marks any visible running turn as interrupted, removes its stale controls, sends a warning to the attached IM conversation, and temporarily detaches it. The desired binding remains durable. If `codex resume` starts the same session again, Agentix restores the subscription and IM attachment automatically and sends a success notification. Later duplicate exit or resume notifications do not produce duplicate IM messages.
 
 ### Background completion
 
-When a turn finishes outside the currently attached session, Agentix identifies the completed session by title and short ID and offers a one-tap Attach action. A session that is draining after a switch updates its existing turn card; another unbound session creates one notification containing the completed turn's prompt and response for each authenticated conversation known to the running service. Codex subagent sessions do not generate standalone notices; parent sessions and existing attached or draining turn cards continue updating normally. The standalone notices can be disabled with `notifications.background_turns = false`; existing cards still finish in place. Replayed terminal events are deduplicated. Completion in the current session remains part of its normal turn card and does not create a second notification.
+When a turn finishes outside the currently attached session, Agentix identifies the completed session by title and short ID and delivers the result in its topic. Flat chats offer a one-tap Attach action. A session that is draining after a switch updates its existing turn card; another unbound session creates one notification containing the completed turn's prompt and response for each authenticated conversation known to the running service. Codex subagent sessions do not generate standalone notices; parent sessions and existing attached or draining turn cards continue updating normally. The standalone notices can be disabled with `notifications.background_turns = false`; existing cards still finish in place. Replayed terminal events are deduplicated. Completion in the current session remains part of its normal turn card and does not create a second notification.
 
 ### Prompt, queue, and steer
 
@@ -100,7 +102,7 @@ When a turn finishes outside the currently attached session, Agentix identifies 
 
 ### Switch while running
 
-The old session becomes draining and the new session becomes current. Old stream deltas are hidden. Its completion, failure, or urgent interaction is still delivered with a background-session label. A terminal update adds an Attach button before Agentix unsubscribes the old session.
+The old session becomes draining and the new session becomes current. Old stream deltas are hidden. Its completion, failure, or urgent interaction is still delivered with a background-session label. In flat chats, a terminal update adds an Attach button before Agentix unsubscribes the old session.
 
 ## 5. Channel presentation
 

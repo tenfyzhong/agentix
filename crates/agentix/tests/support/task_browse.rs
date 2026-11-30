@@ -4,14 +4,14 @@ use serde_json::{Value, json};
 // Exercise identical navigation through each actual channel's inbound transport and renderer.
 enum Browser {
     Telegram(MockTelegramApi),
-    Feishu(MockFeishuApi),
+    Feishu(MockFeishuApi, Option<String>),
 }
 
 impl Browser {
     async fn requests(&self) -> Vec<String> {
         match self {
             Self::Telegram(api) => api.requests().await.into_iter().map(|r| r.body).collect(),
-            Self::Feishu(api) => api.requests().await.into_iter().map(|r| r.body).collect(),
+            Self::Feishu(api, _) => api.requests().await.into_iter().map(|r| r.body).collect(),
         }
     }
 
@@ -25,13 +25,14 @@ impl Browser {
                 )])
                 .await;
             }
-            Self::Feishu(api) => {
-                api.push_event(feishu_message(
-                    &format!("browse_{sequence}"),
-                    &timestamp(),
-                    text,
-                ))
-                .await;
+            Self::Feishu(api, root) => {
+                let id = format!("browse_{sequence}");
+                let event = if let Some(root) = root {
+                    topic_message(&id, &timestamp(), text, root)
+                } else {
+                    feishu_message(&id, &timestamp(), text)
+                };
+                api.push_event(event).await;
             }
         }
     }
@@ -47,14 +48,14 @@ impl Browser {
                     "data":token
                 }})]).await;
             }
-            Self::Feishu(api) => {
+            Self::Feishu(api, root) => {
                 api.push_event(json!({"schema":"2.0","header":{
                     "event_id":format!("browse_{sequence}"),"event_type":"card.action.trigger",
                     "app_id":"mock-app","tenant_key":"tenant","create_time":timestamp()
                 },"event":{
                     "operator":{"open_id":"ou_owner","user_id":"owner_user","tenant_key":"tenant"},
                     "context":{"open_message_id":"om_mock_message","open_chat_id":"oc_mock_chat"},
-                    "action":{"tag":"button","name":"browse","value":{"token":token}},
+                    "action":{"tag":"button","name":"browse","value":{"token":token,"topic_root":root}},
                     "token":"verification-token","host":"feishu","delivery_type":"push"
                 }}))
                 .await;
@@ -98,7 +99,7 @@ impl Browser {
                 );
                 assert!(body.len() < 4096);
             }
-            Self::Feishu(_) => assert!(body.contains(&format!("**{bold}**")), "{body}"),
+            Self::Feishu(_, _) => assert!(body.contains(&format!("**{bold}**")), "{body}"),
         }
         assert!(!body.contains("taskix:"));
         assert!(!body.contains("```mermaid"));
@@ -125,7 +126,7 @@ fn find_nested(value: &Value, predicate: &impl Fn(&Value) -> Option<String>) -> 
     })
 }
 
-fn button_token(value: &Value, label: &str) -> Option<String> {
+pub(super) fn button_token(value: &Value, label: &str) -> Option<String> {
     find_nested(value, &|v| {
         if v["text"]
             .as_str()
@@ -194,7 +195,7 @@ async fn browse_round_trip(telegram: bool) {
         .await;
     let client = Arc::new(CodexClient::connect(codex.endpoint()).await.unwrap());
     let shutdown = CancellationToken::new();
-    let (browser, stack) = if telegram {
+    let (mut browser, stack) = if telegram {
         let api = MockTelegramApi::start().await;
         let channel = Arc::new(TelegramAdapter::with_bot(
             Bot::new("test-token").set_api_url(api.api_url().parse().unwrap()),
@@ -217,7 +218,7 @@ async fn browse_round_trip(telegram: bool) {
             Some(service.clone()),
         )
         .await;
-        (Browser::Feishu(api), stack)
+        (Browser::Feishu(api, None), stack)
     };
     // Global navigation must work before attachment.
     browser.command(400, "/dashboard").await;
@@ -253,7 +254,12 @@ async fn browse_round_trip(telegram: bool) {
         .follow(410, &board_again, "Dashboard", "Channel tests")
         .await;
 
-    browser.command(411, "/attach thr_tasks").await;
+    if let Browser::Feishu(api, root) = &mut browser {
+        *root = Some(open_feishu_topic(api, &timestamp()).await);
+        browser.command(411, "/current").await;
+    } else {
+        browser.command(411, "/attach thr_tasks").await;
+    }
     let after = browser.requests().await.len();
     browser.command(412, "/board").await;
     let board = browser.view(after, "Channel task").await;

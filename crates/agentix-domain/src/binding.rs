@@ -59,6 +59,10 @@ impl BindingTable {
         let displaced_conversation = self.by_session.remove(&session);
         if let Some(displaced) = &displaced_conversation {
             self.by_conversation.remove(displaced);
+            if displaced.topic_parts().is_some() {
+                let epoch = self.epochs.entry(displaced.clone()).or_default();
+                *epoch = epoch.saturating_add(1);
+            }
         }
 
         self.draining.remove(&session);
