@@ -96,6 +96,82 @@ async fn session_topic_help_lists_secondary_and_project_commands_before_attachme
     }
 }
 
+#[tokio::test]
+async fn feishu_topic_exit_and_resume_only_post_status() {
+    assert_topic_exit_and_resume_only_post_status(ChannelKind::Feishu, "oc_chat").await;
+}
+
+#[tokio::test]
+async fn slack_topic_exit_and_resume_only_post_status() {
+    assert_topic_exit_and_resume_only_post_status(ChannelKind::Slack, "T:C").await;
+}
+
+async fn assert_topic_exit_and_resume_only_post_status(kind: ChannelKind, chat_id: &str) {
+    let state = SqliteState::in_memory().await.unwrap();
+    let parent = ConversationRef::new(kind, chat_id);
+    let topic = parent.with_topic_root("root");
+    let session = SessionId::new("thr_a");
+    state
+        .save_session_topic(&parent, &session, "root")
+        .await
+        .unwrap();
+    state.attach(&topic, &session).await.unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(kind),
+        skip_native_menu_sync: true,
+        ..Default::default()
+    });
+    let engine = Engine::new(
+        Arc::new(FakeAgent::new()),
+        state.clone(),
+        vec![channel.clone()],
+    );
+    assert_eq!(engine.restore_bindings().await.unwrap(), 1);
+    let before = channel.sent().len();
+
+    engine
+        .handle_agent_event(AgentEvent::SessionExited {
+            session_id: "thr_a".into(),
+        })
+        .await
+        .unwrap();
+    assert!(state.topic_exited(&parent, "root").await.unwrap());
+    engine
+        .handle_agent_event(AgentEvent::SessionResumed {
+            session_id: "thr_a".into(),
+        })
+        .await
+        .unwrap();
+    assert!(!state.topic_exited(&parent, "root").await.unwrap());
+    assert_eq!(state.current_session(&topic).await.unwrap(), Some(session));
+
+    let sent = channel.sent();
+    let topic_titles: Vec<_> = sent[before..]
+        .iter()
+        .filter(|(destination, _)| destination == &topic)
+        .map(|(_, view)| view.title.as_str())
+        .collect();
+    assert_eq!(
+        topic_titles,
+        ["Codex session exited", "Codex session resumed"]
+    );
+    assert_eq!(channel.session_commands(), vec![]);
+
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "help",
+            topic.clone(),
+            "owner",
+            "/help",
+        ))
+        .await
+        .unwrap();
+    let sent = channel.sent();
+    let (destination, help) = sent.last().unwrap();
+    assert_eq!(destination, &topic);
+    assert!(help.body.starts_with("**Second-level commands**"));
+}
+
 fn has_command(body: &str, command: &str) -> bool {
     body.lines().any(|line| {
         line.strip_prefix("**/")

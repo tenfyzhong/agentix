@@ -548,8 +548,10 @@ impl Engine {
             .lock()
             .await
             .remove(&conversation);
-        self.update_command_menu_best_effort(&conversation, false)
-            .await;
+        if conversation.topic_parts().is_none() {
+            self.update_command_menu_best_effort(&conversation, false)
+                .await;
+        }
         Ok(())
     }
 
@@ -641,8 +643,10 @@ impl Engine {
         {
             tracing::warn!(%error, ?conversation, "failed to notify a resumed session");
         }
-        self.update_command_menu_best_effort(&conversation, true)
-            .await;
+        if conversation.topic_parts().is_none() {
+            self.update_command_menu_best_effort(&conversation, true)
+                .await;
+        }
         Ok(())
     }
 

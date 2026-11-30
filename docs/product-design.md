@@ -72,7 +72,7 @@ Running turn status includes a working duration that advances every five seconds
 
 Starting a session locally makes it available in `/sessions`. **Create topic** and background delivery use the same topic for a session in the current chat. Confirmed exit updates existing topic roots and preserves their history. Resuming the same session reuses those roots.
 
-When the underlying Codex process exits, Agentix marks any visible running turn as interrupted, removes its stale controls, sends a warning to the attached IM conversation, and temporarily detaches it. The desired binding remains durable. If `codex resume` starts the same session again, Agentix restores the subscription and IM attachment automatically and sends a success notification. Later duplicate exit or resume notifications do not produce duplicate IM messages.
+When the underlying Codex process exits, Agentix marks any visible running turn as interrupted, removes its stale controls, sends a warning to the attached IM conversation, and temporarily detaches it. The desired binding remains durable. If `codex resume` starts the same session again, Agentix restores the subscription and IM attachment automatically and sends a success notification. In Feishu and Slack session topics, each transition posts only its status notification. Users can request the topic command list with `/help`. Later duplicate exit or resume notifications do not produce duplicate IM messages.
 
 ### Background completion
 
