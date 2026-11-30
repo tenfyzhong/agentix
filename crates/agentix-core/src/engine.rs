@@ -56,6 +56,7 @@ use task_board::{
 
 use coordinator::{InteractionCoordinator, MultiplexerController, TurnCoordinator};
 
+use crate::command::supports_session_inspection_commands;
 use crate::{
     ActionButton, ActionScope, ActionStyle, AgentAdapter, AgentCommand, AgentError, AgentEvent,
     AttachOutcome, ChannelAdapter, ChannelError, ChannelKind, ConversationRef, DeliveryClass,
@@ -603,7 +604,14 @@ impl Engine {
         text: &str,
         event_id: &str,
     ) -> Result<(), EngineError> {
-        if !text.trim_start().starts_with('/')
+        let is_command = text.trim_start().starts_with('/');
+        let parsed_command = is_command.then(|| parse_input(text));
+        if let Some(Ok(ParsedInput::Command(command))) = &parsed_command
+            && let Some(reason) = self.unavailable_command(conversation, command).await?
+        {
+            return self.show_invalid_command(conversation, reason).await;
+        }
+        if !is_command
             && let Some(pending) = self
                 .tasks
                 .take_owned_issue_input(conversation, owner_id)
@@ -621,7 +629,6 @@ impl Engine {
         {
             return Ok(());
         }
-        let is_command = text.trim_start().starts_with('/');
         if !is_command
             && self
                 .enqueue_switch_prompt(conversation, event_id, text)
@@ -661,7 +668,7 @@ impl Engine {
                 .answer_input(conversation, owner_id, &interaction, text)
                 .await;
         }
-        let input = match parse_input(text) {
+        let input = match parsed_command.unwrap_or_else(|| parse_input(text)) {
             Ok(input) => input,
             Err(error) => {
                 return self
@@ -676,8 +683,6 @@ impl Engine {
                     | ParsedInput::Command(
                         AgentCommand::Session(_)
                             | AgentCommand::Stop
-                            | AgentCommand::Last
-                            | AgentCommand::Current
                             | AgentCommand::HistoryRecent
                             | AgentCommand::HistoryOlder
                             | AgentCommand::HistoryNewer
@@ -696,6 +701,32 @@ impl Engine {
                 self.handle_command(conversation, owner_id, command, event_id)
                     .await
             }
+        }
+    }
+
+    async fn unavailable_command(
+        &self,
+        conversation: &ConversationRef,
+        command: &AgentCommand,
+    ) -> Result<Option<&'static str>, EngineError> {
+        match command {
+            AgentCommand::Current | AgentCommand::Last
+                if !supports_session_inspection_commands(conversation.channel) =>
+            {
+                Ok(Some("This command is unavailable in this chat."))
+            }
+            AgentCommand::Sessions | AgentCommand::SessionsBackend(_)
+                if self.topic_mode(conversation)
+                    && conversation.topic_parts().is_some()
+                    && self
+                        .sessions
+                        .session_for_command_context(conversation, true)
+                        .await?
+                        .is_some() =>
+            {
+                Ok(Some("Use /sessions in the main chat to browse sessions."))
+            }
+            _ => Ok(None),
         }
     }
 
@@ -789,7 +820,7 @@ impl Engine {
             AgentCommand::Attach(_) | AgentCommand::Detach if self.topic_mode(conversation) => {
                 self.show_invalid_command(
                     conversation,
-                    "Open a session with /sessions and reply inside its topic.",
+                    "Use /sessions in the main chat and reply inside the session topic.",
                 )
                 .await?;
             }

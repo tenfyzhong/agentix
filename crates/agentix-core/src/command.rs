@@ -1,6 +1,10 @@
 use thiserror::Error;
 
-use crate::{GoalCommand, SessionCommand};
+use crate::{ChannelKind, GoalCommand, SessionCommand};
+
+pub(crate) const fn supports_session_inspection_commands(channel: ChannelKind) -> bool {
+    matches!(channel, ChannelKind::Telegram)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentCommand {

@@ -257,6 +257,21 @@ impl SessionService {
             .cloned()
     }
 
+    pub(super) async fn session_for_command_context(
+        &self,
+        conversation: &ConversationRef,
+        topic_mode: bool,
+    ) -> Result<Option<SessionId>, EngineError> {
+        let current = self.current(conversation).await;
+        if current.is_none()
+            && topic_mode
+            && let Some((parent, root)) = conversation.topic_parts()
+        {
+            return Ok(self.state.topic_session(&parent, root).await?);
+        }
+        Ok(current)
+    }
+
     pub(super) async fn bound_conversation(&self, session: &SessionId) -> Option<ConversationRef> {
         self.bindings
             .lock()

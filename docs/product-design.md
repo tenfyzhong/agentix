@@ -62,7 +62,7 @@ Running turn status includes a working duration that advances every five seconds
 
 ### Discover and attach
 
-1. The owner sends `/sessions`.
+1. The owner sends `/sessions` to discover running sessions. In Slack and Feishu, this command is available in the parent chat.
 2. Agentix lists each running session in a numbered quote block with a title, visual status, and monospace workspace path. Paths inside the current user's Home directory use `~`; internal session IDs are hidden from the picker.
 3. In Slack and Feishu, a session without a topic in the current chat shows **Create topic**. Creation sends a root card and updates that session's button in place to **Open topic**. The client uses **Open topic** to navigate directly to the existing topic from the picker. An owner's first reply takes control and submits the input. If another chat controls the session, the owner must first select **Take control** and resend the input. Flat chats use **Attach** or `/attach <id>`.
 4. Agentix subscribes upstream, atomically persists the binding, and loads only the latest turn. If it is still running, it becomes the live turn card with a fresh Stop action. `/history` remains the explicit way to load older turns.
@@ -84,13 +84,13 @@ When a turn finishes outside the currently attached session, Agentix delivers th
 
 - If the selected session is idle, ordinary text starts a new turn.
 - A Telegram or Feishu reply prefixes the new prompt with the earlier visible message content. Telegram prefers a manually selected quote over the full replied-to text or caption; Feishu resolves the parent message through OpenAPI. Only that earlier content is blockquoted, the new input stays ordinary prompt text, and slash commands do not include reply context.
-- Inside a session topic, `/help` lists session commands and enabled Project commands. It uses the topic's session even before the first reply takes control.
+- Inside a session topic, `/help` lists session commands and enabled Project commands. It uses the topic's session even before the first reply takes control. Telegram provides `/current` for checking the attached session and `/last` for resending its latest turn.
 - Unknown or malformed slash commands produce an IM warning containing the parsing error and the same command list as `/help`. They are treated as handled input rather than retryable engine failures.
 - If a Codex session has an active turn, ordinary text is persisted in its app-server FIFO queue as a separate follow-up turn. Agentix immediately returns the queue position, and `/queue` reads the current ordered queue.
 - The Codex CLI Tab queue is independent from the app-server queue. Neither side synchronizes or deduplicates the other. When both contain pending input, they may both submit after the active turn ends, producing back-to-back turns with no shared ordering guarantee; users should not operate both queues concurrently for one session.
 - Backends without persistent queue support continue to send ordinary text through their steering operation while a turn is active.
 - Codex automatically starts the next queued message after a completed or failed turn. Interrupting a turn leaves its queue paused until Codex resumes it.
-- During streaming, the turn card is updated at most once every five seconds on Telegram and once per second on Feishu, and once every two seconds on Slack. Completion bypasses that refresh interval. Telegram chats, Feishu topics, and Slack threads complete a live turn by updating its existing card, including retries. Turn cards inside a session topic use the session title, falling back to its preview or short ID. In flat conversations, Feishu and Slack send the full response in a fresh card at the bottom of the conversation, like `/last`, after a bounded best-effort final update of the streaming card. Repeated completion events and late content updates reuse the final card. Telegram outbound pacing and cooldowns still apply.
+- During streaming, the turn card is updated at most once every five seconds on Telegram and once per second on Feishu, and once every two seconds on Slack. Completion bypasses that refresh interval. Telegram chats, Feishu topics, and Slack threads complete a live turn by updating its existing card, including retries. Turn cards inside a session topic use the session title, falling back to its preview or short ID. In flat conversations, Feishu and Slack send the full response in a fresh card at the bottom of the conversation after a bounded best-effort final update of the streaming card. Repeated completion events and late content updates reuse the final card. Telegram outbound pacing and cooldowns still apply.
 
 ### Approval and input
 

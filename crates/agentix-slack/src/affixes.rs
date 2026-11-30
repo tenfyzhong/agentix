@@ -28,6 +28,7 @@ impl CommandAffixes {
     }
 
     pub fn encode(&self, name: &str) -> Result<String, ChannelError> {
+        // Slack reserves these built-in names.
         let command = if self.is_default() && matches!(name, "rename" | "status") {
             format!("/agentix-{name}")
         } else {
@@ -71,31 +72,6 @@ impl CommandAffixes {
         remote: &Value,
         commands: &[ChannelCommand],
     ) -> Result<Value, ChannelError> {
-        if self.is_default() {
-            return crate::manifest::merge_command_manifest(remote, commands);
-        }
-        let mut source = remote.clone();
-        if let Some(slash) = source["features"]["slash_commands"].as_array_mut() {
-            slash.retain(|entry| {
-                !entry["command"]
-                    .as_str()
-                    .and_then(|name| self.decode(name))
-                    .is_some_and(|name| {
-                        matches!(name, "agentix" | "claim" | "attach" | "detach")
-                            || commands.iter().any(|c| c.name == name)
-                    })
-            });
-        }
-        let mut merged = crate::manifest::merge_command_manifest(&source, commands)?;
-        let slash = merged["features"]["slash_commands"]
-            .as_array_mut()
-            .expect("validated manifest");
-        // The canonical merger appends the entrypoint followed by the catalog.
-        let generated = slash.len() - commands.len() - 1;
-        slash[generated]["command"] = json!(self.encode("agentix")?);
-        for (entry, command) in slash[generated + 1..].iter_mut().zip(commands) {
-            entry["command"] = json!(self.encode(&command.name)?);
-        }
-        Ok(merged)
+        crate::manifest::merge_with_affixes(remote, commands, self)
     }
 }

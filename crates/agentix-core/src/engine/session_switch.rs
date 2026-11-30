@@ -349,7 +349,7 @@ impl Engine {
                 notice.push_str(&format!("\n\n{link}"));
             } else {
                 notice.push_str(&format!(
-                    " Open /sessions and select {}.",
+                    " Use /sessions in the main chat and select {}.",
                     self.session_label(target).await
                 ));
             }

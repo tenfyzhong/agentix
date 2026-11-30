@@ -9926,102 +9926,95 @@ fn last_turn_delta(delta: &str) -> AgentEvent {
 
 #[tokio::test]
 async fn last_reposts_live_card_with_process_content_and_moves_stop_and_updates() {
-    for kind in [
-        ChannelKind::Telegram,
-        ChannelKind::Feishu,
-        ChannelKind::Slack,
-    ] {
-        let agent = Arc::new(FakeAgent::with_history(vec![last_turn_fixture(
-            TurnStatus::InProgress,
-        )]));
-        let channel = Arc::new(FakeChannel {
-            channel_kind: Some(kind),
-            streaming_interval: Some(std::time::Duration::ZERO),
-            ..FakeChannel::default()
-        });
-        let engine = Engine::new(
-            agent.clone(),
-            SqliteState::in_memory().await.unwrap(),
-            vec![channel.clone()],
-        )
-        .with_output(agentix_core::OutputConfig {
-            show_reasoning: true,
-            show_tool_calls: true,
-        });
-        let chat = ConversationRef::new(kind, "chat-last");
+    let agent = Arc::new(FakeAgent::with_history(vec![last_turn_fixture(
+        TurnStatus::InProgress,
+    )]));
+    let channel = Arc::new(FakeChannel {
+        streaming_interval: Some(std::time::Duration::ZERO),
+        ..FakeChannel::default()
+    });
+    let engine = Engine::new(
+        agent.clone(),
+        SqliteState::in_memory().await.unwrap(),
+        vec![channel.clone()],
+    )
+    .with_output(agentix_core::OutputConfig {
+        show_reasoning: true,
+        show_tool_calls: true,
+    });
+    let chat = ConversationRef::new(ChannelKind::Telegram, "chat-last");
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "attach-last",
+            chat.clone(),
+            "owner",
+            "/attach thr_a",
+        ))
+        .await
+        .unwrap();
+    engine
+        .handle_agent_event(last_turn_delta("Unsaved live output"))
+        .await
+        .unwrap();
+    let original = channel.sent().last().unwrap().1.clone();
+    let old_message = visible_stop_messages(&channel)[0].clone();
+    let old_token = original.actions[0].token.clone();
+    let count = channel.messages.lock().unwrap().len();
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "last-live",
+            chat.clone(),
+            "owner",
+            "/last",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(channel.messages.lock().unwrap().len(), count + 1);
+    let repost = channel.sent().last().unwrap().1.clone();
+    assert!(original.body.contains("Trace the first failure"));
+    assert!(original.body.contains("cargo check"));
+    assert_eq!(repost.body, original.body);
+    assert_eq!(repost.sections, original.sections);
+    assert_eq!(repost.status, original.status);
+    assert_eq!(repost.actions.len(), 1);
+    assert_eq!(repost.actions[0].label, "Stop");
+    assert_ne!(repost.actions[0].token, old_token);
+    let new_message = visible_stop_messages(&channel);
+    assert_eq!(new_message.len(), 1);
+    assert_ne!(new_message[0], old_message);
+    assert!(
         engine
-            .handle_inbound(InboundEnvelope::text(
-                "attach-last",
+            .handle_inbound(InboundEnvelope::action(
+                "stale-last-stop",
                 chat.clone(),
                 "owner",
-                "/attach thr_a",
+                old_token
             ))
             .await
-            .unwrap();
-        engine
-            .handle_agent_event(last_turn_delta("Unsaved live output"))
-            .await
-            .unwrap();
-        let original = channel.sent().last().unwrap().1.clone();
-        let old_message = visible_stop_messages(&channel)[0].clone();
-        let old_token = original.actions[0].token.clone();
-        let count = channel.messages.lock().unwrap().len();
-        engine
-            .handle_inbound(InboundEnvelope::text(
-                "last-live",
-                chat.clone(),
-                "owner",
-                "/last",
-            ))
-            .await
-            .unwrap();
-        assert_eq!(channel.messages.lock().unwrap().len(), count + 1);
-        let repost = channel.sent().last().unwrap().1.clone();
-        assert!(original.body.contains("Trace the first failure"));
-        assert!(original.body.contains("cargo check"));
-        assert_eq!(repost.body, original.body);
-        assert_eq!(repost.sections, original.sections);
-        assert_eq!(repost.status, original.status);
-        assert_eq!(repost.actions.len(), 1);
-        assert_eq!(repost.actions[0].label, "Stop");
-        assert_ne!(repost.actions[0].token, old_token);
-        let new_message = visible_stop_messages(&channel);
-        assert_eq!(new_message.len(), 1);
-        assert_ne!(new_message[0], old_message);
-        assert!(
-            engine
-                .handle_inbound(InboundEnvelope::action(
-                    "stale-last-stop",
-                    chat.clone(),
-                    "owner",
-                    old_token
-                ))
-                .await
-                .is_err()
-        );
-        engine
-            .handle_agent_event(last_turn_delta(" continues"))
-            .await
-            .unwrap();
-        assert_eq!(channel.updated().last().unwrap().0, new_message[0]);
-        let token = channel.updated().last().unwrap().1.actions[0].token.clone();
-        engine
-            .handle_inbound(InboundEnvelope::action("last-stop", chat, "owner", token))
-            .await
-            .unwrap();
-        assert!(agent.calls().contains(&"stop:thr_a:turn_last".to_string()));
-        engine
-            .handle_agent_event(AgentEvent::TurnCompleted {
-                session_id: "thr_a".into(),
-                turn_id: "turn_last".into(),
-                status: TurnStatus::Completed,
-                error: None,
-            })
-            .await
-            .unwrap();
-        assert_eq!(channel.updated().last().unwrap().0, new_message[0]);
-        assert!(visible_stop_messages(&channel).is_empty());
-    }
+            .is_err()
+    );
+    engine
+        .handle_agent_event(last_turn_delta(" continues"))
+        .await
+        .unwrap();
+    assert_eq!(channel.updated().last().unwrap().0, new_message[0]);
+    let token = channel.updated().last().unwrap().1.actions[0].token.clone();
+    engine
+        .handle_inbound(InboundEnvelope::action("last-stop", chat, "owner", token))
+        .await
+        .unwrap();
+    assert!(agent.calls().contains(&"stop:thr_a:turn_last".to_string()));
+    engine
+        .handle_agent_event(AgentEvent::TurnCompleted {
+            session_id: "thr_a".into(),
+            turn_id: "turn_last".into(),
+            status: TurnStatus::Completed,
+            error: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(channel.updated().last().unwrap().0, new_message[0]);
+    assert!(visible_stop_messages(&channel).is_empty());
 }
 
 #[tokio::test]
@@ -15079,7 +15072,7 @@ async fn topic_input_from_another_chat_requires_explicit_takeover() {
             "claim",
             first.clone(),
             "owner",
-            "/current",
+            "/history",
         ))
         .await
         .unwrap();
@@ -15329,7 +15322,7 @@ async fn session_topic_completes_and_replays_on_the_original_named_card() {
                 "claim",
                 topic.clone(),
                 "owner",
-                "/current",
+                "/history",
             ))
             .await
             .unwrap();

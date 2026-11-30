@@ -1,4 +1,5 @@
 //! Merge Agentix commands and their required scope into a server manifest.
+use crate::CommandAffixes;
 use agentix_domain::{ChannelCommand, ChannelError};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -21,6 +22,18 @@ pub fn merge_command_manifest(
     remote: &Value,
     commands: &[ChannelCommand],
 ) -> Result<Value, ChannelError> {
+    merge_with_affixes(remote, commands, &CommandAffixes::default())
+}
+
+fn retired_command(name: &str) -> bool {
+    matches!(name, "attach" | "detach" | "current" | "last")
+}
+
+pub(crate) fn merge_with_affixes(
+    remote: &Value,
+    commands: &[ChannelCommand],
+    affixes: &CommandAffixes,
+) -> Result<Value, ChannelError> {
     if !remote.is_object() || remote["settings"]["socket_mode_enabled"] != true {
         return Err(invalid());
     }
@@ -38,34 +51,31 @@ pub fn merge_command_manifest(
     if slash.iter().any(|c| c["command"].as_str().is_none()) {
         return Err(invalid());
     }
+    let managed = |name: &str| {
+        retired_command(name)
+            || matches!(name, "agentix" | "claim")
+            || commands.iter().any(|command| command.name == name)
+    };
     slash.retain(|c| {
         c["command"].as_str().is_some_and(|name| {
-            !matches!(name, "/attach" | "/detach")
-                && name != "/claim"
-                && name != "/agentix"
-                && !name.starts_with("/agentix-")
-                && !commands
-                    .iter()
-                    .any(|command| name.strip_prefix('/') == Some(command.name.as_str()))
+            !name.starts_with("/agentix-")
+                && !name.strip_prefix('/').is_some_and(managed)
+                && !affixes.decode(name).is_some_and(managed)
         })
     });
-    slash.push(json!({"command":"/agentix","description":"Send a command or prompt to Agentix","usage_hint":"/sessions or your prompt","should_escape":false}));
+    slash.push(json!({"command":affixes.encode("agentix")?,"description":"Send a command or prompt to Agentix","usage_hint":"/sessions or your prompt","should_escape":false}));
     let mut names = HashSet::new();
-    for command in commands {
-        if !valid_name(&command.name)
-            || command.description.is_empty()
+    for command in commands
+        .iter()
+        .filter(|command| !retired_command(&command.name))
+    {
+        if command.description.is_empty()
             || command.description.chars().count() > 100
             || !names.insert(&command.name)
         {
             return Err(invalid());
         }
-        // Slack rejects these built-in names during manifest validation.
-        let prefix = if matches!(command.name.as_str(), "rename" | "status") {
-            "/agentix-"
-        } else {
-            "/"
-        };
-        slash.push(json!({"command":format!("{prefix}{}",command.name),"description":command.description,"should_escape":false}));
+        slash.push(json!({"command":affixes.encode(&command.name)?,"description":command.description,"should_escape":false}));
     }
     if slash.len() > 100 {
         return Err(invalid());

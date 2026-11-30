@@ -1304,7 +1304,6 @@ fn build_channels(
             if let Some(app_id) = &slack.app_id {
                 let mut commands =
                     agentix_core::command_menu_for(true, config.multiplexer.resolved_kind).commands;
-                commands.retain(|command| !matches!(command.name.as_str(), "attach" | "detach"));
                 if config.enabled_task_board().is_some() {
                     commands.extend(
                         [

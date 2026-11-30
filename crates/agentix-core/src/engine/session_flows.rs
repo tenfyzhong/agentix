@@ -101,13 +101,12 @@ impl Engine {
         conversation: &ConversationRef,
     ) -> Result<String, EngineError> {
         let topic_mode = self.topic_mode(conversation);
-        let topic = conversation.topic_parts().filter(|_| topic_mode);
-        let session = self.sessions.current(conversation).await;
-        let session = match (&topic, session) {
-            (Some((parent, root)), None) => self.state.topic_session(parent, root).await?,
-            (_, session) => session,
-        };
-        let in_session_topic = topic.is_some() && session.is_some();
+        let session = self
+            .sessions
+            .session_for_command_context(conversation, topic_mode)
+            .await?;
+        let in_session_topic =
+            topic_mode && conversation.topic_parts().is_some() && session.is_some();
         let read_only = if let Some(session) = &session {
             !self.agent.session_access(session).await.can_write()
         } else {
@@ -163,15 +162,19 @@ impl Engine {
             ]);
         }
         if session.is_some() {
+            if super::supports_session_inspection_commands(conversation.channel) {
+                secondary_commands.extend([
+                    (
+                        "/current",
+                        "Show the session attached to this conversation.",
+                    ),
+                    (
+                        "/last",
+                        "Show the latest turn again, including its live controls.",
+                    ),
+                ]);
+            }
             secondary_commands.extend([
-                (
-                    "/current",
-                    "Show the session attached to this conversation.",
-                ),
-                (
-                    "/last",
-                    "Show the latest turn again, including its live controls.",
-                ),
                 (
                     "/history [recent|older|newer]",
                     "Browse the attached session history.",
@@ -648,7 +651,7 @@ impl Engine {
                 sections: Vec::new(),
                 title: format!("{} · Attach failed", self.agent.display_name()),
                 subtitle: Some(session.to_string()),
-                body: format!("{error}\n\nRetry below or use /sessions to choose another session."),
+                body: format!("{error}\n\nRetry below or use /sessions in the main chat to choose another session."),
                 status: ViewStatus::Error,
                 actions: vec![retry],
             },

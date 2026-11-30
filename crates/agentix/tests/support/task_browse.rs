@@ -256,7 +256,7 @@ async fn browse_round_trip(telegram: bool) {
 
     if let Browser::Feishu(api, root) = &mut browser {
         *root = Some(open_feishu_topic(api, &timestamp()).await);
-        browser.command(411, "/current").await;
+        browser.command(411, "/status").await;
     } else {
         browser.command(411, "/attach thr_tasks").await;
     }

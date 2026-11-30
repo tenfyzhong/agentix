@@ -97,6 +97,73 @@ async fn feishu_server_presence_scenario() {
 }
 
 #[test]
+fn feishu_limits_session_discovery_to_the_parent_chat_and_hides_flat_chat_commands() {
+    with_feishu_sdk_stack(feishu_command_scope_scenario());
+}
+
+async fn feishu_command_scope_scenario() {
+    let codex = MockCodexAppServer::start();
+    codex
+        .add_thread(MockThread::new("thr_commands", "Command scope", "/work"))
+        .await;
+    let api = MockFeishuApi::start().await;
+    let client = Arc::new(CodexClient::connect(codex.endpoint()).await.unwrap());
+    let timestamp = now();
+    let shutdown = CancellationToken::new();
+    let stack = run_stack(client, adapter(&api), shutdown.clone()).await;
+    let root = open_feishu_topic(&api, &timestamp).await;
+
+    for (index, (command, in_topic)) in [
+        ("/sessions", true),
+        ("/sessions codex", true),
+        ("/current", true),
+        ("/last", true),
+        ("/current", false),
+        ("/last", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let offset = api.requests().await.len();
+        let id = format!("command-scope-{index}");
+        let event = if in_topic {
+            topic_message(&id, &timestamp, command, &root)
+        } else {
+            feishu_message(&id, &timestamp, command)
+        };
+        api.push_event(event).await;
+        let response = wait_for_value(|| async {
+            api.requests()
+                .await
+                .into_iter()
+                .skip(offset)
+                .find(|request| {
+                    request.method == "POST"
+                        && request.target.starts_with("/open-apis/im/v1/messages")
+                })
+        })
+        .await;
+        assert_eq!(
+            card(&response)["header"]["title"]["content"],
+            "Invalid command",
+            "{command} in_topic={in_topic}"
+        );
+        if in_topic {
+            assert_eq!(
+                response.target,
+                format!("/open-apis/im/v1/messages/{root}/reply")
+            );
+            assert_eq!(payload(&response)["reply_in_thread"], true);
+        } else {
+            assert_eq!(payload(&response)["receive_id"], "oc_mock_chat");
+        }
+    }
+
+    shutdown.cancel();
+    join_stack(stack).await;
+}
+
+#[test]
 fn feishu_replaces_the_topic_root_title_after_codex_metadata_arrives() {
     with_feishu_sdk_stack(feishu_delayed_title_scenario());
 }
@@ -124,9 +191,9 @@ async fn feishu_delayed_title_scenario() {
     codex
         .add_thread(MockThread::new("thr_late", "Late session title", "/work"))
         .await;
-    let mut current = topic_message("title-metadata", &timestamp, "/current", &root);
-    current["event"]["message"]["chat_type"] = "group".into();
-    api.push_event(current).await;
+    let mut status = topic_message("title-metadata", &timestamp, "/status", &root);
+    status["event"]["message"]["chat_type"] = "group".into();
+    api.push_event(status).await;
     let root_target = format!("/open-apis/im/v1/messages/{root}");
     let is_root_title_update = |request: &feishu_support::CapturedRequest| {
         request.method == "PATCH"

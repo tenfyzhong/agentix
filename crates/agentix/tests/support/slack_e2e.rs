@@ -122,6 +122,7 @@ async fn slack_round_trip(chat: &str) {
         .unwrap();
     let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
     let root = open_topic(chat, &mut socket, &mut server, &messages).await;
+    assert_scoped_commands(chat, &root, &mut socket, &mut server).await;
     let mut input = message(chat, "2", "run the integration");
     input["payload"]["event"]["thread_ts"] = root.clone();
     deliver(&mut socket, input).await;
@@ -164,6 +165,48 @@ async fn slack_round_trip(chat: &str) {
     assert_eq!(response.authorization, "Bearer bot-token");
     shutdown.cancel();
     join_stack(tasks).await;
+}
+
+async fn assert_scoped_commands(
+    chat: &str,
+    root: &Value,
+    socket: &mut WebSocketStream<TcpStream>,
+    server: &mut slack_support::Server,
+) {
+    for (index, (command, in_topic)) in [
+        ("/sessions", true),
+        ("/sessions codex", true),
+        ("/current", true),
+        ("/last", true),
+        ("/current", false),
+        ("/last", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = if in_topic {
+            command.to_owned()
+        } else {
+            format!("<@BOT> {command}")
+        };
+        let mut input = message(chat, &(index + 10).to_string(), &text);
+        if in_topic {
+            input["payload"]["event"]["thread_ts"] = root.clone();
+        }
+        deliver(socket, input).await;
+        let response =
+            next_request(server, |request| request.path == "/api/chat.postMessage").await;
+        assert!(
+            response.body.to_string().contains("Invalid command"),
+            "{command} in_topic={in_topic}: {}",
+            response.body
+        );
+        assert_eq!(
+            response.body.get("thread_ts"),
+            in_topic.then_some(root),
+            "{command} in_topic={in_topic}"
+        );
+    }
 }
 
 fn permalink_response(path: &str) -> Value {
