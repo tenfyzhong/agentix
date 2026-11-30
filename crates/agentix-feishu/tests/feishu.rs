@@ -46,6 +46,7 @@ async fn issue_controls_send_opaque_tokens_through_the_feishu_adapter() {
     .enumerate()
     {
         view.actions.push(ActionButton {
+            url: None,
             label: (*label).into(),
             token: format!("issue-token-{n}"),
             style: if *label == "Cancel" {
@@ -122,6 +123,7 @@ fn card_uses_v2_shared_schema_and_opaque_callback_tokens() {
         body: "Compiling the workspace".into(),
         status: ViewStatus::Running,
         actions: vec![ActionButton {
+            url: None,
             disabled: false,
             label: "Stop".into(),
             token: "opaque-token".into(),
@@ -174,6 +176,7 @@ async fn feishu_send_and_update_use_the_mock_openapi() {
         body: "Allow **cargo test**?".into(),
         status: ViewStatus::Waiting,
         actions: vec![ActionButton {
+            url: None,
             disabled: false,
             label: "Allow once".into(),
             token: "opaque-token".into(),
@@ -543,6 +546,7 @@ async fn feishu_invalid_tenant_token_refreshes_all_outbound_mutations() {
     let actionable = OutboundView {
         status: ViewStatus::Waiting,
         actions: vec![ActionButton {
+            url: None,
             disabled: false,
             label: "Allow".into(),
             token: "allow-token".into(),
@@ -1259,6 +1263,7 @@ fn background_turn_cards_use_supported_background_style_and_keep_actions() {
         body: "**👤 You**\n\n> Run checks\n\n**🤖 Codex**\n\n> All checks passed".into(),
         status: serde_json::from_str("\"background\"").unwrap(),
         actions: vec![ActionButton {
+            url: None,
             disabled: false,
             label: "Attach".into(),
             token: "attach-token".into(),
@@ -1560,6 +1565,7 @@ fn process_view() -> OutboundView {
         },
     ];
     view.actions.push(ActionButton {
+        url: None,
         disabled: false,
         label: "Cancel".into(),
         token: "cancel-token".into(),
@@ -1807,6 +1813,7 @@ fn session_section_buttons_follow_their_descriptions() {
     .unwrap();
     for token in ["attach-a", "attach-c", "refresh"] {
         view.actions.push(ActionButton {
+            url: None,
             disabled: false,
             label: token.into(),
             token: token.into(),
@@ -1842,12 +1849,14 @@ async fn session_section_buttons_remain_inline_when_disabled() {
     ]))
     .unwrap();
     view.actions.push(ActionButton {
+        url: None,
         disabled: false,
         label: "Attach".into(),
         token: "attach-a".into(),
         style: ActionStyle::Default,
     });
     view.actions.push(ActionButton {
+        url: None,
         disabled: true,
         label: "Attached".into(),
         token: "current".into(),
@@ -2012,6 +2021,7 @@ fn task_board_sections_keep_each_button_next_to_its_description_and_style_footer
         ("CANCELLED", "cancelled", ActionStyle::Danger),
     ] {
         view.actions.push(ActionButton {
+            url: None,
             disabled: false,
             label: label.into(),
             token: token.into(),
@@ -2056,4 +2066,50 @@ async fn topic_cards_reply_to_the_root() {
         == "/open-apis/im/v1/messages/om_root/reply"
         && serde_json::from_str::<serde_json::Value>(&req.body).unwrap()["reply_in_thread"]
             == true));
+}
+
+#[test]
+fn topic_navigation_uses_a_native_feishu_url_button() {
+    let url =
+        "https://applink.feishu.cn/client/thread/open?openchatid=oc_chat&openthreadid=omt_topic";
+    let view: OutboundView = serde_json::from_value(serde_json::json!({
+        "title":"Sessions", "body":"Choose a session.", "status":"info",
+        "actions":[{"label":"Open topic","token":"topic","style":"primary","url":url}],
+        "sections":[{"title":"Session","body":"Active","collapsible":false,"action_tokens":["topic"]}]
+    }))
+    .unwrap();
+    let card = render_card(&view).unwrap().card().to_json().into_value();
+    let button = &card["body"]["elements"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        button["behaviors"],
+        serde_json::json!([{"type":"open_url","default_url":url}])
+    );
+}
+
+#[tokio::test]
+async fn topic_applink_uses_thread_metadata_when_available_and_root_before_first_reply() {
+    let server = support::MockFeishuApi::start().await;
+    let client = larksuite_oapi_sdk_rs::LarkClient::builder("mock-app", "mock-secret")
+        .base_url(server.base_url())
+        .build()
+        .unwrap();
+    let channel = FeishuAdapter::with_client(client, ["ou_owner"]);
+    for (root, metadata, expected) in [
+        (
+            "om_root",
+            serde_json::json!({"thread_id":"omt_topic"}),
+            "omt_topic",
+        ),
+        ("om_new", serde_json::json!({}), "om_new"),
+    ] {
+        server.set_message(root, metadata).await;
+        let topic = ConversationRef::new(ChannelKind::Feishu, format!("oc_chat:{root}"));
+        let link = channel.topic_link(&topic).await.unwrap().unwrap();
+        assert_eq!(
+            link,
+            format!(
+                "https://applink.feishu.cn/client/thread/open?openthreadid={expected}&openchatid=oc_chat&open_thread_id={expected}&open_chat_id=oc_chat&thread_position=-1"
+            )
+        );
+    }
 }

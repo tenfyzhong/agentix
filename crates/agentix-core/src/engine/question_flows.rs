@@ -66,6 +66,7 @@ impl Engine {
                     )
                     .await;
                 crate::ActionButton {
+                    url: None,
                     token,
                     label: "Review request".into(),
                     style: crate::ActionStyle::Primary,

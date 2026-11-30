@@ -2595,6 +2595,7 @@ async fn card_review_disable_must_preserve_pending_final_content() {
     let a = OutboundView::text("Card", "A");
     let mut b = OutboundView::text("Card", "B");
     b.actions.push(crate::ActionButton {
+        url: None,
         label: "Stop".into(),
         token: "stop".into(),
         style: crate::ActionStyle::Primary,

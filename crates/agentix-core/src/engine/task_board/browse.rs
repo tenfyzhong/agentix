@@ -245,6 +245,7 @@ impl TaskBoardView<'_> {
                 .await;
             view.sections[index].action_tokens.push(token.clone());
             view.actions.push(ActionButton {
+                url: None,
                 disabled: false,
                 label: short(&label),
                 token,
@@ -274,6 +275,7 @@ impl TaskBoardView<'_> {
             .await;
         view.sections[index].action_tokens.push(token.clone());
         view.actions.push(ActionButton {
+            url: None,
             disabled: false,
             label: short(&label),
             token,

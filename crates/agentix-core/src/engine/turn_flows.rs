@@ -1192,6 +1192,7 @@ impl Engine {
             .await
             .insert(key.clone(), action_group);
         let action = ActionButton {
+            url: None,
             disabled: false,
             label: "Stop".into(),
             token,

@@ -360,6 +360,7 @@ impl Request {
         drop(actions);
         drop(cached_token);
         let button = ActionButton {
+            url: None,
             disabled: attached || consumed,
             label: if attached { "Attached" } else { "Attach" }.into(),
             token,

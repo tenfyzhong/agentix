@@ -1230,6 +1230,12 @@ impl FakeChannel {
 
 #[async_trait]
 impl ChannelAdapter for FakeChannel {
+    async fn topic_link(&self, topic: &ConversationRef) -> Result<Option<String>, ChannelError> {
+        Ok(topic
+            .topic_parts()
+            .map(|(_, root)| format!("https://example.test/topic/{root}")))
+    }
+
     fn supports_session_topics(&self, chat: &ConversationRef) -> bool {
         self.topic_channel == Some(chat.channel)
     }
@@ -2409,6 +2415,87 @@ async fn telegram_session_picker_uses_workspace_then_id_for_unnamed_sessions() {
 }
 
 #[tokio::test]
+async fn existing_session_topic_opens_directly_from_the_picker() {
+    let chat = ConversationRef::new(ChannelKind::Slack, "T:C");
+    let state = SqliteState::in_memory().await.unwrap();
+    state
+        .save_session_topic(&chat, &SessionId::new("thr_a"), "one")
+        .await
+        .unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Slack),
+        ..Default::default()
+    });
+    let engine = Engine::new(Arc::new(FakeAgent::new()), state, vec![channel.clone()]);
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "list",
+            chat.clone(),
+            "owner",
+            "/sessions",
+        ))
+        .await
+        .unwrap();
+    let sent = channel.sent();
+    let picker = &sent.last().unwrap().1;
+    assert_eq!(picker.actions[0].label, "Open topic");
+    assert_eq!(
+        serde_json::to_value(&picker.actions[0]).unwrap()["url"],
+        "https://example.test/topic/one"
+    );
+    assert!(sent.iter().all(|(dest, _)| dest == &chat));
+}
+
+#[tokio::test]
+async fn retrying_topic_creation_updates_the_original_picker_after_a_lost_edit() {
+    let chat = ConversationRef::new(ChannelKind::Feishu, "oc_chat");
+    let state = SqliteState::in_memory().await.unwrap();
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Feishu),
+        ..Default::default()
+    });
+    let engine = Engine::new(Arc::new(FakeAgent::new()), state, vec![channel.clone()]);
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "list",
+            chat.clone(),
+            "owner",
+            "/sessions",
+        ))
+        .await
+        .unwrap();
+    let (message, picker) = channel
+        .messages
+        .lock()
+        .unwrap()
+        .iter()
+        .next()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .unwrap();
+    let create = |id, index: usize| {
+        InboundEnvelope::action_from_message(
+            id,
+            chat.clone(),
+            "owner",
+            picker.actions[index].token.clone(),
+            message.clone(),
+        )
+    };
+    *channel.next_update_failures.lock().unwrap() = 1;
+    assert!(engine.handle_inbound(create("first", 0)).await.is_err());
+    engine.handle_inbound(create("retry", 0)).await.unwrap();
+    engine.handle_inbound(create("sibling", 1)).await.unwrap();
+    let messages = channel.messages.lock().unwrap();
+    assert_eq!(messages.len(), 3, "one picker and two roots");
+    assert!(
+        messages[&message]
+            .actions
+            .iter()
+            .all(|button| button.label == "Open topic" && button.url.is_some())
+    );
+}
+
+#[tokio::test]
 async fn slack_session_picker_keeps_one_message_with_section_actions() {
     let channel = Arc::new(FakeChannel {
         topic_channel: Some(ChannelKind::Slack),
@@ -2433,7 +2520,7 @@ async fn slack_session_picker_keeps_one_message_with_section_actions() {
     assert_eq!(sent[0].1.sections.len(), 2);
     assert_eq!(sent[0].1.actions.len(), 2);
     assert_eq!(sent[0].1.title, "Existing Codex sessions");
-    assert_eq!(sent[0].1.actions[0].label, "Open topic");
+    assert_eq!(sent[0].1.actions[0].label, "Create topic");
     assert!(
         sent[0]
             .1
@@ -6991,6 +7078,9 @@ async fn stream_and_working_timer_share_the_channel_interval_but_completion_flus
     assert!(channel.updated().last().unwrap().1.actions.is_empty());
 }
 
+#[path = "support/topic_help.rs"]
+mod topic_help;
+
 #[path = "support/task_board.rs"]
 mod task_board;
 
@@ -8043,6 +8133,8 @@ async fn disabled_multiplexer_has_no_commands_or_workspace_access() {
 
 #[path = "support/workspace_directories.rs"]
 mod workspace_directory_tests;
+#[path = "support/workspace_topics.rs"]
+mod workspace_topics;
 
 #[tokio::test]
 async fn new_session_waits_through_exit_and_drains_gap_messages_in_order() {
@@ -14502,6 +14594,8 @@ async fn topic_input_from_another_chat_requires_explicit_takeover() {
         .unwrap();
     assert_eq!(state.current_session(&second).await.unwrap(), Some(session));
     assert_eq!(state.current_session(&first).await.unwrap(), None);
+    assert!(!channel.sent().iter().any(|(chat, view)| chat == &first
+        && view.body == "This session was attached from another IM conversation."));
     assert!(matches!(
         engine
             .handle_inbound(InboundEnvelope::action(
@@ -14654,6 +14748,8 @@ async fn restored_slack_thread_is_reused_and_legacy_chat_moves_on_first_output()
     let b_topic = parent.with_topic_root(&root);
     assert_ne!(b_topic, legacy_thread);
     assert_eq!(state.current_session(&parent).await.unwrap(), None);
+    assert!(!channel.sent().iter().any(|(chat, view)| chat == &parent
+        && view.body == "This session was attached from another IM conversation."));
     let views = state.list_turn_views().await.unwrap();
     for (session, topic) in [(&a, &legacy_thread), (&b, &b_topic)] {
         assert!(

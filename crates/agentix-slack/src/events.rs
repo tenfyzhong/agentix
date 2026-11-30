@@ -93,7 +93,8 @@ pub(crate) fn normalize_with_topics(
         let message = payload.get("message")?;
         let ts = string(message, "ts")?;
         let action = payload["actions"].as_array()?.first()?;
-        if !string(action, "action_id")?.starts_with("agentix_") {
+        let action_id = string(action, "action_id")?;
+        if !action_id.starts_with("agentix_") || action_id.starts_with("agentix_url_") {
             return None;
         }
         let conversation = conversation(team, channel, string(message, "thread_ts"));

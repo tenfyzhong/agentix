@@ -50,6 +50,7 @@ async fn issue_controls_send_opaque_tokens_through_the_slack_adapter() {
     .enumerate()
     {
         view.actions.push(ActionButton {
+            url: None,
             label: (*label).into(),
             token: format!("issue-token-{n}"),
             style: if *label == "Cancel" {
@@ -95,6 +96,7 @@ async fn send_update_and_disable_use_bot_token_and_preserve_thread() {
     let conversation = ConversationRef::new(ChannelKind::Slack, "T1:C1:1.000001");
     let mut view = OutboundView::text("Title", "Body");
     view.actions.push(ActionButton {
+        url: None,
         disabled: false,
         label: "Go".into(),
         token: "token".into(),
@@ -685,7 +687,7 @@ async fn malformed_success_response_is_not_a_definite_rejection() {
 }
 
 #[tokio::test]
-async fn permalink_lookup_sends_the_root_timestamp_in_the_query_string() {
+async fn topic_permalink_uses_the_root_timestamp_for_lookup_and_navigation() {
     let mut server = Server::new(|_| {
         (
             200,
@@ -700,7 +702,7 @@ async fn permalink_lookup_sends_the_root_timestamp_in_the_query_string() {
         .unwrap();
     assert_eq!(
         link.as_deref(),
-        Some("https://workspace.slack.com/archives/C1/p1000001")
+        Some("https://workspace.slack.com/archives/C1/p1000001?thread_ts=1.000001&cid=C1")
     );
     let request = server.requests.recv().await.unwrap();
     assert!(request.path.starts_with("/api/chat.getPermalink?"));

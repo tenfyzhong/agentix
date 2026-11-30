@@ -118,7 +118,7 @@ impl SessionService {
             let view = crate::OutboundView::text(
                 label,
                 format!(
-                    "Session {} · Reply in this topic to continue.\n\nTopic reference: {receipt}",
+                    "Session {}\n\nTopic reference: {receipt}",
                     super::short_identifier(session.native_str())
                 ),
             );

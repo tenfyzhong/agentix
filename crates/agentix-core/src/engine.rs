@@ -166,7 +166,10 @@ enum UiAction {
     Task(TaskAction),
     Issue(IssueAction),
     TaskBrowse(TaskBrowse),
-    OpenTopic(SessionId),
+    CreateTopic {
+        session: SessionId,
+        picker: workspace_picker::Picker,
+    },
     ReviewTopic(SessionId),
     Attach(SessionId),
     AttachFromPicker {
@@ -208,7 +211,9 @@ impl UiAction {
                 session_id: target, ..
             }
             | Self::ReviewTopic(target)
-            | Self::OpenTopic(target)
+            | Self::CreateTopic {
+                session: target, ..
+            }
             | Self::Attach(target)
             | Self::AttachFromPicker {
                 session_id: target, ..

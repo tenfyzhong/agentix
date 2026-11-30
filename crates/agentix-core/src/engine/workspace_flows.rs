@@ -198,6 +198,7 @@ impl Engine {
                 )
                 .await;
             actions.push(ActionButton {
+                url: None,
                 disabled: false,
                 label: "Select".into(),
                 token,
@@ -227,6 +228,7 @@ impl Engine {
                 )
                 .await;
             actions.push(ActionButton {
+                url: None,
                 disabled: false,
                 label: label.into(),
                 token,
@@ -337,6 +339,7 @@ impl Engine {
                 )
                 .await;
             actions.push(ActionButton {
+                url: None,
                 disabled: false,
                 label: "Select".into(),
                 token,
@@ -367,6 +370,7 @@ impl Engine {
                 )
                 .await;
             actions.push(ActionButton {
+                url: None,
                 disabled: false,
                 label: label.into(),
                 token,
@@ -418,7 +422,7 @@ impl Engine {
                 &action_group,
                 &picker,
             )
-            .await;
+            .await?;
         let items = window
             .panes
             .iter()
@@ -453,6 +457,7 @@ impl Engine {
             )
             .await;
         actions.push(ActionButton {
+            url: None,
             disabled: false,
             label: "← Back".into(),
             token: back_token,
@@ -489,24 +494,23 @@ impl Engine {
         current: Option<&SessionId>,
         action_group: &str,
         picker: &Picker,
-    ) -> Vec<Vec<ActionButton>> {
+    ) -> Result<Vec<Vec<ActionButton>>, EngineError> {
         let mut actions = Vec::new();
+        let topics = self.topic_mode(conversation);
         for pane in &window.panes {
-            let attached =
-                current.is_some_and(|current| pane.agent_session.as_ref() == Some(current));
-            let (label, action) = if let Some(codex_session) = &pane.agent_session {
-                if attached {
+            let (label, action) = if let Some(session) = &pane.agent_session {
+                if topics {
+                    actions.push(vec![
+                        self.topic_picker_button(conversation, owner_id, session, picker)
+                            .await?,
+                    ]);
+                    continue;
+                }
+                if Some(session) == current {
                     actions.push(Vec::new());
                     continue;
                 }
-                if self.topic_mode(conversation) {
-                    (
-                        "Open topic".into(),
-                        UiAction::OpenTopic(codex_session.clone()),
-                    )
-                } else {
-                    ("Attach".into(), UiAction::Attach(codex_session.clone()))
-                }
+                ("Attach".into(), UiAction::Attach(session.clone()))
             } else if is_shell_command(&pane.current_command) {
                 (
                     "Run agent".into(),
@@ -525,13 +529,14 @@ impl Engine {
                 .issue_picker_action(picker, conversation, owner_id, action_group, action)
                 .await;
             actions.push(vec![ActionButton {
+                url: None,
                 disabled: false,
                 label,
                 token,
                 style: ActionStyle::Default,
             }]);
         }
-        actions
+        Ok(actions)
     }
 
     pub(super) async fn multiplexer_split_actions(
@@ -573,6 +578,7 @@ impl Engine {
                 .issue_picker_action(picker, conversation, owner_id, action_group, action)
                 .await;
             actions.push(ActionButton {
+                url: None,
                 disabled: false,
                 label: label.into(),
                 token,
@@ -688,6 +694,7 @@ impl Engine {
                 )
                 .await;
             view.actions.push(ActionButton {
+                url: None,
                 disabled: false,
                 label: backend
                     .map_or(self.agent.display_name(), crate::AgentKind::display_name)

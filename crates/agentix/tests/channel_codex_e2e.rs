@@ -19,7 +19,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agentix_codex::CodexClient;
-use agentix_core::{AgentAdapter, ChannelAdapter, Engine, SqliteState};
+use agentix_core::{
+    AgentAdapter, ChannelAdapter, ChannelKind, ConversationRef, Engine, SqliteState,
+};
 use agentix_feishu::FeishuAdapter;
 use agentix_telegram::{TelegramAdapter, TelegramPolicy};
 use codex_support::{MockCodexAppServer, MockThread};
@@ -201,16 +203,16 @@ async fn feishu_detach_does_not_wait_for_pending_turn_start_scenario() {
         .build()
         .unwrap();
     let channel = Arc::new(FeishuAdapter::with_client(lark, ["ou_owner"]));
+    channel.register_flat_chat(&ConversationRef::new(ChannelKind::Feishu, "oc_mock_chat"));
     let shutdown = CancellationToken::new();
     let tasks = run_stack(client, channel, shutdown.clone()).await;
     feishu
-        .fail_next(
-            "/open-apis/im/v1/messages/om_mock_message_1/reply",
-            230_071,
-            "Thread replies unsupported",
-        )
+        .push_event(feishu_message(
+            "attach",
+            &timestamp,
+            "/attach thr_pending_detach",
+        ))
         .await;
-    open_feishu_picker(&feishu, &timestamp).await;
     wait_until(|| async {
         feishu
             .requests()
@@ -803,10 +805,10 @@ async fn join_stack(tasks: StackTasks) {
     tasks.runtime.await.unwrap();
 }
 
-async fn wait_for_value<F, Fut>(mut read: F) -> String
+async fn wait_for_value<T, F, Fut>(mut read: F) -> T
 where
     F: FnMut() -> Fut,
-    Fut: Future<Output = Option<String>>,
+    Fut: Future<Output = Option<T>>,
 {
     tokio::time::timeout(ROUND_TRIP_TIMEOUT, async {
         loop {
@@ -850,55 +852,142 @@ fn telegram_message(update_id: u64, message_id: i32, text: &str) -> serde_json::
     })
 }
 
-async fn open_feishu_picker(api: &MockFeishuApi, timestamp: &str) {
-    api.push_event(feishu_message("picker", timestamp, "/sessions"))
-        .await;
-    select_feishu_topic(api, timestamp).await;
-}
+const FEISHU_THREAD_ID: &str = "omt_topic";
 
-async fn select_feishu_topic(api: &MockFeishuApi, timestamp: &str) {
-    let token = wait_for_value(|| async {
+async fn feishu_picker_button(
+    api: &MockFeishuApi,
+    offset: usize,
+    method: &str,
+    label: &str,
+) -> serde_json::Value {
+    wait_for_value(|| async {
         api.requests()
             .await
             .iter()
-            .filter_map(|r| serde_json::from_str(&r.body).ok())
-            .find_map(|v| task_browse::button_token(&v, "Open topic"))
+            .skip(offset)
+            .filter(|r| r.method == method)
+            .filter_map(|r| serde_json::from_str::<serde_json::Value>(&r.body).ok())
+            .filter_map(|v| serde_json::from_str::<serde_json::Value>(v["content"].as_str()?).ok())
+            .find_map(|card| {
+                card["body"]["elements"]
+                    .as_array()?
+                    .iter()
+                    .find(|element| {
+                        element["tag"] == "button" && element["text"]["content"] == label
+                    })
+                    .cloned()
+            })
+    })
+    .await
+}
+
+fn assert_feishu_topic_button(button: &serde_json::Value, destination: &str) {
+    let behavior = &button["behaviors"][0];
+    assert_eq!(behavior["type"], "open_url");
+    let url = reqwest::Url::parse(behavior["default_url"].as_str().unwrap()).unwrap();
+    assert_eq!(url.host_str(), Some("applink.feishu.cn"));
+    assert_eq!(url.path(), "/client/thread/open");
+    assert!(
+        url.query_pairs()
+            .any(|(key, value)| key == "open_thread_id" && value == destination)
+    );
+    assert!(
+        url.query_pairs()
+            .any(|(key, value)| key == "open_chat_id" && value == "oc_mock_chat")
+    );
+}
+
+async fn select_feishu_topic(api: &MockFeishuApi, timestamp: &str) -> String {
+    let button = feishu_picker_button(api, 0, "POST", "Create topic").await;
+    let token = button["behaviors"][0]["value"]["token"].as_str().unwrap();
+    let picker = wait_for_value(|| async {
+        api.requests().await.into_iter().find_map(|request| {
+            request
+                .sent_message_id
+                .filter(|_| request.body.contains("Create topic"))
+        })
     })
     .await;
-    api.push_event(serde_json::json!({"schema":"2.0","header":{"event_id":"open_topic","event_type":"card.action.trigger","app_id":"mock-app","tenant_key":"tenant","create_time":timestamp},"event":{"operator":{"open_id":"ou_owner","user_id":"owner_user","tenant_key":"tenant"},"context":{"open_message_id":"om_mock_message","open_chat_id":"oc_mock_chat"},"action":{"tag":"button","name":"open","value":{"token":token}},"token":"verification-token","host":"feishu","delivery_type":"push"}})).await;
+    api.push_event(serde_json::json!({"schema":"2.0","header":{"event_id":"create_topic","event_type":"card.action.trigger","app_id":"mock-app","tenant_key":"tenant","create_time":timestamp},"event":{"operator":{"open_id":"ou_owner","user_id":"owner_user","tenant_key":"tenant"},"context":{"open_message_id":picker,"open_chat_id":"oc_mock_chat"},"action":{"tag":"button","name":"create","value":{"token":token}},"token":"verification-token","host":"feishu","delivery_type":"push"}})).await;
+    let button = feishu_picker_button(api, 0, "PATCH", "Open topic").await;
+    let requests = api.requests().await;
+    let root = requests
+        .iter()
+        .find_map(|request| {
+            request
+                .sent_message_id
+                .as_ref()
+                .filter(|_| request.body.contains("Topic reference:"))
+        })
+        .unwrap();
+    assert_feishu_topic_button(&button, root);
+    assert!(api.requests().await.iter().any(|r| r.method == "PATCH"
+        && r.target == format!("/open-apis/im/v1/messages/{picker}")
+        && r.body.contains("Open topic")));
+    root.clone()
 }
 
 async fn open_feishu_topic(api: &MockFeishuApi, timestamp: &str) -> String {
-    open_feishu_picker(api, timestamp).await;
-    feishu_topic_root(api).await
+    api.push_event(feishu_message("picker", timestamp, "/sessions"))
+        .await;
+    select_feishu_topic(api, timestamp).await
 }
 
-async fn open_feishu_group_topic(api: &MockFeishuApi, timestamp: &str) -> String {
-    let mut event = feishu_message("group-picker", timestamp, "@_user_1 /sessions");
+fn feishu_group_sessions(id: &str, timestamp: &str) -> serde_json::Value {
+    let mut event = feishu_message(id, timestamp, "@_user_1 /sessions");
     let message = &mut event["event"]["message"];
     message["chat_type"] = "group".into();
     message["mentions"] = serde_json::json!([{"key":"@_user_1", "id":{"open_id":"ou_mock_bot"}, "name":"Mock Bot","tenant_key":"tenant"}]);
-    api.push_event(event).await;
-    select_feishu_topic(api, timestamp).await;
-    feishu_topic_root(api).await
+    event
 }
 
-async fn feishu_topic_root(api: &MockFeishuApi) -> String {
-    wait_for_value(|| async {
-        api.requests().await.iter().find_map(|r| {
-            r.target
-                .strip_prefix("/open-apis/im/v1/messages/")?
-                .strip_suffix("/reply")
-                .map(str::to_owned)
-        })
-    })
-    .await
+async fn open_feishu_group_topic(api: &MockFeishuApi, timestamp: &str) -> String {
+    api.push_event(feishu_group_sessions("group-picker", timestamp))
+        .await;
+    let root = select_feishu_topic(api, timestamp).await;
+    let picker_request_count = api.requests().await.len();
+    api.set_message(
+        &root,
+        serde_json::json!({
+            "message_id": root,
+            "chat_id": "oc_mock_chat",
+            "msg_type": "interactive",
+            "thread_id": FEISHU_THREAD_ID,
+        }),
+    )
+    .await;
+    api.push_event(feishu_group_sessions("reopen-picker", timestamp))
+        .await;
+    let button = feishu_picker_button(api, picker_request_count, "POST", "Open topic").await;
+    assert_feishu_topic_button(&button, FEISHU_THREAD_ID);
+    let navigation_requests = api.requests().await;
+    assert_eq!(
+        navigation_requests
+            .iter()
+            .filter(|r| r.body.contains("Topic reference:"))
+            .count(),
+        1,
+        "the picker should reuse the existing topic root"
+    );
+    assert!(
+        navigation_requests
+            .iter()
+            .all(|r| !r.target.ends_with("/reply")),
+        "opening a topic should not send a welcome card"
+    );
+    assert!(
+        navigation_requests
+            .iter()
+            .all(|r| !r.body.contains("Session topic")),
+        "opening a topic should not post the destination as a separate card"
+    );
+    root
 }
 
 fn topic_message(id: &str, timestamp: &str, text: &str, root: &str) -> serde_json::Value {
     let mut event = feishu_message(id, timestamp, text);
     event["event"]["message"]["root_id"] = root.into();
-    event["event"]["message"]["thread_id"] = "omt_topic".into();
+    event["event"]["message"]["thread_id"] = FEISHU_THREAD_ID.into();
     event
 }
 

@@ -64,13 +64,13 @@ Running turn status includes a working duration that advances every five seconds
 
 1. The owner sends `/sessions`.
 2. Agentix lists each running session in a numbered quote block with a title, visual status, and monospace workspace path. Paths inside the current user's Home directory use `~`; internal session IDs are hidden from the picker.
-3. In Slack and Feishu, **Open topic** finds or creates the session's topic in the current chat. An owner's first reply takes control and submits the input. If another chat controls the session, the owner must first select **Take control** and resend the input. Flat chats use **Attach** or `/attach <id>`.
+3. In Slack and Feishu, a session without a topic in the current chat shows **Create topic**. Creation sends a root card and updates that session's button in place to **Open topic**. The client uses **Open topic** to navigate directly to the existing topic from the picker. An owner's first reply takes control and submits the input. If another chat controls the session, the owner must first select **Take control** and resend the input. Flat chats use **Attach** or `/attach <id>`.
 4. Agentix subscribes upstream, atomically persists the binding, and loads only the latest turn. If it is still running, it becomes the live turn card with a fresh Stop action. `/history` remains the explicit way to load older turns.
-5. If that session was attached elsewhere, the old conversation receives a “session moved” notice.
+5. Transferring control between two flat conversations sends a “session moved” notice to the previous conversation.
 
 ### Attached session exits
 
-Starting a session locally makes it available in `/sessions`. A topic is created when someone opens it or when an eligible background notification needs delivery. Confirmed exit updates existing topic roots and preserves their history. Resuming the same session reuses those roots.
+Starting a session locally makes it available in `/sessions`. **Create topic** and background delivery use the same topic for a session in the current chat. Confirmed exit updates existing topic roots and preserves their history. Resuming the same session reuses those roots.
 
 When the underlying Codex process exits, Agentix marks any visible running turn as interrupted, removes its stale controls, sends a warning to the attached IM conversation, and temporarily detaches it. The desired binding remains durable. If `codex resume` starts the same session again, Agentix restores the subscription and IM attachment automatically and sends a success notification. Later duplicate exit or resume notifications do not produce duplicate IM messages.
 
@@ -82,7 +82,8 @@ When a turn finishes outside the currently attached session, Agentix delivers th
 
 - If the selected session is idle, ordinary text starts a new turn.
 - A Telegram or Feishu reply prefixes the new prompt with the earlier visible message content. Telegram prefers a manually selected quote over the full replied-to text or caption; Feishu resolves the parent message through OpenAPI. Only that earlier content is blockquoted, the new input stays ordinary prompt text, and slash commands do not include reply context.
-- Unknown or malformed slash commands produce an IM warning containing the parsing error and the `/help` command list for the conversation's current attachment state. They are treated as handled input rather than retryable engine failures.
+- Inside a session topic, `/help` lists session commands and enabled Project commands. It uses the topic's session even before the first reply takes control.
+- Unknown or malformed slash commands produce an IM warning containing the parsing error and the same command list as `/help`. They are treated as handled input rather than retryable engine failures.
 - If a Codex session has an active turn, ordinary text is persisted in its app-server FIFO queue as a separate follow-up turn. Agentix immediately returns the queue position, and `/queue` reads the current ordered queue.
 - The Codex CLI Tab queue is independent from the app-server queue. Neither side synchronizes or deduplicates the other. When both contain pending input, they may both submit after the active turn ends, producing back-to-back turns with no shared ordering guarantee; users should not operate both queues concurrently for one session.
 - Backends without persistent queue support continue to send ordinary text through their steering operation while a turn is active.

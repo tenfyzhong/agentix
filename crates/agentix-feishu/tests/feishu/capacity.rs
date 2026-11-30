@@ -79,6 +79,7 @@ async fn capacity_long_unicode_output_is_lossless_and_actions_stay_on_anchor() {
     let (server, adapter, conversation) = fixture().await;
     let mut view = OutboundView::text("Codex", "中文🧠 paragraph\n\n".repeat(5_000));
     view.actions.push(ActionButton {
+        url: None,
         label: "Stop".into(),
         token: "stop-token".into(),
         style: ActionStyle::Danger,
@@ -172,6 +173,7 @@ async fn capacity_disable_preserves_every_page_and_retries_rejected_cleanup() {
     let (server, adapter, conversation) = fixture().await;
     let mut view = OutboundView::text("Codex", "chunk\n\n".repeat(10_000));
     view.actions.push(ActionButton {
+        url: None,
         label: "Stop".into(),
         token: "stop-token".into(),
         style: ActionStyle::Danger,

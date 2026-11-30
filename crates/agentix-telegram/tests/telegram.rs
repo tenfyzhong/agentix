@@ -829,12 +829,14 @@ async fn telegram_mock_api_errors_are_channel_transport_errors() {
 fn callback_keyboards_only_expose_opaque_tokens() {
     let keyboard = render_keyboard(&[
         ActionButton {
+            url: None,
             disabled: false,
             label: "Allow once".into(),
             token: "0123456789abcdef".into(),
             style: ActionStyle::Primary,
         },
         ActionButton {
+            url: None,
             disabled: false,
             label: "Decline".into(),
             token: "fedcba9876543210".into(),
@@ -1290,6 +1292,7 @@ async fn issue_controls_send_opaque_tokens_through_the_telegram_adapter() {
     .enumerate()
     {
         view.actions.push(ActionButton {
+            url: None,
             label: (*label).into(),
             token: format!("issue-token-{n}"),
             style: if *label == "Cancel" {
@@ -1341,6 +1344,7 @@ async fn sectioned_task_board_sends_descriptions_with_their_buttons_before_foote
         ("Status", "status", ActionStyle::Primary),
     ] {
         view.actions.push(ActionButton {
+            url: None,
             disabled: false,
             label: title.into(),
             token: token.into(),

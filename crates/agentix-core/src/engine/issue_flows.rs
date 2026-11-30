@@ -448,6 +448,7 @@ impl Engine {
             )
             .await;
         view.actions.push(ActionButton {
+            url: None,
             disabled: false,
             label: label.into(),
             token,

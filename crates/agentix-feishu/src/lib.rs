@@ -192,13 +192,28 @@ impl ChannelAdapter for FeishuAdapter {
         let thread = result
             .data
             .and_then(|d| d.items)
-            .and_then(|items| items.into_iter().find_map(|m| m.thread_id));
-        Ok(thread.map(|id| {
-            format!(
-                "https://applink.feishu.cn/client/thread/open?openchatid={}&openthreadid={id}",
-                parent.conversation_id
-            )
-        }))
+            .and_then(|items| items.into_iter().find_map(|message| message.thread_id))
+            .filter(|id| !id.is_empty());
+        // A thread that has no replies yet can still be opened at its root.
+        let thread = thread.as_deref().unwrap_or(root);
+        let api_base = self.client.config().base_url();
+        let host = if url::Url::parse(api_base)
+            .is_ok_and(|api| api.host_str() == Some("open.larksuite.com"))
+        {
+            "applink.larksuite.com"
+        } else {
+            "applink.feishu.cn"
+        };
+        let mut link = url::Url::parse(&format!("https://{host}/client/thread/open"))
+            .expect("valid AppLink base");
+        // Keep both key variants so desktop and mobile clients can resolve the topic.
+        link.query_pairs_mut()
+            .append_pair("openthreadid", thread)
+            .append_pair("openchatid", &parent.conversation_id)
+            .append_pair("open_thread_id", thread)
+            .append_pair("open_chat_id", &parent.conversation_id)
+            .append_pair("thread_position", "-1");
+        Ok(Some(link.into()))
     }
     async fn recover_topic_root(
         &self,
@@ -847,6 +862,8 @@ fn render_action(action: &agentix_domain::ActionButton, actions_disabled: bool) 
     if action.disabled {
         // The SDK requires a behavior even for disabled buttons; carry no action token.
         button = button.behavior(Behavior::callback(serde_json::json!({})));
+    } else if let Some(url) = &action.url {
+        button = button.behavior(Behavior::open_url(url));
     } else {
         button = button.behavior(Behavior::callback(
             serde_json::json!({"token": action.token}),

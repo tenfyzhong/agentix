@@ -158,7 +158,24 @@ impl ChannelAdapter for SlackAdapter {
                 &json!({"channel":channel,"message_ts":root}),
             )
             .await?;
-        Ok(result["permalink"].as_str().map(str::to_owned))
+        let Some(permalink) = result["permalink"].as_str() else {
+            return Ok(None);
+        };
+        let mut link = Url::parse(permalink)
+            .map_err(|_| ChannelError::InvalidPayload("invalid Slack permalink".into()))?;
+        // A parent permalink locates the message in its channel. Include the
+        // thread coordinates so Slack opens it in the thread view.
+        let other_params = link
+            .query_pairs()
+            .filter(|(key, _)| key != "thread_ts" && key != "cid")
+            .map(|(key, value)| (key.into_owned(), value.into_owned()))
+            .collect::<Vec<_>>();
+        link.query_pairs_mut()
+            .clear()
+            .extend_pairs(other_params)
+            .append_pair("thread_ts", root)
+            .append_pair("cid", channel);
+        Ok(Some(link.into()))
     }
     async fn recover_topic_root(
         &self,

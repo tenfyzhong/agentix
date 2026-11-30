@@ -68,7 +68,7 @@ impl Engine {
         &self,
         conversation: &ConversationRef,
     ) -> Result<(), EngineError> {
-        let body = self.available_commands(conversation).await;
+        let body = self.available_commands(conversation).await?;
         self.send_view(conversation, &OutboundView::text("Agentix commands", body))
             .await?;
         Ok(())
@@ -79,7 +79,7 @@ impl Engine {
         conversation: &ConversationRef,
         error: &str,
     ) -> Result<(), EngineError> {
-        let commands = self.available_commands(conversation).await;
+        let commands = self.available_commands(conversation).await?;
         self.send_view(
             conversation,
             &OutboundView {
@@ -96,8 +96,18 @@ impl Engine {
     }
 
     #[allow(clippy::too_many_lines)] // Present both command levels and capability-specific help together.
-    pub(super) async fn available_commands(&self, conversation: &ConversationRef) -> String {
+    async fn available_commands(
+        &self,
+        conversation: &ConversationRef,
+    ) -> Result<String, EngineError> {
+        let topic_mode = self.topic_mode(conversation);
+        let topic = conversation.topic_parts().filter(|_| topic_mode);
         let session = self.sessions.current(conversation).await;
+        let session = match (&topic, session) {
+            (Some((parent, root)), None) => self.state.topic_session(parent, root).await?,
+            (_, session) => session,
+        };
+        let in_session_topic = topic.is_some() && session.is_some();
         let read_only = if let Some(session) = &session {
             !self.agent.session_access(session).await.can_write()
         } else {
@@ -125,8 +135,22 @@ impl Engine {
                 ),
             );
         }
+        let mut secondary_commands = Vec::new();
+        if in_session_topic {
+            commands.clear();
+            secondary_commands.push(("/cancel", "Cancel the pending command input."));
+        }
         if self.tasks.backend.is_some() {
-            commands.extend([
+            let project_commands = if in_session_topic {
+                &mut secondary_commands
+            } else {
+                commands.push((
+                    "/dashboard",
+                    "Browse projects; click a project to open its board.",
+                ));
+                &mut commands
+            };
+            project_commands.extend([
                 (
                     "/issues [STATUS] [--milestone ID]",
                     "Browse Project issues; choose a Project when unattached.",
@@ -137,12 +161,7 @@ impl Engine {
                 ),
                 ("/milestones", "Browse Project milestones and their Issues."),
             ]);
-            commands.push((
-                "/dashboard",
-                "Browse projects; click a project to open its board.",
-            ));
         }
-        let mut secondary_commands = Vec::new();
         if session.is_some() {
             secondary_commands.extend([
                 (
@@ -187,7 +206,7 @@ impl Engine {
                 ]);
             }
         }
-        if self.topic_mode(conversation) {
+        if topic_mode {
             commands.retain(|(usage, _)| !usage.starts_with("/attach "));
             secondary_commands.retain(|(usage, _)| *usage != "/detach");
         }
@@ -202,7 +221,7 @@ impl Engine {
         if read_only {
             lines.push("\nThis session is connected read-only.".into());
         }
-        lines.join("\n")
+        Ok(lines.join("\n"))
     }
 
     async fn append_command_help(
@@ -267,7 +286,7 @@ impl Engine {
         let mut telegram_cards = Vec::new();
         let picker_messages = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
         let action_group = Uuid::new_v4().simple().to_string();
-        let mut sessions = self.sessions.cache.lock().await;
+        let topic_picker = super::workspace_picker::Picker::default();
         for (index, session) in page.into_iter().enumerate() {
             let title = format!(
                 "{} · {}",
@@ -293,41 +312,33 @@ impl Engine {
                 index + 1,
             ));
             body.push_str(&item);
-            let disabled = is_current && !self.topic_mode(conversation);
-            let token = if disabled {
-                format!("disabled-{}", Uuid::new_v4().simple())
+            let action = if self.topic_mode(conversation) {
+                self.topic_picker_button(conversation, owner_id, &session.id, &topic_picker)
+                    .await?
             } else {
-                self.issue_action(
-                    conversation,
-                    owner_id,
-                    &action_group,
-                    if conversation.channel == crate::ChannelKind::Telegram {
+                let token = if is_current {
+                    format!("disabled-{}", Uuid::new_v4().simple())
+                } else {
+                    let action = if telegram_card.is_some() {
                         UiAction::AttachFromPicker {
                             session_id: session.id.clone(),
                             messages: picker_messages.clone(),
                         }
-                    } else if self.topic_mode(conversation) {
-                        UiAction::OpenTopic(session.id.clone())
                     } else {
                         UiAction::Attach(session.id.clone())
-                    },
-                )
-                .await
-            };
-            let action_tokens = vec![token.clone()];
-            let action = ActionButton {
-                label: if self.topic_mode(conversation) {
-                    "Open topic"
-                } else if is_current {
-                    "Attached"
-                } else {
-                    "Attach"
+                    };
+                    self.issue_action(conversation, owner_id, &action_group, action)
+                        .await
+                };
+                ActionButton {
+                    url: None,
+                    label: if is_current { "Attached" } else { "Attach" }.into(),
+                    token,
+                    style: ActionStyle::Default,
+                    disabled: is_current,
                 }
-                .into(),
-                token,
-                style: ActionStyle::Default,
-                disabled,
             };
+            let action_tokens = vec![action.token.clone()];
             if let Some(mut card) = telegram_card {
                 if !is_current {
                     card.actions.push(action.clone());
@@ -342,26 +353,31 @@ impl Engine {
                 expanded: None,
                 action_tokens,
             });
-            sessions.insert(session.id.clone(), session);
+            self.sessions
+                .cache
+                .lock()
+                .await
+                .insert(session.id.clone(), session);
         }
-        drop(sessions);
         if !telegram_cards.is_empty() {
             self.send_telegram_picker(conversation, telegram_cards, &picker_messages)
                 .await?;
             return Ok(());
         }
-        self.send_view(
-            conversation,
-            &OutboundView {
-                sections,
-                title: format!("Existing {} sessions", self.agent.display_name()),
-                subtitle: None,
-                body,
-                status: ViewStatus::Info,
-                actions,
-            },
-        )
-        .await?;
+        let view = OutboundView {
+            sections,
+            title: format!("Existing {} sessions", self.agent.display_name()),
+            subtitle: None,
+            body,
+            status: ViewStatus::Info,
+            actions,
+        };
+        if self.topic_mode(conversation) {
+            self.send_picker_view(conversation, &topic_picker, &view)
+                .await?;
+        } else {
+            self.send_view(conversation, &view).await?;
+        }
         Ok(())
     }
 
@@ -1130,6 +1146,7 @@ impl Engine {
                 )
                 .await;
             actions.push(ActionButton {
+                url: None,
                 disabled: false,
                 label: choice.label,
                 token,
@@ -1194,24 +1211,26 @@ impl Engine {
                 .await;
         }
         if let Some(displaced) = outcome.displaced_conversation {
-            let session_label = self.session_label(session_id).await;
             self.update_command_menu_best_effort(&displaced, false)
                 .await;
-            if let Err(error) = self
-                .send_view(
-                    &displaced,
-                    &OutboundView {
-                        sections: Vec::new(),
-                        title: format!("{} session moved", self.agent.display_name()),
-                        subtitle: Some(session_label),
-                        body: "This session was attached from another IM conversation.".into(),
-                        status: ViewStatus::Muted,
-                        actions: Vec::new(),
-                    },
-                )
-                .await
-            {
-                tracing::warn!(%error, ?displaced, "failed to notify a displaced conversation");
+            if conversation.topic_parts().is_none() && displaced.topic_parts().is_none() {
+                let session_label = self.session_label(session_id).await;
+                if let Err(error) = self
+                    .send_view(
+                        &displaced,
+                        &OutboundView {
+                            sections: Vec::new(),
+                            title: format!("{} session moved", self.agent.display_name()),
+                            subtitle: Some(session_label),
+                            body: "This session was attached from another IM conversation.".into(),
+                            status: ViewStatus::Muted,
+                            actions: Vec::new(),
+                        },
+                    )
+                    .await
+                {
+                    tracing::warn!(%error, ?displaced, "failed to notify a displaced conversation");
+                }
             }
         }
         self.sync_command_menu_best_effort(conversation, true).await;
@@ -1494,6 +1513,7 @@ impl Engine {
                     )
                     .await;
                 actions.push(ActionButton {
+                    url: None,
                     disabled: false,
                     label: label.into(),
                     token,
@@ -1592,6 +1612,7 @@ impl Engine {
             )
             .await;
         ActionButton {
+            url: None,
             disabled: false,
             label: "Attach".into(),
             token,

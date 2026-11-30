@@ -1103,6 +1103,7 @@ mod sectioned_tests {
         let mut view = OutboundView::text("Tasks", "Fallback");
         for (token, disabled) in [("a", false), ("disabled", true), ("unplaced", false)] {
             view.actions.push(ActionButton {
+                url: None,
                 disabled,
                 label: token.into(),
                 token: token.into(),

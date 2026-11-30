@@ -165,6 +165,9 @@ pub enum ActionStyle {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionButton {
+    /// A native navigation target. URL buttons do not submit their placement token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub disabled: bool,
     pub label: String,

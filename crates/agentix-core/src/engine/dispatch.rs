@@ -57,7 +57,7 @@ impl From<&UiAction> for ActionRoute {
                 ..
             }
             | UiAction::ReviewTopic(session)
-            | UiAction::OpenTopic(session)
+            | UiAction::CreateTopic { session, .. }
             | UiAction::Attach(session)
             | UiAction::AttachFromPicker {
                 session_id: session,

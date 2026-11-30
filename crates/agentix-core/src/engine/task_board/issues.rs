@@ -791,6 +791,7 @@ impl TaskBoardView<'_> {
             )
             .await;
         view.actions.push(ActionButton {
+            url: None,
             disabled: false,
             label: label.into(),
             token,
