@@ -358,7 +358,7 @@ impl Engine {
                 }
             }
             UiAction::OpenTopic(session) => {
-                let label = self.session_label(&session).await;
+                let label = self.sessions.topic_title(&session).await;
                 let topic = self
                     .sessions
                     .ensure_topic(

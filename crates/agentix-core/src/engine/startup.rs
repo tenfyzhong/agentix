@@ -293,6 +293,7 @@ impl Engine {
             }
             let session_label = self.session_label(&session).await;
             let agent_name = self.agent.session_display_name(&session);
+            let card_title = self.session_card_title(&conversation, &session).await;
             self.sessions
                 .bindings
                 .lock()
@@ -316,7 +317,7 @@ impl Engine {
                     };
                     let view = live_turn_view(
                         agent_name,
-                        &session_label,
+                        &card_title,
                         &stored.turn_id,
                         &buffer,
                         DeliveryClass::Live,

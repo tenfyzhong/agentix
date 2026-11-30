@@ -75,6 +75,16 @@ impl SessionService {
         Ok(self.state.record_flat_chat(parent).await?)
     }
 
+    pub(super) async fn topic_title(&self, session: &SessionId) -> String {
+        self.cache
+            .lock()
+            .await
+            .get(session)
+            .and_then(super::presentation::session_title)
+            .unwrap_or_else(|| super::short_identifier(session.native_str()))
+            .to_owned()
+    }
+
     pub(super) async fn ensure_topic(
         &self,
         channel: &dyn crate::ChannelAdapter,

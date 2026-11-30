@@ -6,6 +6,10 @@ use super::{
     live_turn_view,
 };
 
+fn completes_in_place(conversation: &ConversationRef) -> bool {
+    conversation.channel == crate::ChannelKind::Telegram || conversation.topic_parts().is_some()
+}
+
 impl Engine {
     pub(super) async fn handle_routed_event(
         &self,
@@ -155,7 +159,7 @@ impl Engine {
                 .keys()
                 .any(|key| &key.session_id == session_id)
             {
-                let label = self.session_label(session_id).await;
+                let label = self.sessions.topic_title(session_id).await;
                 let topic = self
                     .sessions
                     .ensure_topic(
@@ -401,7 +405,7 @@ impl Engine {
                 continue;
             }
             let topic = parent.with_topic_root(&root);
-            let label = self.session_label(session).await;
+            let label = self.sessions.topic_title(session).await;
             let status = if exited {
                 "Session exited"
             } else {
@@ -813,7 +817,7 @@ impl Engine {
         let revision = existing
             .as_ref()
             .map(|message| self.card_writes.reserve_turn(message));
-        let session_label = self.session_label(session_id).await;
+        let card_title = self.session_card_title(conversation, session_id).await;
         let (mut view, is_running, snapshot) = {
             let buffers = self.turns.buffers.lock().await;
             let Some(buffer) = buffers.get(&key) else {
@@ -823,7 +827,7 @@ impl Engine {
             (
                 live_turn_view(
                     self.agent.session_display_name(session_id),
-                    &session_label,
+                    &card_title,
                     turn_id,
                     buffer,
                     delivery,
@@ -866,9 +870,7 @@ impl Engine {
             view.actions
                 .push(self.attach_action(conversation, owner_id, session_id).await);
         }
-        let recover_final = !is_running
-            && conversation.channel == crate::ChannelKind::Telegram
-            && existing.is_some();
+        let recover_final = !is_running && completes_in_place(conversation) && existing.is_some();
         if recover_final {
             self.schedule_final_delivery(conversation, &key).await?;
         }
@@ -1040,7 +1042,7 @@ impl Engine {
         snapshot: &TurnBuffer,
         delivery: DeliveryClass,
     ) -> Result<Option<MessageRef>, EngineError> {
-        let fresh_final = conversation.channel != crate::ChannelKind::Telegram
+        let fresh_final = !completes_in_place(conversation)
             && snapshot.status == TurnStatus::Completed
             && delivery == DeliveryClass::Live
             && !snapshot.final_card_delivered;
@@ -1052,7 +1054,7 @@ impl Engine {
                 let mut result = self
                     .update_card_revision(conversation, &revision, view)
                     .await;
-                if conversation.channel == crate::ChannelKind::Telegram
+                if completes_in_place(conversation)
                     && !matches!(
                         snapshot.status,
                         TurnStatus::InProgress | TurnStatus::Unknown
@@ -1110,10 +1112,10 @@ impl Engine {
             && matches!(buffer.status, TurnStatus::InProgress | TurnStatus::Unknown)
         {
             let revision = self.card_writes.reserve_turn(&message);
-            let session_label = self.session_label(&key.0).await;
+            let card_title = self.session_card_title(&message.conversation, &key.0).await;
             let view = live_turn_view(
                 self.agent.session_display_name(&key.0),
-                &session_label,
+                &card_title,
                 &key.1,
                 &buffer,
                 DeliveryClass::Live,
@@ -1347,10 +1349,10 @@ impl Engine {
             .refresh_session_title(self.agent.clone(), session_id)
             .await;
         let revision = self.card_writes.reserve_turn(&message);
-        let session_label = self.session_label(session_id).await;
+        let card_title = self.session_card_title(&conversation, session_id).await;
         let mut view = live_turn_view(
             self.agent.session_display_name(session_id),
-            &session_label,
+            &card_title,
             turn_id,
             &buffer,
             delivery,

@@ -389,7 +389,7 @@ impl Engine {
         if !self.topic_mode(conversation) {
             return Ok(conversation.clone());
         }
-        let label = self.session_label(session).await;
+        let label = self.sessions.topic_title(session).await;
         let topic = self
             .sessions
             .ensure_topic(
@@ -520,16 +520,10 @@ impl Engine {
             .current_session(conversation)
             .is_some_and(|current| current == &session_id);
         if already_attached {
-            let session_label = self.session_label(&session_id).await;
+            let card_title = self.session_card_title(conversation, &session_id).await;
             self.send_view(
                 conversation,
-                &OutboundView::text(
-                    format!(
-                        "{} · {session_label}",
-                        self.agent.session_display_name(&session_id)
-                    ),
-                    "This session is already attached.",
-                ),
+                &OutboundView::text(card_title, "This session is already attached."),
             )
             .await?;
             self.show_queued_questions(conversation, &session_id)
@@ -694,15 +688,12 @@ impl Engine {
             .cloned()
             .ok_or(EngineError::NoCurrentSession)?;
         let active = self.turns.active.lock().await.get(&session).cloned();
-        let session_label = self.session_label(&session).await;
+        let card_title = self.session_card_title(conversation, &session).await;
         self.send_view(
             conversation,
             &OutboundView {
                 sections: Vec::new(),
-                title: format!(
-                    "{} · {session_label}",
-                    self.agent.session_display_name(&session)
-                ),
+                title: card_title,
                 subtitle: active.as_ref().map(|turn| format!("Turn {turn} · running")),
                 body: active.map_or_else(
                     || "Session is idle.".into(),
@@ -804,10 +795,10 @@ impl Engine {
         history: &HistoryPage,
         presentation: HistoryPresentation,
     ) -> Result<(), EngineError> {
-        let session_label = self.session_label(session_id).await;
+        let card_title = self.session_card_title(conversation, session_id).await;
         let mut views = history_views(
             self.agent.session_display_name(session_id),
-            &session_label,
+            &card_title,
             history,
             presentation,
             self.output,
@@ -1446,7 +1437,7 @@ impl Engine {
         if !self.agent.session_access(&session).await.can_write() {
             return self.show_read_only_notice(conversation).await;
         }
-        let session_label = self.session_label(&session).await;
+        let card_title = self.session_card_title(conversation, &session).await;
         let Some(queue) = self.agent.queued_prompts() else {
             self.send_view(
                 conversation,
@@ -1514,10 +1505,7 @@ impl Engine {
             conversation,
             &OutboundView {
                 sections: Vec::new(),
-                title: format!(
-                    "{} · {session_label}",
-                    self.agent.session_display_name(&session)
-                ),
+                title: card_title,
                 subtitle: Some(format!(
                     "Queue · {count} {}",
                     if count == 1 { "message" } else { "messages" }
@@ -1559,6 +1547,21 @@ impl Engine {
             .current(conversation)
             .await
             .ok_or(EngineError::NoCurrentSession)
+    }
+
+    pub(super) async fn session_card_title(
+        &self,
+        conversation: &ConversationRef,
+        session: &SessionId,
+    ) -> String {
+        if conversation.topic_parts().is_some() {
+            return self.sessions.topic_title(session).await;
+        }
+        format!(
+            "{} · {}",
+            self.agent.session_display_name(session),
+            self.session_label(session).await
+        )
     }
 
     pub(super) async fn session_label(&self, session_id: &SessionId) -> String {

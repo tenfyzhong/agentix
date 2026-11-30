@@ -980,13 +980,16 @@ impl Engine {
             .cards
             .iter()
             .filter(|(_, card)| &card.input.session == session)
-            .filter_map(|(id, card)| card.turn.clone().map(|turn| (*id, turn)))
+            .filter_map(|(id, card)| {
+                card.turn
+                    .clone()
+                    .map(|turn| (*id, turn, card.input.conversation.clone()))
+            })
             .collect::<Vec<_>>();
         if cards.is_empty() {
             return;
         }
-        let label = self.session_label(session).await;
-        for (id, turn) in cards {
+        for (id, turn, conversation) in cards {
             let mut buffer = self
                 .turns
                 .buffers
@@ -1012,7 +1015,7 @@ impl Engine {
                 }
                 let view = super::live_turn_view(
                     self.agent.session_display_name(session),
-                    &label,
+                    &self.session_card_title(&conversation, session).await,
                     &turn,
                     &buffer,
                     DeliveryClass::Live,

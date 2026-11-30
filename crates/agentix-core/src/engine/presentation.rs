@@ -191,7 +191,7 @@ pub fn command_menu_for(
 
 pub(super) fn history_views(
     agent_name: &str,
-    session_label: &str,
+    card_title: &str,
     history: &HistoryPage,
     presentation: HistoryPresentation,
     output: crate::OutputConfig,
@@ -218,7 +218,7 @@ pub(super) fn history_views(
     };
     let mut views = vec![OutboundView {
         sections: Vec::new(),
-        title: format!("{agent_name} · {session_label}"),
+        title: card_title.to_owned(),
         subtitle: Some(subtitle.into()),
         body,
         status: ViewStatus::Info,
@@ -228,14 +228,14 @@ pub(super) fn history_views(
         history
             .turns
             .iter()
-            .map(|turn| history_turn_view(agent_name, session_label, turn, output)),
+            .map(|turn| history_turn_view(agent_name, card_title, turn, output)),
     );
     views
 }
 
 pub(super) fn history_turn_view(
     agent_name: &str,
-    session_label: &str,
+    card_title: &str,
     turn: &TurnSummary,
     output: crate::OutputConfig,
 ) -> OutboundView {
@@ -244,7 +244,7 @@ pub(super) fn history_turn_view(
 
     OutboundView {
         sections: buffer.view_sections(agent_name),
-        title: format!("{agent_name} · {session_label}"),
+        title: card_title.to_owned(),
         subtitle: Some(format!(
             "Turn {} · {}",
             short_identifier(&turn.id),
@@ -276,14 +276,14 @@ pub(super) fn live_turn_body(
 
 pub(super) fn live_turn_view(
     agent_name: &str,
-    session_label: &str,
+    card_title: &str,
     turn_id: &str,
     buffer: &TurnBuffer,
     delivery: DeliveryClass,
 ) -> OutboundView {
     OutboundView {
         sections: buffer.view_sections(agent_name),
-        title: format!("{agent_name} · {session_label}"),
+        title: card_title.to_owned(),
         subtitle: Some(format!(
             "{} {} · {}",
             if delivery == DeliveryClass::Draining {

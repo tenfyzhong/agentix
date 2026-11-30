@@ -14322,6 +14322,10 @@ async fn session_topics_open_independently_and_follow_exit_and_resume() {
             .await
             .unwrap();
         let root = state.session_topic(&chat, &id).await.unwrap().unwrap();
+        let expected_title = ["Parser cleanup", "Daemon startup"][index];
+        assert!(channel.sent().iter().any(|(dest, view)| dest == &chat
+            && view.body.contains("Topic reference:")
+            && view.title == expected_title));
         let topic = chat.with_topic_root(&root);
         assert_eq!(state.current_session(&topic).await.unwrap(), None);
         engine
@@ -14669,4 +14673,97 @@ async fn restored_slack_thread_is_reused_and_legacy_chat_moves_on_first_output()
             .iter()
             .any(|call| call.starts_with("stop:thr_a:"))
     );
+}
+
+#[tokio::test]
+async fn session_topic_completes_and_replays_on_the_original_named_card() {
+    for (kind, chat_id) in [
+        (ChannelKind::Feishu, "oc_chat"),
+        (ChannelKind::Slack, "T:C"),
+    ] {
+        let parent = ConversationRef::new(kind, chat_id);
+        let topic = parent.with_topic_root("root");
+        let state = SqliteState::in_memory().await.unwrap();
+        let channel = Arc::new(FakeChannel {
+            topic_channel: Some(kind),
+            ..Default::default()
+        });
+        let engine = Engine::new(
+            Arc::new(FakeAgent::new()),
+            state.clone(),
+            vec![channel.clone()],
+        );
+        state
+            .save_session_topic(&parent, &SessionId::new("thr_a"), "root")
+            .await
+            .unwrap();
+        engine
+            .handle_inbound(InboundEnvelope::text(
+                "claim",
+                topic.clone(),
+                "owner",
+                "/current",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(channel.sent().last().unwrap().1.title, "Parser cleanup");
+        engine
+            .handle_agent_event(AgentEvent::AgentMessageDelta {
+                session_id: "thr_a".into(),
+                turn_id: "turn_one".into(),
+                item_id: "response".into(),
+                delta: "hello".into(),
+            })
+            .await
+            .unwrap();
+        let original = state
+            .list_turn_views()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|v| v.turn_id == "turn_one")
+            .unwrap()
+            .message;
+        assert_eq!(
+            channel.messages.lock().unwrap()[&original].title,
+            "Parser cleanup"
+        );
+        *channel.next_update_failures.lock().unwrap() = 1;
+        for _ in 0..2 {
+            engine
+                .handle_agent_event(AgentEvent::TurnCompleted {
+                    session_id: "thr_a".into(),
+                    turn_id: "turn_one".into(),
+                    status: TurnStatus::Completed,
+                    error: None,
+                })
+                .await
+                .unwrap();
+        }
+        let cards: Vec<_> = channel
+            .messages
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(message, v)| {
+                message.conversation == topic
+                    && v.subtitle
+                        .as_deref()
+                        .is_some_and(|s| s.starts_with("Turn turn_one"))
+            })
+            .map(|(message, _)| message.clone())
+            .collect();
+        assert_eq!(
+            cards.len(),
+            1,
+            "stream and completion must share one message in {kind}"
+        );
+        assert_eq!(cards[0], original);
+        let updates = channel.updated();
+        let (message, view) = updates.last().unwrap();
+        assert_eq!(message, &original);
+        assert_eq!(view.title, "Parser cleanup");
+        assert_eq!(view.status, agentix_core::ViewStatus::Success);
+        assert!(view.body.contains("hello"));
+    }
 }

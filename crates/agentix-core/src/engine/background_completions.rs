@@ -254,9 +254,10 @@ impl Request {
             buffer.merge_summary(history, self.output);
         }
         buffer.set_status(self.status.clone());
+        let name = self.agent.session_display_name(&self.session);
         let mut view = live_turn_view(
-            self.agent.session_display_name(&self.session),
-            label,
+            name,
+            &format!("{name} · {label}"),
             &self.turn,
             &buffer,
             if self.draining {
@@ -417,16 +418,7 @@ impl Request {
         {
             return Ok(recipient.conversation.clone());
         }
-        let label = self
-            .sessions
-            .cache
-            .lock()
-            .await
-            .get(&self.session)
-            .map_or_else(
-                || short_identifier(self.session.native_str()).to_owned(),
-                session_display_label,
-            );
+        let label = self.sessions.topic_title(&self.session).await;
         self.sessions
             .ensure_topic(
                 recipient.channel.as_ref(),
@@ -435,6 +427,25 @@ impl Request {
                 &label,
             )
             .await
+    }
+
+    async fn recipient_view(
+        &self,
+        recipient: &Recipient,
+        destination: &ConversationRef,
+        mut view: OutboundView,
+    ) -> (u64, OutboundView) {
+        if destination.topic_parts().is_some() {
+            view.title = self.sessions.topic_title(&self.session).await;
+        }
+        let epoch = if recipient.channel.supports_session_topics(destination) {
+            self.sessions.epoch(&recipient.conversation).await
+        } else {
+            let (epoch, button) = self.attachment_button(recipient).await;
+            view.actions.push(button);
+            epoch
+        };
+        (epoch, view)
     }
 
     async fn publish_one(
@@ -463,8 +474,6 @@ impl Request {
         if after_loading && message.is_none() {
             return None;
         }
-        let original_view = view;
-        let mut view = view.clone();
         let destination = match self.destination(recipient).await {
             Ok(chat) => chat,
             Err(error) => {
@@ -472,13 +481,10 @@ impl Request {
                 return None;
             }
         };
-        let epoch = if recipient.channel.supports_session_topics(&destination) {
-            self.sessions.epoch(&recipient.conversation).await
-        } else {
-            let (epoch, button) = self.attachment_button(recipient).await;
-            view.actions.push(button);
-            epoch
-        };
+        let original_view = view;
+        let (epoch, view) = self
+            .recipient_view(recipient, &destination, view.clone())
+            .await;
         let still_current = || async {
             self.valid(recipient).await
                 && self.sessions.epoch(&recipient.conversation).await == epoch

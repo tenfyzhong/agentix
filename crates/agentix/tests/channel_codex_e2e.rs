@@ -144,17 +144,33 @@ async fn feishu_message_traverses_channel_engine_and_codex_then_updates_feishu_s
         .complete_turn("thr_feishu_e2e", &turn_id, "feishu integration answer")
         .await;
     wait_until(|| async {
-        feishu
-            .requests()
-            .await
-            .iter()
-            .any(|request| request.body.contains("feishu integration answer"))
+        feishu.requests().await.iter().any(|request| {
+            request.body.contains("feishu integration answer") && request.body.contains("Completed")
+        })
     })
     .await;
     feishu.wait_for_acknowledgements(2).await;
 
     shutdown.cancel();
     join_stack(tasks).await;
+    let requests = feishu.requests().await;
+    let turn_requests: Vec<_> = requests
+        .iter()
+        .filter(|r| r.body.contains("run the integration"))
+        .collect();
+    assert_eq!(
+        turn_requests.iter().filter(|r| r.method == "POST").count(),
+        1
+    );
+    let completed = turn_requests
+        .iter()
+        .find(|r| r.body.contains("Completed") && r.body.contains("feishu integration answer"))
+        .unwrap();
+    assert_eq!(completed.method, "PATCH");
+    let payload: serde_json::Value = serde_json::from_str(&completed.body).unwrap();
+    let card: serde_json::Value =
+        serde_json::from_str(payload["content"].as_str().unwrap()).unwrap();
+    assert_eq!(card["header"]["title"]["content"], "Feishu integration");
 }
 
 #[test]

@@ -374,7 +374,7 @@ impl Engine {
                     prefix.len() == 64 && prefix.bytes().all(|b| b.is_ascii_hexdigit())
                 });
         let destination = if self.topic_mode(&previous) && !provisional {
-            let label = self.session_label(target).await;
+            let label = self.sessions.topic_title(target).await;
             self.sessions
                 .ensure_topic(
                     self.channel(previous.channel)?.as_ref(),

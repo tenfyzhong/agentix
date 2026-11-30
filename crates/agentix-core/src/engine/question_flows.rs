@@ -33,7 +33,6 @@ impl Engine {
             return Ok(());
         }
         let recipients = self.interactions.owners.lock().await.clone();
-        let label = self.session_label(&session).await;
         for (conversation, owner) in recipients {
             if conversation.topic_parts().is_some() {
                 continue;
@@ -45,14 +44,14 @@ impl Engine {
                         self.channel(conversation.channel)?.as_ref(),
                         &conversation,
                         &session,
-                        &label,
+                        &self.sessions.topic_title(&session).await,
                     )
                     .await?
             } else {
                 conversation
             };
             let mut view = OutboundView::text(
-                format!("{} · {label}", self.agent.session_display_name(&session)),
+                self.session_card_title(&conversation, &session).await,
                 "This session is waiting for your answer. Attach to view and answer the question.",
             );
             view.status = ViewStatus::Waiting;
@@ -79,6 +78,7 @@ impl Engine {
             let message = match self.send_view(&conversation, &view).await {
                 Ok(message) => message,
                 Err(EngineError::Channel(crate::ChannelError::TopicsUnsupported)) => {
+                    view.title = self.session_card_title(&parent, &session).await;
                     view.body = format!("{} · Attach to respond.", request.title);
                     view.actions = vec![self.attach_action(&parent, &owner, &session).await];
                     self.send_view(&parent, &view).await?
