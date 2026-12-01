@@ -706,6 +706,85 @@ owner_user_ids = [42]
     }
 
     #[tokio::test]
+    async fn managed_codex_can_spawn_a_hook_above_the_inherited_open_file_limit() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempdir().unwrap();
+        let launcher = d.path().join("codex");
+        std::fs::write(
+            &launcher,
+            r#"#!/bin/sh
+"$TEST_BINARY" --exact unix::hook_under_fd_pressure --ignored --nocapture > "$FIXTURE/hook-log" 2>&1
+echo "$?" > "$FIXTURE/result"
+kill -TERM "$PPID"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let config = write_config(d.path(), &d.path().join("upstream.sock"));
+        let mut source = std::fs::read_to_string(&config).unwrap().replace(
+            "kind = \"codex\"",
+            &format!(
+                "kind = \"codex\"\nproxy_endpoint = 'unix://{}'\ncommand = '{}'",
+                d.path().join("proxy.sock").display(),
+                launcher.display()
+            ),
+        );
+        source.push_str(&format!(
+            "\n[server]\nendpoint='unix://{}'\n",
+            d.path().join("control.sock").display()
+        ));
+        std::fs::write(&config, source).unwrap();
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            Command::new("/bin/sh")
+                .args(["-ec", r#"ulimit -Sn 256; ulimit -Hn 512; export AGENTIX_SERVICE_ENVIRONMENT_PID=$$; exec "$@""#, "fixture"])
+                .arg(env!("CARGO_BIN_EXE_agentix"))
+                .arg("--config")
+                .arg(config)
+                .arg("serve")
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", d.path())
+                .env("FIXTURE", d.path())
+                .env("HTTPS_PROXY", "http://127.0.0.1:1")
+                .env("TEST_BINARY", std::env::current_exe().unwrap())
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .expect("mock Codex must finish and stop the service")
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let log = std::fs::read_to_string(d.path().join("hook-log")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("result"))
+                .unwrap()
+                .trim(),
+            "0",
+            "{log}"
+        );
+        assert!(log.contains("1 passed"), "{log}");
+    }
+
+    #[test]
+    #[ignore = "invoked by the managed Codex launcher with isolated descriptor limits"]
+    fn hook_under_fd_pressure() {
+        let _files: Vec<_> = (0..300)
+            .map(|_| std::fs::File::open("/dev/null").expect("open session descriptor"))
+            .collect();
+        let hook = std::process::Command::new("/bin/sh")
+            .args(["-c", "ulimit -Sn; ulimit -Hn"])
+            .output()
+            .expect("spawn hook under descriptor pressure");
+        assert!(hook.status.success());
+        assert_eq!(hook.stdout, b"512\n512\n");
+    }
+
+    #[tokio::test]
     async fn serve_rejects_public_ws_without_auth_before_launching_upstream() {
         let d = tempdir().unwrap();
         let config = write_config(d.path(), &d.path().join("upstream.sock"));

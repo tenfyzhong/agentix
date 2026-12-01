@@ -465,11 +465,29 @@ async fn shutdown_signal() -> Result<()> {
         .context("signal handler failed")
 }
 
+#[cfg(unix)]
+fn raise_service_open_file_limit() -> nix::Result<()> {
+    use nix::sys::resource::{Resource::RLIMIT_NOFILE, getrlimit, setrlimit};
+
+    // Shared Codex sessions retain files, pipes and sockets in one app-server.
+    // Leave room for it to spawn hooks even under launchd's low soft limit.
+    let (soft, hard) = getrlimit(RLIMIT_NOFILE)?;
+    let target = hard.min(4096);
+    if soft < target {
+        setrlimit(RLIMIT_NOFILE, target, hard)?;
+    }
+    Ok(())
+}
+
 async fn serve(
     mut config: Config,
     config_path: &Path,
     proxy: agentix_codex::ProxyOptions,
 ) -> Result<()> {
+    #[cfg(unix)]
+    if let Err(error) = raise_service_open_file_limit() {
+        tracing::warn!(%error, "Could not raise the service open file limit");
+    }
     let _metrics_server = if config.metrics.enabled {
         let metrics = agentix_metrics::Metrics::new(
             agentix_metrics::Service::Agentix,
