@@ -320,7 +320,10 @@ async fn session_selection_exposes_read_only_history_and_menu() {
         .await;
     server.set_active_writer("thr_external").await;
     let client = Arc::new(CodexClient::connect(server.endpoint()).await.unwrap());
-    let channel = Arc::new(RecordingChannel::default());
+    let channel = Arc::new(RecordingChannel {
+        disable_flat_session_commands: true,
+        ..RecordingChannel::default()
+    });
     let state = SqliteState::in_memory().await.unwrap();
     let engine = Engine::new(client.clone(), state.clone(), vec![channel.clone()]);
     engine.handle_inbound(inbound("/sessions")).await.unwrap();
@@ -353,11 +356,19 @@ async fn session_selection_exposes_read_only_history_and_menu() {
         vec![(conversation, SessionId::new("thr_external"))]
     );
     let menu = channel.menus.lock().unwrap().last().unwrap().clone();
-    for name in ["current", "history", "detach"] {
-        assert!(menu.commands.iter().any(|c| c.name == name));
+    for name in ["sessions", "history"] {
+        assert!(
+            menu.commands.iter().any(|c| c.name == name),
+            "missing command /{name}"
+        );
     }
-    for name in ["stop", "model", "compact", "plan", "review"] {
-        assert!(menu.commands.iter().all(|c| c.name != name));
+    for name in [
+        "attach", "detach", "current", "last", "stop", "model", "compact", "plan", "review",
+    ] {
+        assert!(
+            menu.commands.iter().all(|c| c.name != name),
+            "unexpected command /{name}"
+        );
     }
     for text in ["New prompt", "/stop", "/model", "/queue"] {
         engine.handle_inbound(inbound(text)).await.unwrap();
@@ -2493,6 +2504,7 @@ fn inbound(text: &str) -> InboundEnvelope {
 
 #[derive(Clone, Default)]
 struct RecordingChannel {
+    disable_flat_session_commands: bool,
     streaming_interval: Option<Duration>,
     views: Arc<Mutex<Vec<OutboundView>>>,
     menus: Arc<Mutex<Vec<CommandMenu>>>,
@@ -2506,6 +2518,10 @@ impl RecordingChannel {
 
 #[async_trait]
 impl ChannelAdapter for RecordingChannel {
+    fn supports_flat_session_commands(&self) -> bool {
+        !self.disable_flat_session_commands
+    }
+
     fn streaming_update_interval(&self) -> Duration {
         self.streaming_interval.unwrap_or(Duration::from_secs(1))
     }
