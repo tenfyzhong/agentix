@@ -95,7 +95,7 @@ async fn telegram_private_topic_capability_links_and_delivery() {
     assert!(adapter.supports_session_topics(&parent));
     assert_eq!(
         adapter.topic_link(&topic).await.unwrap().as_deref(),
-        Some("https://t.me/agentix_bot/31")
+        Some("https://t.me/agentix_bot/31/31")
     );
     let view = OutboundView::text("Session title", "Streaming output");
     let message = adapter.send(&topic, &view).await.unwrap();

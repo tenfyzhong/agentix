@@ -478,10 +478,11 @@ impl ChannelAdapter for TelegramAdapter {
                 .topics
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Include the thread explicitly so clients can navigate straight to the topic.
             topics
                 .bot
                 .as_ref()
-                .map(|bot| format!("https://t.me/{}/{thread}", bot.username))
+                .map(|bot| format!("https://t.me/{}/{thread}/{thread}", bot.username))
         } else {
             (-1_000_000_000_000_i64)
                 .checked_sub(chat.0)

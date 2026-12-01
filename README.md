@@ -99,6 +99,8 @@ Starting a session in the terminal makes it visible in `/sessions`. **Create top
 
 Agentix enables **Threaded Mode** for Telegram bot private chats at startup using [Bot API 10.5 or later](https://core.telegram.org/bots/api#setmysettings). If it cannot enable topics, the Telegram service reports a startup error. In private chats, run `/sessions` in **General**, then open a session topic to send prompts. In Telegram supergroups, enable **Topics**, grant the bot **Manage Topics** as an administrator, and run `/sessions@your_bot_username` in **General**.
 
+If **Open topic** in an older Telegram session list leaves the list open, run `/sessions` again on the updated service to get fresh links.
+
 Mention the bot outside a session topic in group chats. Inside a topic, authorized owners can reply directly when the bot receives ordinary group messages. Feishu requires `im:message.group_msg` for these replies. Slack requires `message.channels` and `message.groups` for public and private channels respectively. If another Codex process owns the session's writer, the attachment is read-only; send prompts through the original process.
 
 Agentix and Taskix automatically load `agentix.env` and `taskix.env` beside their

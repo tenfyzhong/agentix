@@ -181,8 +181,9 @@ async fn telegram_private_sessions_create_reuse_and_deliver_to_independent_topic
     )])
     .await;
     for thread in [31, 32] {
-        let link = format!("https://t.me/agentix_bot/{thread}");
-        wait_for_telegram_request(&api, "sendmessage", ["Open topic", &link]).await;
+        let link = format!("https://t.me/agentix_bot/{thread}/{thread}");
+        let picker = wait_for_telegram_request(&api, "sendmessage", ["Open topic", &link]).await;
+        assert_eq!(picker["reply_markup"]["inline_keyboard"][0][0]["url"], link);
     }
     assert_eq!(
         api.requests()
@@ -324,7 +325,7 @@ async fn create_telegram_picker_topic(
     })])
     .await;
 
-    let link = format!("https://t.me/agentix_bot/{thread}");
+    let link = format!("https://t.me/agentix_bot/{thread}/{thread}");
     let picker = wait_for_telegram_request(api, "editmessagetext", [title, &link]).await;
     assert_eq!(
         picker["reply_markup"]["inline_keyboard"][0][0]["text"],
