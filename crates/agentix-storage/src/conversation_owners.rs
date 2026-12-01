@@ -70,7 +70,7 @@ impl SqliteState {
         &self,
         parent: &ConversationRef,
     ) -> Result<Option<String>, sqlx::Error> {
-        if parent.channel == ChannelKind::Telegram || parent.topic_parts().is_some() {
+        if parent.topic_parts().is_some() {
             return Ok(None);
         }
         let prefix = format!("{}:", parent.conversation_id);

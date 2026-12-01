@@ -1,8 +1,8 @@
 //! Reconcile a topic root in place once authoritative session metadata arrives.
 
 use crate::{
-    ChannelAdapter, ChannelError, ChannelKind, ConversationRef, MessageRef, OutboundView,
-    SessionId, SqliteState,
+    ChannelAdapter, ChannelError, ChannelKind, ConversationRef, OutboundView, SessionId,
+    SqliteState,
 };
 use agentix_domain::DeliveryAttempt;
 use agentix_storage::StoredSessionTopic;
@@ -50,8 +50,7 @@ struct TitleUpdate {
 }
 
 impl TopicTitles {
-    pub(super) fn replace_channels(&self, mut channels: TopicChannels) {
-        channels.remove(&ChannelKind::Telegram);
+    pub(super) fn replace_channels(&self, channels: TopicChannels) {
         *self.roots.channels.lock().unwrap() = channels;
     }
 
@@ -177,7 +176,8 @@ impl TopicRoots {
                 continue;
             };
             let update = async {
-                let current = if verify {
+                // Telegram's Bot API cannot read a native topic by its ID.
+                let current = if verify && topic.parent.channel != ChannelKind::Telegram {
                     channel
                         .existing_topic_root(&topic.parent, &topic.root)
                         .await?
@@ -248,11 +248,18 @@ async fn patch_root(
     topic: &StoredSessionTopic,
     view: &OutboundView,
 ) -> Result<(), EngineError> {
-    let message = MessageRef::new(topic.parent.clone(), &topic.root);
-    // A lost reply can mean the edit actually succeeded. Retry the root ID itself.
-    DeliveryAttempt::default()
-        .run(channel.update(&topic.parent, &message, view))
-        .await?;
+    // Telegram lifecycle text is sent inside the topic. Its native header has only a title.
+    let needs_remote_edit = topic.parent.channel != ChannelKind::Telegram
+        || topic
+            .rendered_title
+            .as_deref()
+            .is_none_or(|title| !channel.topic_root_title_matches(title, &view.title));
+    if needs_remote_edit {
+        // A lost reply can mean the edit actually succeeded. Retry the root ID itself.
+        DeliveryAttempt::default()
+            .run(channel.update_session_topic_root(&topic.parent, &topic.root, view))
+            .await?;
+    }
     state
         .mark_topic_rendered(topic, session, &view.title, &view.body)
         .await?;

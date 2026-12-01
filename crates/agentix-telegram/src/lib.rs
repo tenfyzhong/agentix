@@ -1,8 +1,10 @@
 //! Telegram long-polling channel adapter.
 
 mod rate_limit;
+mod topics;
 
 use rate_limit::RateLimiter;
+use topics::{GetBotInfo, Topics, forum_thread, parse_address, topic_name};
 
 use std::collections::HashSet;
 use std::sync::{Arc, RwLock};
@@ -15,11 +17,11 @@ use agentix_domain::{
 use async_trait::async_trait;
 use telegram_markdown_v2::{UnsupportedTagsStrategy, convert_with_strategy};
 use teloxide::prelude::*;
-use teloxide::requests::{Output, Request};
+use teloxide::requests::{HasPayload, JsonRequest, Output, Request};
 use teloxide::sugar::request::RequestLinkPreviewExt;
 use teloxide::types::{
     BotCommand, BotCommandScope, InlineKeyboardButton, InlineKeyboardMarkup, MenuButton, MessageId,
-    ParseMode,
+    ParseMode, ThreadId,
 };
 
 const BASE_MENU_COMMANDS: [(&str, &str); 4] = [
@@ -131,6 +133,7 @@ fn replied_text(message: &Message) -> Option<&str> {
 #[derive(Clone)]
 pub struct TelegramAdapter {
     bot: Bot,
+    topics: Arc<RwLock<Topics>>,
     policy: TelegramPolicy,
     owner_claim: Option<OwnerClaim>,
     rate_limiter: Arc<RateLimiter>,
@@ -141,20 +144,14 @@ pub struct TelegramAdapter {
 impl TelegramAdapter {
     #[must_use]
     pub fn new(token: impl Into<String>, owner_user_ids: impl IntoIterator<Item = u64>) -> Self {
-        Self {
-            bot: Bot::new(token.into()),
-            policy: TelegramPolicy::new(owner_user_ids),
-            owner_claim: None,
-            rate_limiter: Arc::new(RateLimiter::default()),
-            messages: MessageCenter::default(),
-            menu_commands: menu_commands(),
-        }
+        Self::with_bot(Bot::new(token.into()), TelegramPolicy::new(owner_user_ids))
     }
 
     #[must_use]
     pub fn with_bot(bot: Bot, policy: TelegramPolicy) -> Self {
         Self {
             bot,
+            topics: Arc::default(),
             policy,
             owner_claim: None,
             rate_limiter: Arc::new(RateLimiter::default()),
@@ -219,6 +216,50 @@ impl TelegramAdapter {
         .map_err(|error| ChannelError::Transport(error.to_string()))?;
         Ok(())
     }
+    fn inbound_address(&self, message: &Message) -> Option<ConversationRef> {
+        let mut topics = self
+            .topics
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        topics.observe(&message.chat);
+        topics.inbound_address(message)
+    }
+
+    fn accept_message_text(
+        &self,
+        message: &Message,
+        user_id: u64,
+        text: &str,
+        username: &str,
+        conversation: &ConversationRef,
+    ) -> Option<String> {
+        self.policy
+            .accept_text(user_id, message.chat.is_private(), text, username)
+            .or_else(|| {
+                (conversation.topic_parts().is_some() && self.policy.is_owner(user_id))
+                    .then(|| text.trim().to_owned())
+            })
+    }
+
+    async fn bot_info(&self) -> Result<(u64, String), ChannelError> {
+        let info = self
+            .request(
+                JsonRequest::new(self.bot.clone(), GetBotInfo {}),
+                "getMe",
+                None,
+            )
+            .await
+            .map_err(|_| {
+                ChannelError::Transport("Telegram getMe failed while resolving bot identity".into())
+            })?;
+        let identity = (info.id, info.username.clone());
+        self.topics
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .bot = Some(info);
+        Ok(identity)
+    }
+
     async fn forward_message(
         &self,
         message: &Message,
@@ -232,26 +273,21 @@ impl TelegramAdapter {
             return Ok(());
         };
         if let Some(code) = parse_claim_command(text) {
-            handle_owner_claim(
-                self,
-                message.chat.id,
-                user.id.0,
-                code,
-                message.chat.is_private(),
-            )
-            .await;
+            handle_owner_claim(self, message, user.id.0, code).await;
             return Ok(());
         }
+        let Some(conversation) = self.inbound_address(message) else {
+            return Ok(());
+        };
         let Some(text) =
-            self.policy
-                .accept_text(user.id.0, message.chat.is_private(), text, username)
+            self.accept_message_text(message, user.id.0, text, username, &conversation)
         else {
             return Ok(());
         };
         let text = include_reply_context(&text, replied_text(message));
         let envelope = InboundEnvelope::text(
             format!("{}:{}", message.chat.id.0, message.id.0),
-            ConversationRef::new(ChannelKind::Telegram, message.chat.id.0.to_string()),
+            conversation,
             user.id.0.to_string(),
             text,
         )
@@ -276,20 +312,19 @@ impl TelegramAdapter {
             let username = edit_username.clone();
             async move {
                 if let (Some(user), Some(text)) = (message.from.as_ref(), message.text())
-                    && let Some(text) = adapter.policy.accept_text(
+                    && let Some(conversation) = adapter.inbound_address(&message)
+                    && let Some(text) = adapter.accept_message_text(
+                        &message,
                         user.id.0,
-                        message.chat.is_private(),
                         text,
                         &username,
+                        &conversation,
                     )
                 {
                     let original = format!("{}:{}", message.chat.id.0, message.id.0);
                     let envelope = InboundEnvelope {
                         event_id: format!("{original}:edit:{}", update.id.0),
-                        conversation: ConversationRef::new(
-                            ChannelKind::Telegram,
-                            message.chat.id.0.to_string(),
-                        ),
+                        conversation,
                         owner_id: user.id.0.to_string(),
                         direct_chat: message.chat.is_private(),
                         payload: agentix_domain::InboundPayload::TextEdited {
@@ -309,21 +344,107 @@ impl TelegramAdapter {
 
     async fn initialize_bot(&self) -> Result<String, ChannelError> {
         let started = std::time::Instant::now();
-        let me = self
-            .request(self.bot.get_me(), "getMe", None)
-            .await
-            .map_err(|error| ChannelError::Transport(error.to_string()))?;
+        let (_, username) = self.bot_info().await?;
         self.register_menu().await?;
         tracing::info!(
             elapsed_ms = started.elapsed().as_millis(),
             "Telegram initialization completed; starting update polling"
         );
-        Ok(me.username().to_owned())
+        Ok(username)
     }
 }
 
 #[async_trait]
 impl ChannelAdapter for TelegramAdapter {
+    fn supports_session_topics(&self, conversation: &ConversationRef) -> bool {
+        parse_chat_id(conversation).is_ok_and(|chat| {
+            self.topics
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .enabled(chat)
+        })
+    }
+
+    async fn register_session_topic(&self, topic: &ConversationRef) {
+        self.topics
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .register(topic);
+    }
+
+    async fn create_session_topic(
+        &self,
+        parent: &ConversationRef,
+        view: &OutboundView,
+    ) -> Result<String, ChannelError> {
+        let chat_id = parse_chat_id(parent)?;
+        let topic = self
+            .request(
+                self.bot
+                    .create_forum_topic(chat_id, topic_name(&view.title)),
+                "createForumTopic",
+                Some(chat_id),
+            )
+            .await
+            .map_err(|error| delivery_error(&error))?;
+        Ok(topic.thread_id.0.0.to_string())
+    }
+
+    async fn update_session_topic_root(
+        &self,
+        parent: &ConversationRef,
+        root: &str,
+        view: &OutboundView,
+    ) -> Result<(), ChannelError> {
+        let (chat_id, Some(thread)) = parse_address(&parent.with_topic_root(root))? else {
+            return Err(ChannelError::InvalidPayload(
+                "Telegram topic ID is missing".into(),
+            ));
+        };
+        let request = self
+            .bot
+            .edit_forum_topic(chat_id, thread)
+            .name(topic_name(&view.title));
+        match self.request(request, "editForumTopic", Some(chat_id)).await {
+            Ok(_) => Ok(()),
+            Err(teloxide::RequestError::Api(teloxide::ApiError::Unknown(ref error)))
+                if matches!(
+                    error.as_str(),
+                    "Bad Request: TOPIC_NOT_MODIFIED" | "Bad Request: topic not modified"
+                ) =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(delivery_error(&error)),
+        }
+    }
+
+    fn topic_root_title_matches(&self, rendered: &str, expected: &str) -> bool {
+        topic_name(rendered) == topic_name(expected)
+    }
+
+    async fn topic_link(&self, topic: &ConversationRef) -> Result<Option<String>, ChannelError> {
+        let (chat, Some(ThreadId(MessageId(thread)))) = parse_address(topic)? else {
+            return Ok(None);
+        };
+        let link = if chat.0 > 0 {
+            let topics = self
+                .topics
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            topics
+                .bot
+                .as_ref()
+                .map(|bot| format!("https://t.me/{}/{thread}", bot.username))
+        } else {
+            (-1_000_000_000_000_i64)
+                .checked_sub(chat.0)
+                .filter(|group| *group > 0)
+                .map(|group| format!("https://t.me/c/{group}/{thread}"))
+        };
+        Ok(link)
+    }
+
     async fn replace_owners(&self, owners: &[String]) {
         *self
             .policy
@@ -355,13 +476,8 @@ impl ChannelAdapter for TelegramAdapter {
     }
 
     async fn identity(&self) -> Result<Option<String>, ChannelError> {
-        let me = self
-            .request(self.bot.get_me(), "getMe", None)
-            .await
-            .map_err(|_| {
-                ChannelError::Transport("Telegram getMe failed while resolving bot identity".into())
-            })?;
-        Ok(Some(me.user.id.0.to_string()))
+        let (id, _) = self.bot_info().await?;
+        Ok(Some(id.to_string()))
     }
 
     fn streaming_update_interval(&self) -> std::time::Duration {
@@ -414,10 +530,9 @@ impl ChannelAdapter for TelegramAdapter {
                         else {
                             return;
                         };
-                        let conversation = ConversationRef::new(
-                            ChannelKind::Telegram,
-                            message.chat.id.0.to_string(),
-                        );
+                        let Some(conversation) = adapter.inbound_address(message) else {
+                            return;
+                        };
                         let envelope = InboundEnvelope::action_from_message(
                             query.id.0.clone(),
                             conversation.clone(),
@@ -457,17 +572,16 @@ impl ChannelAdapter for TelegramAdapter {
     ) -> Result<MessageRef, ChannelError> {
         let guard = agentix_metrics::global().start(agentix_metrics::Operation::TelegramSend);
         let result = async {
-            let chat_id = parse_chat_id(conversation)?;
-            let request = self
+            let (chat_id, thread_id) = parse_address(conversation)?;
+            let mut request = self
                 .bot
                 .send_message(chat_id, render_text(view))
                 .parse_mode(ParseMode::MarkdownV2)
                 .disable_link_preview(true);
-            let request = if let Some(keyboard) = render_keyboard(&view.actions) {
-                request.reply_markup(keyboard)
-            } else {
-                request
-            };
+            request.payload_mut().message_thread_id = thread_id;
+            if let Some(keyboard) = render_keyboard(&view.actions) {
+                request = request.reply_markup(keyboard);
+            }
             let message = self
                 .request(request, "sendMessage", Some(chat_id))
                 .await
@@ -596,7 +710,7 @@ impl ChannelAdapter for TelegramAdapter {
         menu: &CommandMenu,
     ) -> Result<(), ChannelError> {
         let chat_id = parse_chat_id(conversation)?;
-        let commands = menu
+        let mut commands = menu
             .commands
             .iter()
             .map(|command| {
@@ -608,6 +722,16 @@ impl ChannelAdapter for TelegramAdapter {
                 BotCommand::new(&command.name, description)
             })
             .collect::<Vec<_>>();
+        // Telegram shares this menu with General and the other topics in the chat.
+        if conversation.topic_parts().is_some()
+            && !commands.iter().any(|command| command.command == "sessions")
+            && let Some(sessions) = self
+                .menu_commands
+                .iter()
+                .find(|command| command.command == "sessions")
+        {
+            commands.insert(0, sessions.clone());
+        }
         self.request(
             self.bot
                 .set_my_commands(commands)
@@ -625,12 +749,11 @@ impl ChannelAdapter for TelegramAdapter {
 
 async fn handle_owner_claim(
     adapter: &TelegramAdapter,
-    chat_id: ChatId,
+    message: &Message,
     owner_user_id: u64,
     code: &str,
-    private_chat: bool,
 ) {
-    if !private_chat {
+    if !message.chat.is_private() {
         return;
     }
     let Some(claim) = adapter.owner_claim.as_ref() else {
@@ -644,7 +767,7 @@ async fn handle_owner_claim(
             adapter.policy.add_owner(owner_user_id);
             send_claim_response(
                 adapter,
-                chat_id,
+                message,
                 "Owner claimed. This Telegram account can now use Agentix.",
             )
             .await;
@@ -652,7 +775,7 @@ async fn handle_owner_claim(
         Ok(false) => {
             send_claim_response(
                 adapter,
-                chat_id,
+                message,
                 "The claim code is invalid or expired. Generate a new code in the local Agentix terminal.",
             )
             .await;
@@ -661,7 +784,7 @@ async fn handle_owner_claim(
             tracing::error!(%error, "failed to persist claimed Telegram owner");
             send_claim_response(
                 adapter,
-                chat_id,
+                message,
                 "Owner claim failed. Check the Agentix server logs and try again.",
             )
             .await;
@@ -682,15 +805,11 @@ fn parse_claim_command(input: &str) -> Option<&str> {
     words.next().is_none().then_some(code)
 }
 
-async fn send_claim_response(adapter: &TelegramAdapter, chat_id: ChatId, text: &str) {
-    if let Err(error) = adapter
-        .request(
-            adapter.bot.send_message(chat_id, text),
-            "sendMessage",
-            Some(chat_id),
-        )
-        .await
-    {
+async fn send_claim_response(adapter: &TelegramAdapter, message: &Message, text: &str) {
+    let chat_id = message.chat.id;
+    let mut request = adapter.bot.send_message(chat_id, text);
+    request.payload_mut().message_thread_id = forum_thread(message);
+    if let Err(error) = adapter.request(request, "sendMessage", Some(chat_id)).await {
         tracing::warn!(%error, "failed to send Telegram owner claim response");
     }
 }
@@ -864,7 +983,15 @@ pub fn render_keyboard(actions: &[ActionButton]) -> Option<InlineKeyboardMarkup>
             actions
                 .iter()
                 .map(|action| {
-                    InlineKeyboardButton::callback(action.label.clone(), action.token.clone())
+                    if let Some(url) = action
+                        .url
+                        .as_deref()
+                        .and_then(|url| url::Url::parse(url).ok())
+                    {
+                        InlineKeyboardButton::url(action.label.clone(), url)
+                    } else {
+                        InlineKeyboardButton::callback(action.label.clone(), action.token.clone())
+                    }
                 })
                 .collect::<Vec<_>>()
         })
@@ -873,16 +1000,7 @@ pub fn render_keyboard(actions: &[ActionButton]) -> Option<InlineKeyboardMarkup>
 }
 
 fn parse_chat_id(conversation: &ConversationRef) -> Result<ChatId, ChannelError> {
-    if conversation.channel != ChannelKind::Telegram {
-        return Err(ChannelError::InvalidPayload(
-            "Telegram adapter received a non-Telegram conversation".into(),
-        ));
-    }
-    conversation
-        .conversation_id
-        .parse::<i64>()
-        .map(ChatId)
-        .map_err(|error| ChannelError::InvalidPayload(error.to_string()))
+    parse_address(conversation).map(|(chat, _)| chat)
 }
 
 fn render_plain_text_with_limit(text: &str, max_bytes: usize) -> String {

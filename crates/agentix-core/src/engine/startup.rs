@@ -136,10 +136,10 @@ impl Engine {
                 channel.register_flat_chat(&parent);
             }
             for (topic, session, exited) in self.state.topic_routes_with_lifecycle(*kind).await? {
+                channel.register_session_topic(&topic).await;
                 if channel.supports_session_topics(&topic) {
                     *topic_sessions.entry(session).or_insert(false) |= exited;
                 }
-                channel.register_session_topic(&topic).await;
             }
         }
         Ok(topic_sessions)

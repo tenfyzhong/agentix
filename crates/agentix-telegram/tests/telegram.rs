@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use agentix_domain::{
     ActionButton, ActionStyle, ChannelAdapter, ChannelCommand, ChannelKind, CommandMenu,
-    ConversationRef, MessageRef, OutboundView, ViewStatus,
+    ConversationRef, InboundPayload, MessageRef, OutboundView, ViewStatus,
 };
 use agentix_telegram::{
     TelegramAdapter, TelegramOwnerClaimer, TelegramPolicy, attached_menu_commands,
@@ -19,6 +19,123 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use support::MockTelegramApi;
+
+#[tokio::test]
+async fn telegram_private_topic_capability_links_and_delivery() {
+    let server = MockTelegramApi::start().await;
+    let bot = Bot::new("test").set_api_url(server.api_url().parse().unwrap());
+    let adapter = TelegramAdapter::with_bot(bot, TelegramPolicy::new([42]));
+    let parent = ConversationRef::new(ChannelKind::Telegram, "42");
+    let topic = parent.with_topic_root("31");
+
+    adapter.identity().await.unwrap();
+    assert!(!adapter.supports_session_topics(&parent));
+    server.enable_private_topics();
+    adapter.identity().await.unwrap();
+    assert!(adapter.supports_session_topics(&parent));
+    assert_eq!(
+        adapter.topic_link(&topic).await.unwrap().as_deref(),
+        Some("https://t.me/agentix_bot/31")
+    );
+    let view = OutboundView::text("Session title", "Streaming output");
+    let message = adapter.send(&topic, &view).await.unwrap();
+    assert_eq!(message.conversation, topic);
+    adapter.update(&topic, &message, &view).await.unwrap();
+    adapter.send(&parent, &view).await.unwrap();
+
+    let requests = server.requests().await;
+    let bodies: Vec<serde_json::Value> = requests
+        .iter()
+        .filter(|request| !request.target.to_ascii_lowercase().ends_with("/getme"))
+        .map(|request| serde_json::from_str(&request.body).unwrap())
+        .collect();
+    assert_eq!(bodies[0]["chat_id"], 42);
+    assert_eq!(bodies[0]["message_thread_id"], 31);
+    assert_eq!(bodies[1]["chat_id"], 42);
+    assert_eq!(bodies[1]["message_id"], 77);
+    assert!(bodies[1].get("message_thread_id").is_none());
+    assert!(bodies[2].get("message_thread_id").is_none());
+}
+
+#[tokio::test]
+async fn telegram_forum_topics_route_owner_text_edits_and_callbacks_without_a_mention() {
+    let server = MockTelegramApi::start().await;
+    let bot = Bot::new("test").set_api_url(server.api_url().parse().unwrap());
+    let adapter = TelegramAdapter::with_bot(bot, TelegramPolicy::new([42]));
+    let parent = ConversationRef::new(ChannelKind::Telegram, "-1000000012345");
+    let topic = parent.with_topic_root("31");
+    adapter.register_session_topic(&topic).await;
+
+    let message = |id: u32, thread: u32, user: u64, text: &str| {
+        serde_json::json!({
+            "message_id": id,
+            "date": 1,
+            "chat": {"id": -1_000_000_012_345_i64, "type": "supergroup", "title": "Forum", "is_forum": true},
+            "from": {"id": user, "is_bot": false, "first_name": "User"},
+            "text": text,
+            "is_topic_message": true,
+            "message_thread_id": thread,
+        })
+    };
+    server.push_updates(vec![
+        serde_json::json!({"update_id": 101, "message": message(10, 31, 7, "stranger")}),
+        serde_json::json!({"update_id": 102, "message": message(11, 32, 42, "@agentix_bot unrelated topic")}),
+        serde_json::json!({"update_id": 103, "message": message(12, 31, 42, "hello")}),
+        serde_json::json!({"update_id": 104, "edited_message": message(12, 31, 42, "edited")}),
+        serde_json::json!({
+            "update_id": 105,
+            "callback_query": {
+                "id": "topic-action",
+                "from": {"id": 42, "is_bot": false, "first_name": "Owner"},
+                "chat_instance": "mock-chat-instance",
+                "message": message(13, 31, 9001, "Choose"),
+                "data": "action-token"
+            }
+        }),
+        serde_json::json!({"update_id": 106, "message": message(14, 1, 42, "@agentix_bot /sessions")}),
+    ]).await;
+    let shutdown = CancellationToken::new();
+    let (sender, mut receiver) = mpsc::channel(8);
+    let task = tokio::spawn({
+        let adapter = adapter.clone();
+        let shutdown = shutdown.clone();
+        async move { adapter.run(sender, shutdown).await }
+    });
+    let events = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        let mut events = Vec::new();
+        for _ in 0..4 {
+            events.push(receiver.recv().await.unwrap());
+        }
+        events
+    })
+    .await
+    .unwrap();
+    shutdown.cancel();
+    task.await.unwrap().unwrap();
+
+    assert!(adapter.supports_session_topics(&parent));
+    assert_eq!(events[0].conversation, topic);
+    assert_eq!(events[0].payload, InboundPayload::Text("hello".into()));
+    assert_eq!(events[1].conversation, topic);
+    assert!(
+        matches!(&events[1].payload, InboundPayload::TextEdited { text, .. } if text == "edited")
+    );
+    assert_eq!(events[2].conversation, topic);
+    assert_eq!(
+        events[2].payload,
+        InboundPayload::Action {
+            token: "action-token".into(),
+            message: Some(MessageRef::new(topic.clone(), "13"))
+        }
+    );
+    assert_eq!(events[3].conversation, parent);
+    assert_eq!(events[3].payload, InboundPayload::Text("/sessions".into()));
+    assert!(receiver.try_recv().is_err());
+    assert_eq!(
+        adapter.topic_link(&topic).await.unwrap().as_deref(),
+        Some("https://t.me/c/12345/31")
+    );
+}
 
 #[tokio::test]
 async fn unchanged_message_edit_is_successful() {

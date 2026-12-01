@@ -87,6 +87,259 @@ async fn telegram_message_traverses_channel_engine_and_codex_then_updates_telegr
     join_stack(tasks).await;
 }
 
+#[tokio::test]
+async fn telegram_private_sessions_create_reuse_and_deliver_to_independent_topics() {
+    let codex = MockCodexAppServer::start();
+    let expected = [
+        ("thr_telegram_parser", "Parser cleanup", "parser answer"),
+        ("thr_telegram_daemon", "Daemon startup", "daemon answer"),
+    ];
+    for (session, title, _) in expected {
+        codex
+            .add_thread(MockThread::new(session, title, "/work/telegram"))
+            .await;
+    }
+    let client = Arc::new(CodexClient::connect(codex.endpoint()).await.unwrap());
+    let api = MockTelegramApi::start().await;
+    api.enable_private_topics();
+    let bot = Bot::new("test-token").set_api_url(api.api_url().parse().unwrap());
+    let channel = Arc::new(TelegramAdapter::with_bot(bot, TelegramPolicy::new([42])));
+    let shutdown = CancellationToken::new();
+    let state = SqliteState::in_memory().await.unwrap();
+    let engine = Arc::new(Engine::new(
+        client.clone(),
+        state.clone(),
+        vec![channel.clone()],
+    ));
+    let tasks = spawn_channel_stack(client, channel, shutdown.clone(), engine);
+    let parent = ConversationRef::new(ChannelKind::Telegram, "42");
+    let picker_thread = 90;
+    api.push_updates(vec![telegram_topic_message(
+        300,
+        10,
+        picker_thread,
+        "/sessions",
+    )])
+    .await;
+
+    for (index, (session, title, _)) in expected.into_iter().enumerate() {
+        let thread = 31 + i32::try_from(index).unwrap();
+        create_telegram_picker_topic(&api, title, picker_thread, thread, 301 + index).await;
+        let session = agentix_core::SessionId::new(session);
+        let root = thread.to_string();
+        assert_eq!(
+            state.session_topic(&parent, &session).await.unwrap(),
+            Some(root.clone())
+        );
+        assert_eq!(
+            state
+                .current_session(&parent.with_topic_root(&root))
+                .await
+                .unwrap(),
+            None
+        );
+    }
+
+    api.push_updates(vec![
+        telegram_topic_message(303, 11, 31, "work on parser"),
+        telegram_topic_message(304, 12, 32, "work on daemon"),
+    ])
+    .await;
+    for (index, (session, _, answer)) in expected.into_iter().enumerate() {
+        let turn = wait_for_value(|| codex.latest_turn_id(session)).await;
+        let prompt = ["work on parser", "work on daemon"][index];
+        let sent = wait_for_telegram_request(&api, "sendmessage", [prompt]).await;
+        assert_eq!(
+            sent["message_thread_id"],
+            31 + i32::try_from(index).unwrap()
+        );
+        codex.complete_turn(session, &turn, answer).await;
+        wait_for_telegram_request(&api, "editmessagetext", [answer, prompt]).await;
+    }
+
+    api.push_updates(vec![telegram_topic_message(
+        305,
+        13,
+        picker_thread,
+        "/sessions",
+    )])
+    .await;
+    for thread in [31, 32] {
+        let link = format!("https://t.me/agentix_bot/{thread}");
+        wait_for_telegram_request(&api, "sendmessage", ["Open topic", &link]).await;
+    }
+    assert_eq!(
+        api.requests()
+            .await
+            .iter()
+            .filter(|r| r.target.to_ascii_lowercase().ends_with("/createforumtopic"))
+            .count(),
+        2
+    );
+    verify_telegram_topic_lifecycle(&api, &tasks.engine).await;
+    verify_telegram_background_topic(&api, &codex, &tasks.engine).await;
+    shutdown.cancel();
+    join_stack(tasks).await;
+}
+
+async fn verify_telegram_topic_lifecycle(api: &MockTelegramApi, engine: &Engine) {
+    engine
+        .handle_agent_event(agentix_core::AgentEvent::SessionTitleChanged {
+            session_id: "thr_telegram_parser".into(),
+            title: "Updated parser title".into(),
+        })
+        .await
+        .unwrap();
+    let rename = wait_for_telegram_request(api, "editforumtopic", ["Updated parser title"]).await;
+    assert_eq!(rename["message_thread_id"], 31);
+    engine
+        .handle_agent_event(agentix_core::AgentEvent::SessionExited {
+            session_id: "thr_telegram_daemon".into(),
+        })
+        .await
+        .unwrap();
+    let exit =
+        wait_for_telegram_request(api, "sendmessage", ["session exited", "Daemon startup"]).await;
+    assert_eq!(exit["message_thread_id"], 32);
+    engine
+        .handle_agent_event(agentix_core::AgentEvent::SessionResumed {
+            session_id: "thr_telegram_daemon".into(),
+        })
+        .await
+        .unwrap();
+    let resume = wait_for_telegram_request(api, "sendmessage", ["session resumed"]).await;
+    assert_eq!(resume["message_thread_id"], 32);
+}
+
+async fn verify_telegram_background_topic(
+    api: &MockTelegramApi,
+    codex: &MockCodexAppServer,
+    engine: &Engine,
+) {
+    let session = "thr_telegram_background";
+    let turn = "turn_background";
+    codex
+        .add_thread(
+            MockThread::new(session, "Background session", "/work/telegram").with_turn(
+                codex_support::MockTurn::completed(turn, "background prompt", "background answer"),
+            ),
+        )
+        .await;
+    engine
+        .handle_agent_event(agentix_core::AgentEvent::TurnCompleted {
+            session_id: session.into(),
+            turn_id: turn.into(),
+            status: agentix_core::TurnStatus::Completed,
+            error: None,
+        })
+        .await
+        .unwrap();
+    let notice = wait_for_telegram_request(api, "sendmessage", ["Background turn"]).await;
+    assert_eq!(notice["message_thread_id"], 33);
+    assert!(notice.get("reply_markup").is_none());
+    if !notice["text"]
+        .as_str()
+        .unwrap()
+        .contains("background answer")
+    {
+        wait_for_telegram_request(api, "editmessagetext", ["background answer"]).await;
+    }
+}
+
+async fn create_telegram_picker_topic(
+    api: &MockTelegramApi,
+    title: &str,
+    picker_thread: i32,
+    thread: i32,
+    update_id: usize,
+) {
+    let picker = wait_for_telegram_request(api, "sendmessage", [title, "Create topic"]).await;
+    assert_eq!(picker["message_thread_id"], picker_thread);
+    let token = &picker["reply_markup"]["inline_keyboard"][0][0]["callback_data"];
+    assert!(token.is_string());
+    let message = telegram_topic_message(0, 77, picker_thread, "Session picker");
+    api.push_updates(vec![serde_json::json!({
+        "update_id": update_id,
+        "callback_query": {
+            "id": format!("create-topic-{update_id}"),
+            "from": {"id":42,"is_bot":false,"first_name":"Owner"},
+            "chat_instance": "mock-chat",
+            "message": message["message"],
+            "data": token
+        }
+    })])
+    .await;
+
+    let link = format!("https://t.me/agentix_bot/{thread}");
+    let picker = wait_for_telegram_request(api, "editmessagetext", [title, &link]).await;
+    assert_eq!(
+        picker["reply_markup"]["inline_keyboard"][0][0]["text"],
+        "Open topic"
+    );
+    assert_eq!(picker["reply_markup"]["inline_keyboard"][0][0]["url"], link);
+    let created = telegram_request(api, "createforumtopic", [title])
+        .await
+        .unwrap();
+    assert_eq!(created["name"], title);
+}
+
+async fn wait_for_telegram_request<const N: usize>(
+    api: &MockTelegramApi,
+    method: &str,
+    fragments: [&str; N],
+) -> serde_json::Value {
+    let result = tokio::time::timeout(ROUND_TRIP_TIMEOUT, async {
+        loop {
+            if let Some(response) = telegram_request(api, method, fragments).await {
+                return response;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    let Ok(response) = result else {
+        let requests: Vec<_> = api
+            .requests()
+            .await
+            .into_iter()
+            .rev()
+            .filter(|request| {
+                let method = request.target.to_ascii_lowercase();
+                !method.ends_with("getupdates") && !method.ends_with("setmycommands")
+            })
+            .take(8)
+            .collect();
+        panic!("missing {method} with {fragments:?}, requests: {requests:?}");
+    };
+    response
+}
+
+async fn telegram_request<const N: usize>(
+    api: &MockTelegramApi,
+    method: &str,
+    fragments: [&str; N],
+) -> Option<serde_json::Value> {
+    api.requests().await.iter().find_map(|request| {
+        (request.target.to_ascii_lowercase().ends_with(method)
+            && fragments
+                .iter()
+                .all(|fragment| request.body.contains(fragment)))
+        .then(|| serde_json::from_str(&request.body).unwrap())
+    })
+}
+
+fn telegram_topic_message(
+    update_id: u64,
+    message_id: i32,
+    thread: i32,
+    text: &str,
+) -> serde_json::Value {
+    let mut update = telegram_message(update_id, message_id, text);
+    update["message"]["message_thread_id"] = thread.into();
+    update["message"]["is_topic_message"] = true.into();
+    update
+}
+
 #[test]
 fn feishu_message_traverses_channel_engine_and_codex_then_updates_feishu() {
     with_feishu_sdk_stack(

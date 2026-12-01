@@ -472,6 +472,13 @@ impl ChannelAdapter for OrderedChannel {
     async fn topic_link(&self, topic: &ConversationRef) -> Result<Option<String>, ChannelError> {
         self.inner.topic_link(topic).await
     }
+    async fn create_session_topic(
+        &self,
+        parent: &ConversationRef,
+        view: &OutboundView,
+    ) -> Result<String, ChannelError> {
+        self.inner.create_session_topic(parent, view).await
+    }
     async fn existing_topic_root(
         &self,
         parent: &ConversationRef,

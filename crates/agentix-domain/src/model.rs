@@ -124,7 +124,9 @@ impl ConversationRef {
         let valid_parent = match self.channel {
             ChannelKind::Slack => parent.split_once(':').is_some(),
             ChannelKind::Feishu => !parent.contains(':'),
-            ChannelKind::Telegram => false,
+            ChannelKind::Telegram => {
+                parent.parse::<i64>().is_ok() && root.parse::<i32>().is_ok_and(|id| id > 0)
+            }
         };
         (valid_parent && !root.is_empty()).then(|| (Self::new(self.channel, parent), root))
     }
@@ -144,10 +146,14 @@ mod topic_tests {
 
     #[test]
     fn topic_addresses_round_trip_platform_parent_and_root() {
-        for (kind, id) in [(ChannelKind::Slack, "T:C"), (ChannelKind::Feishu, "oc_1")] {
+        for (kind, id, root) in [
+            (ChannelKind::Slack, "T:C", "root"),
+            (ChannelKind::Feishu, "oc_1", "root"),
+            (ChannelKind::Telegram, "-1000000012345", "31"),
+        ] {
             let parent = ConversationRef::new(kind, id);
-            let topic = parent.with_topic_root("root");
-            assert_eq!(topic.topic_parts(), Some((parent.clone(), "root")));
+            let topic = parent.with_topic_root(root);
+            assert_eq!(topic.topic_parts(), Some((parent.clone(), root)));
             assert_eq!(parent.topic_parts(), None);
         }
     }

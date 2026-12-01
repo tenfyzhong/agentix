@@ -297,6 +297,27 @@ pub trait ChannelAdapter: Send + Sync {
         Ok(None)
     }
 
+    /// Create the channel's topic anchor and return its durable identifier.
+    async fn create_session_topic(
+        &self,
+        parent: &ConversationRef,
+        view: &OutboundView,
+    ) -> Result<String, ChannelError> {
+        self.send(parent, view)
+            .await
+            .map(|message| message.message_id)
+    }
+
+    async fn update_session_topic_root(
+        &self,
+        parent: &ConversationRef,
+        root: &str,
+        view: &OutboundView,
+    ) -> Result<(), ChannelError> {
+        self.update(parent, &MessageRef::new(parent.clone(), root), view)
+            .await
+    }
+
     /// Read an existing Agentix-authored session root. Foreign messages are never returned.
     async fn existing_topic_root(
         &self,

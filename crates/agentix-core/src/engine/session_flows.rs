@@ -348,7 +348,7 @@ impl Engine {
             };
             let action_tokens = vec![action.token.clone()];
             if let Some(mut card) = telegram_card {
-                if !is_current {
+                if topic_mode || !is_current {
                     card.actions.push(action.clone());
                 }
                 telegram_cards.push(card);
@@ -371,8 +371,15 @@ impl Engine {
             actions,
         };
         if !telegram_cards.is_empty() {
-            self.send_telegram_picker(conversation, telegram_cards, &picker_messages)
-                .await?;
+            if topic_mode {
+                for card in &telegram_cards {
+                    self.send_picker_view(conversation, &topic_picker, card)
+                        .await?;
+                }
+            } else {
+                self.send_telegram_picker(conversation, telegram_cards, &picker_messages)
+                    .await?;
+            }
         } else if topic_mode {
             self.send_picker_view(conversation, &topic_picker, &view)
                 .await?;
