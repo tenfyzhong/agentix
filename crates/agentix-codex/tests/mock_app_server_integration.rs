@@ -1172,8 +1172,12 @@ async fn session_button_attach_returns_latest_history_across_repeated_reconnects
     let history = views.last().unwrap();
     assert!(history.body.contains("show the latest history"));
     assert!(history.body.contains("Latest history returned."));
-    assert_eq!(history.actions[0].label, "Stop");
+    assert!(history.actions.is_empty());
     server.wait_for_request_count("thread/turns/list", 3).await;
+
+    engine.handle_inbound(inbound("/stop")).await.unwrap();
+    let thread = server.thread("thr_button").await.unwrap();
+    assert_eq!(thread.turns[0].status, "interrupted");
 }
 
 #[tokio::test]

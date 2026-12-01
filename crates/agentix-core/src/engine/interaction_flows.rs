@@ -141,7 +141,7 @@ impl Engine {
             .lock()
             .await
             .retain(|_, key| key.session_id != id);
-        self.clear_session_stop_actions(&id).await?;
+        self.clear_running_turn_checkpoint(&id).await?;
         Ok(())
     }
 
@@ -390,19 +390,6 @@ impl Engine {
                     return Err(EngineError::InvalidAction);
                 }
                 self.control_queue(conversation, &action).await?;
-            }
-            UiAction::Stop {
-                session_id,
-                turn_id,
-            } => {
-                self.turns
-                    .stop_actions
-                    .lock()
-                    .await
-                    .remove(&(session_id.clone(), turn_id.clone()));
-                self.turns.pending_prompts.request_stop(&session_id);
-                self.turns.pending_prompts.take_stop(&session_id);
-                self.operations.stop(&session_id, &turn_id).await?;
             }
             UiAction::Resolve {
                 interaction,

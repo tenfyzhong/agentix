@@ -181,10 +181,6 @@ enum UiAction {
         session_id: SessionId,
         action: String,
     },
-    Stop {
-        session_id: SessionId,
-        turn_id: String,
-    },
     Resolve {
         interaction: InteractionKey,
         decision: InteractionDecision,
@@ -217,9 +213,6 @@ impl UiAction {
             }
             | Self::Attach(target)
             | Self::AttachFromPicker {
-                session_id: target, ..
-            }
-            | Self::Stop {
                 session_id: target, ..
             }
             | Self::QueueControl {
@@ -865,8 +858,8 @@ impl Engine {
             if self.sessions.current(&conversation).await.as_ref() != Some(&session) {
                 continue;
             }
-            if let Err(error) = self.clear_session_stop_actions(&session).await {
-                tracing::warn!(%error, %session, "failed to disable stale session controls");
+            if let Err(error) = self.clear_running_turn_checkpoint(&session).await {
+                tracing::warn!(%error, %session, "failed to clear the running turn checkpoint");
             }
             if let Err(error) = self
                 .reconcile_resumed_session(&conversation, &session)
@@ -952,7 +945,6 @@ impl Engine {
                 self.interactions.pending.lock().await.clear();
                 self.interactions.questions.lock().await.clear();
                 self.interactions.reply_modes.lock().await.clear();
-                self.turns.stop_actions.lock().await.clear();
                 return Ok(());
             }
             AgentEvent::SessionTitleChanged { session_id, title } => {

@@ -120,10 +120,8 @@ that limit is reached. Failed edits to a known receipt receive two retries with
 failure leaves the worker waiting for a subsequent state change; it does not
 automatically repeat an ambiguous post. These receipts do not grant turn actions.
 
-Switching or detaching revokes the old Stop action before editing its card. That
-visual cleanup has a 250 ms budget per card so a stalled edit cannot indefinitely
-hold session navigation. If the edit fails or times out, the old button may remain
-visible, but its token is invalid and cannot stop either session.
+Switching or detaching removes the previous running turn's message checkpoint.
+The previous card remains available as conversation history.
 
 ```mermaid
 flowchart TD
@@ -156,7 +154,7 @@ automatic retry.
 
 Missing input history is recovered outside the session event dispatch lane. An
 immediately available result is merged before rendering; a pending read does not
-hold back received output or Stop actions. Reads are deduplicated by session and
+hold back received output. Reads are deduplicated by session and
 turn, with at most eight active reads. Completion wakes the runtime and is applied
 under the normal session/conversation reservation. Recovery updates the original
 card, including an already archived completed turn, without overwriting newer

@@ -5,8 +5,7 @@ use tokio::sync::Mutex;
 
 use super::{InteractionKey, PendingInteractionView, PendingSessionInput, TurnBuffer, UiAction};
 use crate::{
-    ActionButton, ActionRegistry, AgentAdapter, ConversationRef, MessageRef, SessionId,
-    WorkspaceRuntimePort,
+    ActionRegistry, AgentAdapter, ConversationRef, MessageRef, SessionId, WorkspaceRuntimePort,
 };
 
 pub(super) struct BackgroundNotification {
@@ -30,7 +29,6 @@ pub(super) struct TurnCoordinator {
     pub(super) buffers: Mutex<HashMap<(SessionId, String), TurnBuffer>>,
     pub(super) views: Mutex<HashMap<(SessionId, String), MessageRef>>,
     pub(super) last_renders: Mutex<HashMap<(SessionId, String), Instant>>,
-    pub(super) stop_actions: Mutex<HashMap<(SessionId, String), ActionButton>>,
     pub(super) background_notifications: Mutex<HashMap<SessionId, BackgroundNotification>>,
 }
 
@@ -45,7 +43,6 @@ impl Default for TurnCoordinator {
             buffers: Mutex::new(HashMap::new()),
             views: Mutex::new(HashMap::new()),
             last_renders: Mutex::new(HashMap::new()),
-            stop_actions: Mutex::new(HashMap::new()),
             background_notifications: Mutex::new(HashMap::new()),
         }
     }
@@ -141,7 +138,6 @@ pub(super) struct InteractionCoordinator {
     pub(super) actions: Mutex<ActionRegistry<UiAction>>,
     pub(super) pending: Mutex<HashMap<InteractionKey, PendingInteractionView>>,
     pub(super) questions: Mutex<Vec<super::question_flows::QueuedQuestion>>,
-    pub(super) turn_action_groups: Mutex<HashMap<(SessionId, String), String>>,
     pub(super) reply_modes: Mutex<HashMap<ConversationRef, InteractionKey>>,
     pub(super) session_inputs: Mutex<HashMap<ConversationRef, PendingSessionInput>>,
     pub(super) owners: Mutex<HashMap<ConversationRef, String>>,
@@ -154,7 +150,6 @@ impl Default for InteractionCoordinator {
             actions: Mutex::new(ActionRegistry::default()),
             pending: Mutex::new(HashMap::new()),
             questions: Mutex::new(Vec::new()),
-            turn_action_groups: Mutex::new(HashMap::new()),
             reply_modes: Mutex::new(HashMap::new()),
             session_inputs: Mutex::new(HashMap::new()),
             owners: Mutex::new(HashMap::new()),

@@ -2259,13 +2259,18 @@ async fn unattached_completion_finishes_cached_turn_without_removing_newer_activ
             },
         );
         engine
-            .replace_stop_action(
-                &key,
-                &ConversationRef::new(ChannelKind::Telegram, "chat"),
-                Some("owner"),
-                true,
-            )
-            .await;
+            .state
+            .save_turn_view(&super::StoredTurnView {
+                session_id: session.clone(),
+                turn_id: "old".into(),
+                message: MessageRef::new(ConversationRef::new(ChannelKind::Telegram, "chat"), "m"),
+                owner_id: Some("owner".into()),
+                user_text: String::new(),
+                agent_text: String::new(),
+                status: crate::TurnStatus::InProgress,
+            })
+            .await
+            .unwrap();
         if cold {
             engine.archive_turn(&session, "old").await.unwrap();
         }
@@ -2290,15 +2295,7 @@ async fn unattached_completion_finishes_cached_turn_without_removing_newer_activ
             .await
             .unwrap()
             .unwrap();
-        assert!(!engine.turns.stop_actions.lock().await.contains_key(&key));
-        assert!(
-            !engine
-                .interactions
-                .turn_action_groups
-                .lock()
-                .await
-                .contains_key(&key)
-        );
+        assert!(engine.state.list_turn_views().await.unwrap().is_empty());
         assert_eq!(archived.buffer.status, crate::TurnStatus::Completed);
         assert!(archived.buffer.terminal_elapsed.is_some());
         assert!(!engine.turns.buffers.lock().await.contains_key(&key));

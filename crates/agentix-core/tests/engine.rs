@@ -1298,7 +1298,6 @@ struct FakeChannel {
     next_send_failures: Arc<Mutex<usize>>,
     require_exit_notice_before_update: Arc<Mutex<bool>>,
     stall_updates: Arc<Mutex<bool>>,
-    reject_unchanged_updates: bool,
     next_send_gate: Arc<
         Mutex<
             Option<(
@@ -1484,10 +1483,6 @@ impl ChannelAdapter for FakeChannel {
                 *failures -= 1;
                 return Err(ChannelError::Transport("injected update failure".into()));
             }
-        }
-        if self.reject_unchanged_updates && self.messages.lock().unwrap().get(message) == Some(view)
-        {
-            return Err(ChannelError::Transport("message is not modified".into()));
         }
         self.messages
             .lock()
@@ -4349,7 +4344,7 @@ async fn fork_binding_storage_failure_does_not_repeat_remote_creation() {
 }
 
 #[tokio::test]
-async fn fork_binding_survives_old_stop_button_update_failure() {
+async fn fork_rebinds_without_editing_the_previous_running_card() {
     let agent = Arc::new(FakeAgent::new());
     let channel = Arc::new(FakeChannel::default());
     let state = SqliteState::in_memory().await.unwrap();
@@ -4362,20 +4357,13 @@ async fn fork_binding_survives_old_stop_button_update_failure() {
         .handle_inbound(inbound("chat-a", "working"))
         .await
         .unwrap();
-    let stop = channel
-        .sent()
-        .iter()
-        .flat_map(|(_, view)| &view.actions)
-        .find(|action| action.label == "Stop")
-        .unwrap()
-        .token
-        .clone();
+    assert_eq!(state.list_turn_views().await.unwrap().len(), 1);
     *channel.next_update_failures.lock().unwrap() = 1;
     let conversation = ConversationRef::new(ChannelKind::Telegram, "chat-a");
     let input = || InboundEnvelope::text("fork-once", conversation.clone(), "owner", "/fork");
     let first = engine.handle_inbound(input()).await;
     engine.handle_inbound(input()).await.unwrap();
-    assert_eq!(*channel.next_update_failures.lock().unwrap(), 0);
+    assert_eq!(*channel.next_update_failures.lock().unwrap(), 1);
     assert_eq!(
         agent
             .calls()
@@ -4389,15 +4377,7 @@ async fn fork_binding_survives_old_stop_button_update_failure() {
         state.current_session(&conversation).await.unwrap(),
         Some(SessionId::new("thr_fork"))
     );
-    let _ = engine
-        .handle_inbound(InboundEnvelope::action(
-            "old-stop",
-            conversation,
-            "owner",
-            stop,
-        ))
-        .await;
-    assert!(!agent.calls().iter().any(|call| call.starts_with("stop:")));
+    assert!(state.list_turn_views().await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -4701,7 +4681,7 @@ async fn running_codex_turn_queues_follow_ups_and_exposes_them_in_im() {
 }
 
 #[tokio::test]
-async fn attach_hydrates_the_latest_running_turn_with_a_stop_action() {
+async fn attach_hydrates_the_latest_running_turn_for_steer_and_stop_commands() {
     let agent = Arc::new(FakeAgent::with_history(vec![TurnSummary {
         id: "turn_running".into(),
         status: TurnStatus::InProgress,
@@ -4720,8 +4700,7 @@ async fn attach_hydrates_the_latest_running_turn_with_a_stop_action() {
         .unwrap();
 
     let running = channel.sent().last().unwrap().1.clone();
-    assert_eq!(running.actions.len(), 1);
-    assert_eq!(running.actions[0].label, "Stop");
+    assert!(running.actions.is_empty());
 
     engine
         .handle_inbound(inbound_as("chat-a", "owner-42", "new direction"))
@@ -4734,12 +4713,7 @@ async fn attach_hydrates_the_latest_running_turn_with_a_stop_action() {
     );
 
     engine
-        .handle_inbound(InboundEnvelope::action(
-            "stop-hydrated-turn",
-            ConversationRef::new(ChannelKind::Telegram, "chat-a"),
-            "owner-42",
-            running.actions[0].token.clone(),
-        ))
+        .handle_inbound(inbound_as("chat-a", "owner-42", "/stop"))
         .await
         .unwrap();
     assert!(
@@ -4760,19 +4734,8 @@ async fn attach_hydrates_the_latest_running_turn_with_a_stop_action() {
     assert_eq!(channel.updated().len(), 1);
 }
 
-fn visible_stop_messages(channel: &FakeChannel) -> Vec<MessageRef> {
-    channel
-        .messages
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|(_, view)| view.actions.iter().any(|action| action.label == "Stop"))
-        .map(|(message, _)| message.clone())
-        .collect()
-}
-
 #[tokio::test]
-async fn attach_stop_button_moves_to_only_the_latest_attached_running_turn() {
+async fn only_the_current_attachment_checkpoints_the_running_card() {
     for kind in [
         ChannelKind::Telegram,
         ChannelKind::Feishu,
@@ -4788,39 +4751,27 @@ async fn attach_stop_button_moves_to_only_the_latest_attached_running_turn() {
         }]));
         let channel = Arc::new(FakeChannel {
             channel_kind: Some(kind),
-            reject_unchanged_updates: true,
             streaming_interval: Some(std::time::Duration::ZERO),
             ..FakeChannel::default()
         });
-        let engine = Engine::new(
-            agent.clone(),
-            SqliteState::in_memory().await.unwrap(),
-            vec![channel.clone()],
-        );
+        let state = SqliteState::in_memory().await.unwrap();
+        let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
         let chat = ConversationRef::new(kind, "chat-a");
         let other_chat = ConversationRef::new(kind, "chat-b");
         let commands = [
-            (&chat, "/attach thr_a", true),
-            (&chat, "/history", true),
-            (&chat, "/attach thr_b", true),
-            (&chat, "/attach thr_a", true),
-            (&other_chat, "/attach thr_a", true),
-            (&other_chat, "/detach", false),
-            (&chat, "/attach thr_a", true),
-            (&chat, "/attach thr_b", false),
+            (&chat, "/attach thr_a", Some("thr_a")),
+            (&chat, "/history", Some("thr_a")),
+            (&chat, "/attach thr_b", Some("thr_b")),
+            (&chat, "/attach thr_a", Some("thr_a")),
+            (&other_chat, "/attach thr_a", Some("thr_a")),
+            (&other_chat, "/detach", None),
+            (&chat, "/attach thr_a", Some("thr_a")),
+            (&chat, "/attach thr_b", None),
         ];
-        for (index, (conversation, command, running)) in commands.into_iter().enumerate() {
+        for (index, (conversation, command, running_session)) in commands.into_iter().enumerate() {
             if index == 7 {
                 agent.history_turns.lock().unwrap()[0].status = TurnStatus::Completed;
             }
-            let old_token = visible_stop_messages(&channel).first().map(|message| {
-                (
-                    message.conversation.clone(),
-                    channel.messages.lock().unwrap()[message].actions[0]
-                        .token
-                        .clone(),
-                )
-            });
             engine
                 .handle_inbound(InboundEnvelope::text(
                     format!("command-{index}"),
@@ -4830,28 +4781,15 @@ async fn attach_stop_button_moves_to_only_the_latest_attached_running_turn() {
                 ))
                 .await
                 .unwrap();
-            let visible = visible_stop_messages(&channel);
-            let expect_button = running && kind != ChannelKind::Feishu;
+            let stored = state.list_turn_views().await.unwrap();
             assert_eq!(
-                visible.len(),
-                usize::from(expect_button),
+                stored.len(),
+                usize::from(running_session.is_some()),
                 "{kind:?}: {command}"
             );
-            if expect_button {
-                assert_eq!(&visible[0].conversation, conversation);
-            }
-            if command != "/history"
-                && let Some((old_conversation, token)) = old_token
-            {
-                let result = engine
-                    .handle_inbound(InboundEnvelope::action(
-                        format!("stale-stop-{index}"),
-                        old_conversation,
-                        "owner",
-                        token,
-                    ))
-                    .await;
-                assert!(matches!(result, Err(EngineError::InvalidAction)));
+            if let Some(session_id) = running_session {
+                assert_eq!(stored[0].session_id.as_str(), session_id);
+                assert_eq!(&stored[0].message.conversation, conversation);
             }
         }
         engine
@@ -4863,13 +4801,13 @@ async fn attach_stop_button_moves_to_only_the_latest_attached_running_turn() {
             })
             .await
             .unwrap();
-        assert!(visible_stop_messages(&channel).is_empty());
+        assert!(state.list_turn_views().await.unwrap().is_empty());
         assert!(!agent.calls().iter().any(|call| call.starts_with("stop:")));
     }
 }
 
 #[tokio::test]
-async fn attach_stop_button_does_not_return_on_superseded_turn_updates() {
+async fn superseded_turn_updates_do_not_replace_the_running_card_checkpoint() {
     let agent = Arc::new(FakeAgent::with_history(vec![TurnSummary {
         id: "turn_old".into(),
         status: TurnStatus::InProgress,
@@ -4882,11 +4820,8 @@ async fn attach_stop_button_does_not_return_on_superseded_turn_updates() {
         streaming_interval: Some(std::time::Duration::ZERO),
         ..FakeChannel::default()
     });
-    let engine = Engine::new(
-        agent.clone(),
-        SqliteState::in_memory().await.unwrap(),
-        vec![channel.clone()],
-    );
+    let state = SqliteState::in_memory().await.unwrap();
+    let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
     engine
         .handle_inbound(inbound("chat-a", "/attach thr_a"))
         .await
@@ -4898,7 +4833,7 @@ async fn attach_stop_button_does_not_return_on_superseded_turn_updates() {
         })
         .await
         .unwrap();
-    assert!(visible_stop_messages(&channel).is_empty());
+    assert!(state.list_turn_views().await.unwrap().is_empty());
     for turn in ["turn_new", "turn_old"] {
         engine
             .handle_agent_event(AgentEvent::AgentMessageDelta {
@@ -4909,7 +4844,9 @@ async fn attach_stop_button_does_not_return_on_superseded_turn_updates() {
             })
             .await
             .unwrap();
-        assert_eq!(visible_stop_messages(&channel).len(), 1);
+        let stored = state.list_turn_views().await.unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].turn_id, "turn_new");
     }
     engine
         .handle_agent_event(AgentEvent::TurnCompleted {
@@ -4938,18 +4875,19 @@ async fn attach_stop_button_does_not_return_on_superseded_turn_updates() {
         })
         .await
         .unwrap();
-    assert!(visible_stop_messages(&channel).is_empty());
+    assert!(state.list_turn_views().await.unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn late_output_cannot_restore_stop_on_an_old_turn_after_the_latest_turn_finishes() {
+async fn late_output_cannot_checkpoint_a_superseded_turn_after_the_latest_turn_finishes() {
     let channel = Arc::new(FakeChannel {
         streaming_interval: Some(std::time::Duration::ZERO),
         ..FakeChannel::default()
     });
+    let state = SqliteState::in_memory().await.unwrap();
     let engine = Engine::new(
         Arc::new(FakeAgent::new()),
-        SqliteState::in_memory().await.unwrap(),
+        state.clone(),
         vec![channel.clone()],
     );
     engine
@@ -4985,7 +4923,7 @@ async fn late_output_cannot_restore_stop_on_an_old_turn_after_the_latest_turn_fi
         })
         .await
         .unwrap();
-    assert!(visible_stop_messages(&channel).is_empty());
+    assert!(state.list_turn_views().await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -5027,8 +4965,7 @@ async fn attach_and_history_render_one_message_per_turn_with_distinct_speakers()
         attached[1].1.subtitle.as_deref(),
         Some("Turn turn_sec · Working 0s")
     );
-    assert_eq!(attached[1].1.actions.len(), 1);
-    assert_eq!(attached[1].1.actions[0].label, "Stop");
+    assert!(attached[1].1.actions.is_empty());
 
     engine
         .handle_inbound(inbound("chat-a", "/history"))
@@ -5241,7 +5178,7 @@ async fn simultaneous_session_streams_route_by_thread_id() {
 }
 
 #[tokio::test]
-async fn live_turn_has_owner_bound_stop_action() {
+async fn stop_command_interrupts_a_turn_first_observed_via_streamed_output() {
     let agent = Arc::new(FakeAgent::new());
     let channel = Arc::new(FakeChannel::default());
     let state = SqliteState::in_memory().await.unwrap();
@@ -5261,14 +5198,9 @@ async fn live_turn_has_owner_bound_stop_action() {
         .await
         .unwrap();
 
-    let action = channel.sent().last().unwrap().1.actions[0].clone();
+    assert!(channel.sent().last().unwrap().1.actions.is_empty());
     engine
-        .handle_inbound(InboundEnvelope::action(
-            "callback-1",
-            ConversationRef::new(ChannelKind::Telegram, "chat-a"),
-            "owner-42",
-            action.token,
-        ))
+        .handle_inbound(inbound_as("chat-a", "owner-42", "/stop"))
         .await
         .unwrap();
 
@@ -6160,7 +6092,7 @@ async fn graceful_shutdown_persists_the_binding_and_detaches_the_im() {
         })
         .await
         .unwrap();
-    assert_eq!(channel.sent().last().unwrap().1.actions.len(), 1);
+    assert!(channel.sent().last().unwrap().1.actions.is_empty());
 
     let mut notifications = engine.prepare_shutdown_notifications().await.unwrap();
     assert_eq!(notifications.len(), 1);
@@ -6223,7 +6155,7 @@ async fn restore_discards_an_attachment_when_its_session_is_no_longer_running() 
 }
 
 #[tokio::test]
-async fn restart_reuses_the_running_turn_message_and_replaces_its_stop_action() {
+async fn restart_removes_a_legacy_stop_button_from_the_running_message() {
     let agent = Arc::new(FakeAgent::new());
     let channel = Arc::new(FakeChannel::default());
     let directory = tempdir().unwrap();
@@ -6244,7 +6176,23 @@ async fn restart_reuses_the_running_turn_message_and_replaces_its_stop_action() 
         .await
         .unwrap();
     let running_message_id = format!("m{}", channel.sent().len());
-    let old_stop_token = channel.sent().last().unwrap().1.actions[0].token.clone();
+    let conversation = ConversationRef::new(ChannelKind::Telegram, "chat-a");
+    let running_message = MessageRef::new(conversation.clone(), running_message_id.clone());
+    let legacy_stop_token = "legacy-stop-token";
+    channel
+        .messages
+        .lock()
+        .unwrap()
+        .get_mut(&running_message)
+        .unwrap()
+        .actions
+        .push(agentix_core::ActionButton {
+            label: "Stop".into(),
+            token: legacy_stop_token.into(),
+            style: ActionStyle::Danger,
+            disabled: false,
+            url: None,
+        });
     drop(engine);
 
     let state = SqliteState::open(&state_path).await.unwrap();
@@ -6253,8 +6201,19 @@ async fn restart_reuses_the_running_turn_message_and_replaces_its_stop_action() 
     let restored = channel.updated();
     assert_eq!(restored.len(), 1);
     assert_eq!(restored[0].0.message_id, running_message_id);
-    assert_eq!(restored[0].1.actions.len(), 1);
-    assert_ne!(restored[0].1.actions[0].token, old_stop_token);
+    assert!(restored[0].1.actions.is_empty());
+    assert!(matches!(
+        restarted
+            .handle_inbound(InboundEnvelope::action(
+                "legacy-stop",
+                conversation,
+                "owner-42",
+                legacy_stop_token,
+            ))
+            .await,
+        Err(EngineError::InvalidAction),
+    ));
+    assert!(!agent.calls().iter().any(|call| call.starts_with("stop:")));
 
     restarted
         .handle_agent_event(AgentEvent::TurnCompleted {
@@ -6330,7 +6289,7 @@ async fn stream_updates_are_throttled_but_completion_flushes_latest_text() {
 }
 
 #[tokio::test]
-async fn running_turn_elapsed_time_refreshes_without_replacing_stop_action() {
+async fn running_turn_elapsed_time_refreshes_until_completion() {
     let agent = Arc::new(FakeAgent::new());
     let channel = Arc::new(FakeChannel::default());
     let state = SqliteState::in_memory().await.unwrap();
@@ -6349,8 +6308,7 @@ async fn running_turn_elapsed_time_refreshes_without_replacing_stop_action() {
         started.subtitle.as_deref(),
         Some("Turn turn_new · Working 0s")
     );
-    assert_eq!(started.actions.len(), 1);
-    let stop_token = started.actions[0].token.clone();
+    assert!(started.actions.is_empty());
     let updates = channel.updated().len();
     assert_eq!(engine.refresh_working_turns().await, 0);
     assert_eq!(channel.updated().len(), updates);
@@ -6361,7 +6319,7 @@ async fn running_turn_elapsed_time_refreshes_without_replacing_stop_action() {
     let refreshed_subtitle = refreshed.subtitle.as_deref().unwrap();
     assert!(refreshed_subtitle.starts_with("Turn turn_new · Working "));
     assert_ne!(refreshed_subtitle, "Turn turn_new · Working 0s");
-    assert_eq!(refreshed.actions[0].token, stop_token);
+    assert!(refreshed.actions.is_empty());
 
     engine
         .handle_agent_event(AgentEvent::TurnCompleted {
@@ -6389,15 +6347,30 @@ async fn running_turn_elapsed_time_refreshes_without_replacing_stop_action() {
 
 #[tokio::test]
 async fn feishu_running_card_refreshes_and_restores_without_a_stop_button() {
+    assert_running_card_without_stop_button(ChannelKind::Feishu, 1).await;
+}
+
+#[tokio::test]
+async fn slack_running_card_refreshes_and_restores_without_a_stop_button() {
+    assert_running_card_without_stop_button(ChannelKind::Slack, 2).await;
+}
+
+#[tokio::test]
+async fn telegram_running_card_refreshes_and_restores_without_a_stop_button() {
+    assert_running_card_without_stop_button(ChannelKind::Telegram, 5).await;
+}
+
+async fn assert_running_card_without_stop_button(channel_kind: ChannelKind, refresh_seconds: u64) {
     let agent = Arc::new(FakeAgent::new());
+    let refresh_interval = std::time::Duration::from_secs(refresh_seconds);
     let channel = Arc::new(FakeChannel {
-        channel_kind: Some(ChannelKind::Feishu),
+        channel_kind: Some(channel_kind),
         streaming_interval: Some(std::time::Duration::ZERO),
         ..FakeChannel::default()
     });
     let state = SqliteState::in_memory().await.unwrap();
     let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
-    let conversation = ConversationRef::new(ChannelKind::Feishu, "chat-a");
+    let conversation = ConversationRef::new(channel_kind, "chat-a");
     for (id, input) in [("attach", "/attach thr_a"), ("prompt", "run the tests")] {
         engine
             .handle_inbound(InboundEnvelope::text(
@@ -6414,7 +6387,7 @@ async fn feishu_running_card_refreshes_and_restores_without_a_stop_button() {
         started.subtitle.as_deref(),
         Some("Turn turn_new · Working 0s")
     );
-    assert!(started.actions.is_empty());
+    assert!(started.actions.is_empty(), "running card contains actions");
     let receipt = state
         .list_turn_views()
         .await
@@ -6431,14 +6404,14 @@ async fn feishu_running_card_refreshes_and_restores_without_a_stop_button() {
     assert!(restored.1.actions.is_empty());
 
     tokio::time::pause();
-    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    tokio::time::advance(refresh_interval).await;
     assert_eq!(engine.refresh_working_turns().await, 1);
     tokio::time::resume();
     let refreshed = channel.updated().last().unwrap().clone();
     assert_eq!(refreshed.0, receipt);
     assert_eq!(
         refreshed.1.subtitle.as_deref(),
-        Some("Turn turn_new · Working 1s")
+        Some(format!("Turn turn_new · Working {refresh_seconds}s").as_str())
     );
     assert!(refreshed.1.actions.is_empty());
 
@@ -6480,12 +6453,19 @@ async fn disconnect_invalidates_buttons_from_the_old_agent_connection() {
         .await
         .unwrap();
     engine
-        .handle_agent_event(AgentEvent::AgentMessageDelta {
+        .handle_agent_event(AgentEvent::InteractionRequested(InteractionRequest {
+            rpc_id: serde_json::json!("rpc-1"),
+            method: "item/commandExecution/requestApproval".into(),
             session_id: "thr_a".into(),
             turn_id: "turn_live".into(),
-            item_id: "item_a".into(),
-            delta: "working".into(),
-        })
+            item_id: Some("approval".into()),
+            kind: InteractionKind::CommandApproval,
+            title: "Command approval".into(),
+            detail: "cargo test".into(),
+            available_decisions: vec!["accept".into(), "decline".into()],
+            payload: serde_json::json!({}),
+            auto_resolution_ms: None,
+        }))
         .await
         .unwrap();
     let token = channel.sent().last().unwrap().1.actions[0].token.clone();
@@ -6530,7 +6510,7 @@ async fn exited_current_session_notifies_the_im_and_detaches() {
         })
         .await
         .unwrap();
-    let stop_token = channel.sent().last().unwrap().1.actions[0].token.clone();
+    assert!(channel.sent().last().unwrap().1.actions.is_empty());
     engine
         .handle_agent_event(AgentEvent::InteractionRequested(InteractionRequest {
             rpc_id: serde_json::json!(91),
@@ -6587,16 +6567,7 @@ async fn exited_current_session_notifies_the_im_and_detaches() {
         .await
         .unwrap_err();
     assert!(matches!(current_error, EngineError::NoCurrentSession));
-    let action_error = engine
-        .handle_inbound(InboundEnvelope::action(
-            "callback-after-session-exit",
-            conversation,
-            "owner-42",
-            stop_token,
-        ))
-        .await
-        .unwrap_err();
-    assert!(matches!(action_error, EngineError::InvalidAction));
+    assert!(persisted.list_turn_views().await.unwrap().is_empty());
     let approval_error = engine
         .handle_inbound(InboundEnvelope::action(
             "approval-after-session-exit",
@@ -6886,11 +6857,11 @@ async fn history_newer_uses_the_cursor_from_the_previous_page() {
 }
 
 #[tokio::test]
-async fn completion_invalidates_the_previous_stop_button() {
+async fn stop_command_after_completion_does_not_interrupt_the_finished_turn() {
     let agent = Arc::new(FakeAgent::new());
     let channel = Arc::new(FakeChannel::default());
     let state = SqliteState::in_memory().await.unwrap();
-    let engine = Engine::new(agent, state, vec![channel.clone()]);
+    let engine = Engine::new(agent.clone(), state, vec![channel.clone()]);
     engine
         .handle_inbound(inbound_as("chat-a", "owner-42", "/attach thr_a"))
         .await
@@ -6904,7 +6875,6 @@ async fn completion_invalidates_the_previous_stop_button() {
         })
         .await
         .unwrap();
-    let token = channel.sent().last().unwrap().1.actions[0].token.clone();
     engine
         .handle_agent_event(AgentEvent::TurnCompleted {
             session_id: "thr_a".into(),
@@ -6916,15 +6886,11 @@ async fn completion_invalidates_the_previous_stop_button() {
         .unwrap();
 
     let error = engine
-        .handle_inbound(InboundEnvelope::action(
-            "late-stop",
-            ConversationRef::new(ChannelKind::Telegram, "chat-a"),
-            "owner-42",
-            token,
-        ))
+        .handle_inbound(inbound_as("chat-a", "owner-42", "/stop"))
         .await
         .unwrap_err();
-    assert!(matches!(error, EngineError::InvalidAction));
+    assert!(matches!(error, EngineError::InvalidInput(_)));
+    assert!(!agent.calls().iter().any(|call| call.starts_with("stop:")));
 }
 
 async fn settle_background(engine: &Engine) {
@@ -7637,6 +7603,22 @@ async fn an_event_gap_expires_old_actions_and_recovers_the_latest_bound_history(
             item_id: "item".into(),
             delta: "old partial output".into(),
         })
+        .await
+        .unwrap();
+    engine
+        .handle_agent_event(AgentEvent::InteractionRequested(InteractionRequest {
+            rpc_id: serde_json::json!("rpc-1"),
+            method: "item/commandExecution/requestApproval".into(),
+            session_id: "thr_a".into(),
+            turn_id: "turn_live".into(),
+            item_id: Some("approval".into()),
+            kind: InteractionKind::CommandApproval,
+            title: "Command approval".into(),
+            detail: "cargo test".into(),
+            available_decisions: vec!["accept".into(), "decline".into()],
+            payload: serde_json::json!({}),
+            auto_resolution_ms: None,
+        }))
         .await
         .unwrap();
     let old_token = channel.sent().last().unwrap().1.actions[0].token.clone();
@@ -10205,16 +10187,16 @@ async fn attach_delivers_history_while_optional_title_lookup_is_pending() {
 }
 
 #[tokio::test]
-async fn session_switch_continues_when_old_stop_card_edit_stalls() {
-    assert_operation_continues_with_stalled_stop_card(false).await;
+async fn session_switch_retires_the_previous_checkpoint_without_editing_its_card() {
+    assert_navigation_retires_the_previous_checkpoint(false).await;
 }
 
 #[tokio::test]
-async fn detach_continues_when_old_stop_card_edit_stalls() {
-    assert_operation_continues_with_stalled_stop_card(true).await;
+async fn detach_retires_the_previous_checkpoint_without_editing_its_card() {
+    assert_navigation_retires_the_previous_checkpoint(true).await;
 }
 
-async fn assert_operation_continues_with_stalled_stop_card(detach: bool) {
+async fn assert_navigation_retires_the_previous_checkpoint(detach: bool) {
     let agent = Arc::new(FakeAgent::with_history(vec![last_turn_fixture(
         TurnStatus::InProgress,
     )]));
@@ -10225,7 +10207,7 @@ async fn assert_operation_continues_with_stalled_stop_card(detach: bool) {
         .handle_inbound(inbound("chat-a", "/attach thr_a"))
         .await
         .unwrap();
-    let old_token = channel.sent().last().unwrap().1.actions[0].token.clone();
+    assert_eq!(state.list_turn_views().await.unwrap().len(), 1);
     *agent.history_turns.lock().unwrap() = Vec::new();
     *channel.stall_updates.lock().unwrap() = true;
     tokio::time::timeout(
@@ -10236,7 +10218,7 @@ async fn assert_operation_continues_with_stalled_stop_card(detach: bool) {
         )),
     )
     .await
-    .expect("editing a revoked Stop button must not stall session navigation")
+    .expect("navigation must not wait for an edit to the previous card")
     .unwrap();
     let current = state
         .current_session(&ConversationRef::new(ChannelKind::Telegram, "chat-a"))
@@ -10250,18 +10232,7 @@ async fn assert_operation_continues_with_stalled_stop_card(detach: bool) {
             Some(SessionId::new("thr_b"))
         }
     );
-    assert!(matches!(
-        engine
-            .handle_inbound(InboundEnvelope::action(
-                "stale-navigation-stop",
-                ConversationRef::new(ChannelKind::Telegram, "chat-a"),
-                "owner",
-                old_token,
-            ))
-            .await,
-        Err(EngineError::InvalidAction)
-    ));
-    assert!(!agent.calls().iter().any(|call| call.starts_with("stop:")));
+    assert!(state.list_turn_views().await.unwrap().is_empty());
     if !detach {
         engine
             .handle_inbound(inbound("chat-a", "Continue immediately"))
@@ -10358,7 +10329,7 @@ async fn assert_slow_prompt_feedback(failure: Option<bool>) {
             Some(true) => agentix_core::ViewStatus::Warning,
         }
     );
-    assert_eq!(view.actions.len(), usize::from(failure.is_none()));
+    assert!(view.actions.is_empty());
     assert_eq!(
         agent
             .calls()
@@ -11086,10 +11057,10 @@ async fn runtime_pending_new_and_exit_keep_distinct_transitions() {
 }
 
 #[tokio::test]
-async fn runtime_pending_stop_uses_delta_turn_id_and_button_cancels_followups() {
-    for button in [false, true] {
+async fn runtime_pending_stop_uses_early_turn_id_and_cancels_followups() {
+    for started in [false, true] {
         let (engine, agent, channel, gate, _) = pending_runtime_input().await;
-        if button {
+        if started {
             engine
                 .handle_agent_event(AgentEvent::TurnStarted {
                     session_id: "thr_a".into(),
@@ -11114,25 +11085,10 @@ async fn runtime_pending_stop_uses_delta_turn_id_and_button_cancels_followups() 
             )))
             .await
             .unwrap();
-        let stop = if button {
-            let token = channel
-                .updated()
-                .into_iter()
-                .flat_map(|(_, view)| view.actions)
-                .find(|action| action.label == "Stop")
-                .unwrap()
-                .token;
-            InboundEnvelope::action(
-                "stop-early-card",
-                ConversationRef::new(ChannelKind::Telegram, "chat-a"),
-                "owner",
-                token,
-            )
-        } else {
-            inbound("chat-a", "/stop")
-        };
         engine
-            .execute_work(agentix_core::EngineWork::Inbound(stop))
+            .execute_work(agentix_core::EngineWork::Inbound(inbound(
+                "chat-a", "/stop",
+            )))
             .await
             .unwrap();
         let stopped_before_ack = agent
@@ -11610,7 +11566,7 @@ async fn runtime_pending_card_failure_after_exit_preserves_output() {
 }
 
 #[tokio::test]
-async fn runtime_pending_card_admitted_before_shutdown_cannot_restore_stop() {
+async fn runtime_pending_card_admitted_before_shutdown_cannot_update_its_message() {
     let (engine, _, channel, gate, release) = slow_pending_card().await;
     gate.notify_one();
     apply_next_pending_input(&engine).await;
@@ -11622,14 +11578,9 @@ async fn runtime_pending_card_admitted_before_shutdown_cannot_restore_stop() {
     .await
     .unwrap();
     engine.cancel_pending_prompts().await.unwrap();
+    let updates = channel.updated().len();
     engine.execute_work(delivered).await.unwrap();
-    assert!(
-        channel
-            .updated()
-            .iter()
-            .all(|(_, view)| view.actions.is_empty()),
-        "a card completion admitted before shutdown cannot enable Stop afterwards"
-    );
+    assert_eq!(channel.updated().len(), updates);
 }
 
 #[tokio::test]
@@ -13208,7 +13159,7 @@ async fn runtime_initial_attachment_preserves_content_received_during_history() 
             .iter()
             .any(|section| section.body.contains("live question"))
     );
-    assert!(live.1.actions.iter().any(|action| action.label == "Stop"));
+    assert!(live.1.actions.is_empty());
 }
 
 #[tokio::test]

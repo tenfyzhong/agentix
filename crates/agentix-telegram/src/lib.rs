@@ -760,6 +760,7 @@ impl ChannelAdapter for TelegramAdapter {
         let mut commands = menu
             .commands
             .iter()
+            .filter(|command| command.name != "stop")
             .map(|command| {
                 let description = if command.contextual {
                     format!("{ATTACHED_COMMAND_MARKER}{}", command.description)
@@ -892,7 +893,6 @@ pub fn attached_menu_commands() -> Vec<BotCommand> {
         ("rmux", "Manage rmux workspaces"),
         ("history", "Show recent conversation history"),
         ("queue", "Show queued follow-up messages"),
-        ("stop", "Stop the active turn"),
         ("compact", "Compact the session context"),
         ("fork", "Fork and attach a copy"),
         ("fast", "Toggle Fast mode"),
