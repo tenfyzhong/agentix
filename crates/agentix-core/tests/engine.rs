@@ -4831,8 +4831,13 @@ async fn attach_stop_button_moves_to_only_the_latest_attached_running_turn() {
                 .await
                 .unwrap();
             let visible = visible_stop_messages(&channel);
-            assert_eq!(visible.len(), usize::from(running), "{kind:?}: {command}");
-            if running {
+            let expect_button = running && kind != ChannelKind::Feishu;
+            assert_eq!(
+                visible.len(),
+                usize::from(expect_button),
+                "{kind:?}: {command}"
+            );
+            if expect_button {
                 assert_eq!(&visible[0].conversation, conversation);
             }
             if command != "/history"
@@ -6380,6 +6385,88 @@ async fn running_turn_elapsed_time_refreshes_without_replacing_stop_action() {
     let updates = channel.updated().len();
     assert_eq!(engine.refresh_working_turns().await, 0);
     assert_eq!(channel.updated().len(), updates);
+}
+
+#[tokio::test]
+async fn feishu_running_card_refreshes_and_restores_without_a_stop_button() {
+    let agent = Arc::new(FakeAgent::new());
+    let channel = Arc::new(FakeChannel {
+        channel_kind: Some(ChannelKind::Feishu),
+        streaming_interval: Some(std::time::Duration::ZERO),
+        ..FakeChannel::default()
+    });
+    let state = SqliteState::in_memory().await.unwrap();
+    let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
+    let conversation = ConversationRef::new(ChannelKind::Feishu, "chat-a");
+    for (id, input) in [("attach", "/attach thr_a"), ("prompt", "run the tests")] {
+        engine
+            .handle_inbound(InboundEnvelope::text(
+                id,
+                conversation.clone(),
+                "owner",
+                input,
+            ))
+            .await
+            .unwrap();
+    }
+    let started = channel.sent().last().unwrap().1.clone();
+    assert_eq!(
+        started.subtitle.as_deref(),
+        Some("Turn turn_new · Working 0s")
+    );
+    assert!(started.actions.is_empty());
+    let receipt = state
+        .list_turn_views()
+        .await
+        .unwrap()
+        .pop()
+        .unwrap()
+        .message;
+    drop(engine);
+
+    let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
+    assert_eq!(engine.restore_bindings().await.unwrap(), 1);
+    let restored = channel.updated().last().unwrap().clone();
+    assert_eq!(restored.0, receipt);
+    assert!(restored.1.actions.is_empty());
+
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    assert_eq!(engine.refresh_working_turns().await, 1);
+    tokio::time::resume();
+    let refreshed = channel.updated().last().unwrap().clone();
+    assert_eq!(refreshed.0, receipt);
+    assert_eq!(
+        refreshed.1.subtitle.as_deref(),
+        Some("Turn turn_new · Working 1s")
+    );
+    assert!(refreshed.1.actions.is_empty());
+
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "stop",
+            conversation.clone(),
+            "owner",
+            "/stop",
+        ))
+        .await
+        .unwrap();
+    assert!(
+        agent
+            .calls()
+            .iter()
+            .any(|call| call == "stop:thr_a:turn_new")
+    );
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "detach",
+            conversation,
+            "owner",
+            "/detach",
+        ))
+        .await
+        .unwrap();
+    assert!(state.list_turn_views().await.unwrap().is_empty());
 }
 
 #[tokio::test]

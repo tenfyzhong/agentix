@@ -1197,22 +1197,29 @@ impl Engine {
         self.turns.stop_actions.lock().await.remove(key);
         let owner_id = owner_id.filter(|_| can_stop)?;
         let action_group = Uuid::new_v4().simple().to_string();
-        let token = self
-            .issue_action(
-                conversation,
-                owner_id,
-                &action_group,
-                UiAction::Stop {
-                    session_id: key.0.clone(),
-                    turn_id: key.1.clone(),
-                },
+        let token = if conversation.channel == crate::ChannelKind::Feishu {
+            None
+        } else {
+            Some(
+                self.issue_action(
+                    conversation,
+                    owner_id,
+                    &action_group,
+                    UiAction::Stop {
+                        session_id: key.0.clone(),
+                        turn_id: key.1.clone(),
+                    },
+                )
+                .await,
             )
-            .await;
+        };
+        // The group tracks the running card for checkpoint cleanup even without a button.
         self.interactions
             .turn_action_groups
             .lock()
             .await
             .insert(key.clone(), action_group);
+        let token = token?;
         let action = ActionButton {
             url: None,
             disabled: false,
@@ -1380,7 +1387,8 @@ impl Engine {
             &buffer,
             delivery,
         );
-        if delivery == DeliveryClass::Live
+        if conversation.channel != crate::ChannelKind::Feishu
+            && delivery == DeliveryClass::Live
             && let Some(action) = self.turns.stop_actions.lock().await.get(&key).cloned()
         {
             view.actions.push(action);

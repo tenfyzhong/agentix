@@ -450,7 +450,9 @@ impl ChannelAdapter for FeishuAdapter {
                         .and_then(|value| value.as_str())
                         .filter(|command| command.starts_with('/'))
                         .map(str::to_owned);
-                    if token.is_none() && command.is_none() {
+                    // Previously sent command menus may still contain a stop button.
+                    if command.as_deref() == Some("/stop") || (token.is_none() && command.is_none())
+                    {
                         return Ok(());
                     }
                     if !policy.contains_owner(&owner_id) {
@@ -920,7 +922,11 @@ pub fn render_command_menu(menu: &CommandMenu) -> Result<CardDocument, ChannelEr
     } else {
         "Select a command."
     })));
-    for command in &menu.commands {
+    for command in menu
+        .commands
+        .iter()
+        .filter(|command| command.name != "stop")
+    {
         let marker = if command.contextual {
             ATTACHED_COMMAND_MARKER
         } else {

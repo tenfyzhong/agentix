@@ -261,6 +261,7 @@ async fn feishu_command_menu_is_sent_once_and_updated_for_attached_sessions() {
     let attached = CommandMenu::new(vec![
         ChannelCommand::new("sessions", "Browse running sessions"),
         ChannelCommand::new("status", "Show detailed session status").contextual(),
+        ChannelCommand::new("stop", "Stop the active turn").contextual(),
     ]);
 
     adapter
@@ -307,6 +308,10 @@ async fn feishu_command_menu_is_sent_once_and_updated_for_attached_sessions() {
     assert_eq!(
         updated_card["body"]["elements"][2]["behaviors"][0]["value"],
         serde_json::json!({"command": "/status"})
+    );
+    assert_eq!(
+        updated_card["body"]["elements"].as_array().unwrap().len(),
+        3
     );
 }
 
@@ -1181,6 +1186,15 @@ async fn feishu_mock_long_connection_forwards_messages_and_card_actions() {
     server.push_event(message_event(&now)).await;
     server.push_event(card_action_event()).await;
     server.push_event(card_command_event()).await;
+    let mut stop_button = card_command_event();
+    stop_button["header"]["event_id"] = serde_json::json!("ev_stop_command");
+    stop_button["event"]["action"]["value"]["command"] = serde_json::json!("/stop");
+    server.push_event(stop_button).await;
+    server
+        .push_event(message_event_from(
+            "om_stop", &now, "ou_owner", "/stop", "p2p",
+        ))
+        .await;
     let client = LarkClient::builder("mock-app", "mock-secret")
         .base_url(server.base_url())
         .max_retries(1)
@@ -1229,7 +1243,17 @@ async fn feishu_mock_long_connection_forwards_messages_and_card_actions() {
         command.payload,
         agentix_domain::InboundPayload::Text("/status".into())
     );
-    server.wait_for_acknowledgements(3).await;
+    let typed_stop = tokio::time::timeout(std::time::Duration::from_secs(2), receiver.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(typed_stop.event_id, "om_stop");
+    assert_eq!(
+        typed_stop.payload,
+        agentix_domain::InboundPayload::Text("/stop".into())
+    );
+    server.wait_for_acknowledgements(5).await;
+    assert!(receiver.try_recv().is_err());
 
     shutdown.cancel();
     tokio::time::timeout(std::time::Duration::from_secs(2), task)

@@ -56,7 +56,7 @@ Turn 019d… · Working 12s     short turn label, state, and elapsed time
 
 Each turn owns a separate IM message/card that is updated in place. Live turns, attach hydration, and `/history` share the same one-message-per-turn layout, with the user input and Markdown agent response shown in separate quoted sections beneath their respective headings. Only a short turn ID and a human-readable status appear in the header. Tool execution events and tool summaries are omitted from both live cards and history views so the conversation remains concise. Approval requests remain visible because they require an owner decision. A second session therefore updates a different message, even if events arrive simultaneously. Background completion and approval cards explicitly identify their background state.
 
-Running turn status includes a working duration that advances every five seconds on Telegram and every second on Feishu, and every two seconds on Slack, even when no agent delta arrives. The refresh edits the existing message/card and reuses its Stop action rather than issuing a new token. Terminal states stop refreshing and retain the final elapsed duration. Restored running turns measure elapsed time from the point Agentix observes them again.
+Running turn status includes a working duration that advances every five seconds on Telegram and every second on Feishu, and every two seconds on Slack, even when no agent delta arrives. The refresh edits the existing card. Telegram and Slack reuse the Stop button on that card. Feishu owners can send `/stop` to interrupt the turn. Terminal states stop refreshing and retain the final elapsed duration. Restored running turns measure elapsed time from the point Agentix observes them again.
 
 ## 4. Main flows
 
@@ -65,7 +65,7 @@ Running turn status includes a working duration that advances every five seconds
 1. The owner sends `/sessions` to discover running sessions. In topic mode, this command is available outside individual session topics.
 2. Agentix lists each running session in a numbered quote block with a title, visual status, and monospace workspace path. Paths inside the current user's Home directory use `~`; internal session IDs are hidden from the picker.
 3. In Slack, Feishu, Telegram private chats, and Telegram forum supergroups, a session without a topic in the current chat shows **Create topic**. Creation opens a native Telegram topic or sends a root card on Feishu and Slack, then updates that session's button in place to **Open topic**. The client uses **Open topic** to navigate directly to the existing topic from the picker. An owner's first reply takes control and submits the input. If another chat controls the session, the owner must first select **Take control** and resend the input. Flat chats use **Attach**. Feishu and Slack also accept `/attach <id>` in flat chats.
-4. Agentix subscribes upstream, atomically persists the binding, and loads only the latest turn. If it is still running, it becomes the live turn card with a fresh Stop action. `/history` remains the explicit way to load older turns.
+4. Agentix subscribes upstream, atomically persists the binding, and loads only the latest turn. If it is still running, it becomes the live turn card. Telegram and Slack add a fresh Stop action. `/history` remains the explicit way to load older turns.
 5. Transferring control between two flat conversations sends a “session moved” notice to the previous conversation.
 
 Feishu's **Open topic** button targets the latest reply when the picker is built. Running `/sessions` again picks up newer replies. If the thread is empty or Feishu does not return a reply position, the button opens the topic without a specific reply.
@@ -133,7 +133,7 @@ Status colors are semantic: blue for running, orange for waiting/warning, green 
 - Two simultaneous sessions cannot cross-post deltas or overwrite each other's message.
 - A switch during an active turn shows only critical old-session events.
 - Graceful shutdown checkpoints durable bindings, removes IM controls, shows the detached menu, and sends one offline notice per authorized Agentix private chat.
-- Restart sends one online notice per authorized Agentix private chat, restores still-running sessions and in-progress turn messages with fresh Stop actions, and discards saved bindings whose sessions are no longer attachable.
+- Restart sends one online notice per authorized Agentix private chat, restores still-running sessions and in-progress turn messages, renews Stop actions on Telegram and Slack, and discards saved bindings whose sessions are no longer attachable.
 - Transport loss and a confirmed local Codex process exit do not remove a durable binding. Manual detach, replacement by another attachment, or a rejected startup reattachment does.
 - A stale, repeated, cross-chat, or cross-owner button action is rejected.
 - A transport reconnect reinitializes the protocol and restores subscriptions.
