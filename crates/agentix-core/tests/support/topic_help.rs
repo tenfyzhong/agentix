@@ -46,13 +46,14 @@ async fn session_topic_help_lists_secondary_and_project_commands_before_attachme
     for (kind, chat_id) in [
         (ChannelKind::Feishu, "oc_chat"),
         (ChannelKind::Slack, "T:C"),
+        (ChannelKind::Telegram, "42"),
     ] {
         let (_dir, service, _) = task_fixture().await;
         let state = SqliteState::in_memory().await.unwrap();
         let parent = ConversationRef::new(kind, chat_id);
-        let topic = parent.with_topic_root("root");
+        let topic = parent.with_topic_root("31");
         state
-            .save_session_topic(&parent, &SessionId::new("thr_a"), "root")
+            .save_session_topic(&parent, &SessionId::new("thr_a"), "31")
             .await
             .unwrap();
         let channel = Arc::new(FakeChannel {
@@ -121,7 +122,7 @@ async fn session_topic_help_lists_secondary_and_project_commands_before_attachme
 
         for (event, conversation) in [
             ("parent-help", parent.clone()),
-            ("unmapped-help", parent.with_topic_root("unmapped")),
+            ("unmapped-help", parent.with_topic_root("32")),
         ] {
             engine
                 .handle_inbound(InboundEnvelope::text(
@@ -149,12 +150,13 @@ async fn session_topic_rejects_discovery_and_inspection_without_attaching() {
     for (kind, chat_id) in [
         (ChannelKind::Feishu, "oc_chat"),
         (ChannelKind::Slack, "T:C"),
+        (ChannelKind::Telegram, "42"),
     ] {
         let state = SqliteState::in_memory().await.unwrap();
         let parent = ConversationRef::new(kind, chat_id);
-        let topic = parent.with_topic_root("root");
+        let topic = parent.with_topic_root("31");
         state
-            .save_session_topic(&parent, &SessionId::new("thr_a"), "root")
+            .save_session_topic(&parent, &SessionId::new("thr_a"), "31")
             .await
             .unwrap();
         let channel = Arc::new(FakeChannel {
@@ -167,6 +169,8 @@ async fn session_topic_rejects_discovery_and_inspection_without_attaching() {
             "/sessions",
             "/sessions codex",
             "/sessions@agentix invalid-backend",
+            "/attach thr_b",
+            "/detach",
             "/current",
             "/last@agentix",
         ] {
@@ -184,7 +188,7 @@ async fn session_topic_rejects_discovery_and_inspection_without_attaching() {
             assert_eq!(destination, &topic);
             assert_eq!(view.title, "Invalid command", "{command}");
             assert!(view.actions.is_empty());
-            for hidden in ["sessions", "current", "last"] {
+            for hidden in ["sessions", "attach", "detach", "current", "last"] {
                 assert!(!has_command(&view.body, hidden), "unexpected {hidden}");
             }
         }
@@ -228,9 +232,91 @@ async fn session_topic_rejects_discovery_and_inspection_without_attaching() {
         );
         let menus = channel.synced_menus.lock().unwrap();
         let menu = menus.last().unwrap();
-        for hidden in ["sessions", "current", "last"] {
+        for hidden in ["sessions", "attach", "detach", "current", "last"] {
             assert!(!menu.commands.iter().any(|command| command.name == hidden));
         }
+    }
+}
+
+#[tokio::test]
+async fn telegram_parent_help_menu_and_typed_commands_follow_topic_mode() {
+    for topic_mode in [true, false] {
+        let state = SqliteState::in_memory().await.unwrap();
+        let chat = ConversationRef::new(ChannelKind::Telegram, "42");
+        let session = SessionId::new("thr_a");
+        let channel = Arc::new(FakeChannel {
+            topic_channel: topic_mode.then_some(ChannelKind::Telegram),
+            ..FakeChannel::default()
+        });
+        let engine = Engine::new(
+            Arc::new(FakeAgent::new()),
+            state.clone(),
+            vec![channel.clone()],
+        );
+        if topic_mode {
+            // A chat can already have a binding when its topic mode is enabled.
+            state.attach(&chat, &session).await.unwrap();
+            assert_eq!(engine.restore_bindings().await.unwrap(), 1);
+        } else {
+            engine
+                .handle_inbound(inbound("42", "/attach thr_a"))
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            state.current_session(&chat).await.unwrap(),
+            Some(session.clone())
+        );
+        {
+            let menus = channel.synced_menus.lock().unwrap();
+            let menu = menus.last().unwrap();
+            for command in ["detach", "current", "last"] {
+                assert_eq!(
+                    menu.commands.iter().any(|entry| entry.name == command),
+                    !topic_mode,
+                    "native menu {command} with topic mode {topic_mode}"
+                );
+            }
+            assert!(menu.commands.iter().any(|entry| entry.name == "sessions"));
+        }
+        engine.handle_inbound(inbound("42", "/help")).await.unwrap();
+        let help = channel.sent().pop().unwrap().1;
+        for command in ["attach", "detach", "current", "last"] {
+            assert_eq!(
+                has_command(&help.body, command),
+                !topic_mode,
+                "{command}: {}",
+                help.body
+            );
+        }
+
+        let commands: &[(&str, &str)] = if topic_mode {
+            &[
+                ("/attach thr_b", "Invalid command"),
+                ("/current", "Invalid command"),
+                ("/last", "Invalid command"),
+                ("/detach", "Invalid command"),
+            ]
+        } else {
+            &[
+                ("/current", "Codex · thr_a · Parser cleanup"),
+                ("/last", "Codex · thr_a · Parser cleanup"),
+                ("/detach", "Agentix"),
+            ]
+        };
+        for (command, title) in commands {
+            engine.handle_inbound(inbound("42", command)).await.unwrap();
+            let sent = channel.sent();
+            let (_, view) = sent.last().unwrap();
+            assert_eq!(view.title, *title, "{command}");
+            if !topic_mode && *command == "/last" {
+                assert!(view.body.contains("previous answer"));
+            }
+        }
+        assert_eq!(
+            state.current_session(&chat).await.unwrap(),
+            topic_mode.then_some(session)
+        );
     }
 }
 

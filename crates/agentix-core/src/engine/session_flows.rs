@@ -162,7 +162,7 @@ impl Engine {
             ]);
         }
         if session.is_some() {
-            if super::supports_session_inspection_commands(conversation.channel) {
+            if super::supports_session_inspection_commands(conversation.channel, topic_mode) {
                 secondary_commands.extend([
                     (
                         "/current",

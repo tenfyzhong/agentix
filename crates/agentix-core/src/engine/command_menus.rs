@@ -243,7 +243,7 @@ impl MenuContext {
                 menu.commands.retain(|command| command.name != "sessions");
             }
         }
-        if !supports_session_inspection_commands(conversation.channel) {
+        if !supports_session_inspection_commands(conversation.channel, self.topic_mode) {
             menu.commands
                 .retain(|command| !matches!(command.name.as_str(), "current" | "last"));
         }

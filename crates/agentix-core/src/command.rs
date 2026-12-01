@@ -2,8 +2,11 @@ use thiserror::Error;
 
 use crate::{ChannelKind, GoalCommand, SessionCommand};
 
-pub(crate) const fn supports_session_inspection_commands(channel: ChannelKind) -> bool {
-    matches!(channel, ChannelKind::Telegram)
+pub(crate) const fn supports_session_inspection_commands(
+    channel: ChannelKind,
+    topic_mode: bool,
+) -> bool {
+    matches!(channel, ChannelKind::Telegram) && !topic_mode
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

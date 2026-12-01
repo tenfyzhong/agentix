@@ -708,14 +708,18 @@ impl Engine {
         conversation: &ConversationRef,
         command: &AgentCommand,
     ) -> Result<Option<&'static str>, EngineError> {
+        let topic_mode = self.topic_mode(conversation);
         match command {
+            AgentCommand::Attach(_) | AgentCommand::Detach if topic_mode => Ok(Some(
+                "Use /sessions in the main chat and reply inside the session topic.",
+            )),
             AgentCommand::Current | AgentCommand::Last
-                if !supports_session_inspection_commands(conversation.channel) =>
+                if !supports_session_inspection_commands(conversation.channel, topic_mode) =>
             {
                 Ok(Some("This command is unavailable in this chat."))
             }
             AgentCommand::Sessions | AgentCommand::SessionsBackend(_)
-                if self.topic_mode(conversation)
+                if topic_mode
                     && conversation.topic_parts().is_some()
                     && self
                         .sessions
@@ -815,13 +819,6 @@ impl Engine {
                 } else {
                     self.show_multiplexer_root(conversation, owner_id).await?;
                 }
-            }
-            AgentCommand::Attach(_) | AgentCommand::Detach if self.topic_mode(conversation) => {
-                self.show_invalid_command(
-                    conversation,
-                    "Use /sessions in the main chat and reply inside the session topic.",
-                )
-                .await?;
             }
             AgentCommand::Attach(session_id) => {
                 self.attach(conversation, owner_id, SessionId::new(session_id))

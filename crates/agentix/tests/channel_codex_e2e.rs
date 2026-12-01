@@ -83,6 +83,7 @@ async fn telegram_message_traverses_channel_engine_and_codex_then_updates_telegr
         telegram.requests().await
     );
 
+    verify_telegram_command_menu(&telegram, false).await;
     shutdown.cancel();
     join_stack(tasks).await;
 }
@@ -176,10 +177,26 @@ async fn telegram_private_sessions_create_reuse_and_deliver_to_independent_topic
             .count(),
         2
     );
+    verify_telegram_command_menu(&api, true).await;
     verify_telegram_topic_lifecycle(&api, &tasks.engine).await;
     verify_telegram_background_topic(&api, &codex, &tasks.engine).await;
     shutdown.cancel();
     join_stack(tasks).await;
+}
+
+async fn verify_telegram_command_menu(api: &MockTelegramApi, topic_mode: bool) {
+    let menu =
+        wait_for_telegram_request(api, "setmycommands", [r#""command":"history""#, "scope"]).await;
+    let commands = menu["commands"].as_array().unwrap();
+    assert!(commands.iter().any(|entry| entry["command"] == "sessions"));
+    assert!(!commands.iter().any(|entry| entry["command"] == "attach"));
+    for name in ["current", "last", "detach"] {
+        assert_eq!(
+            commands.iter().any(|entry| entry["command"] == name),
+            !topic_mode,
+            "{name} in the native menu with topic mode {topic_mode}"
+        );
+    }
 }
 
 async fn verify_telegram_topic_lifecycle(api: &MockTelegramApi, engine: &Engine) {

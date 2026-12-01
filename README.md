@@ -92,7 +92,7 @@ For Pi, OMP, Claude Code, OpenCode, or Antigravity, start the configured host wi
 
 1. Send `/sessions` outside a session topic. In Slack, Feishu, and topic-enabled Telegram chats, choose **Create topic** if needed, then **Open topic**. In flat chats, choose **Attach**.
 2. Reply in the session topic to send input. Opening a topic preserves its current owner. If another chat controls the session, select **Take control** before sending input there.
-3. Use `/history` to browse turns. On Telegram, use `/current` to check the attached session or `/last` to resend its latest turn. Flat chats support `/detach`. Use `/exit` to request agent exit where supported (Codex requires its original CLI in the configured rmux, tmux, or Rex).
+3. Use `/history` to browse turns. In flat Telegram chats, use `/current` to check the attached session or `/last` to resend its latest turn. Flat chats support `/detach`. Use `/exit` to request agent exit where supported (Codex requires its original CLI in the configured rmux, tmux, or Rex).
 4. Send `/help` to see available commands. Inside a topic it lists session commands and, when the Taskix board is enabled, project commands.
 
 Starting a session in the terminal makes it visible in `/sessions`. **Create topic** and the first eligible background notification share the same topic for that session in the chat. When the session exits, its topic keeps the history and shows the exit status. Resuming the same session reuses that topic. Running `/new` inside a topic creates a new one when the agent confirms the replacement and forwards queued input in order.
