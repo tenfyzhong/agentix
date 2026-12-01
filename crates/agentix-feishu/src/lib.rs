@@ -162,6 +162,38 @@ impl FeishuAdapter {
         });
         self
     }
+
+    async fn latest_thread_position(&self, topic: &ConversationRef, thread: &str) -> Option<u64> {
+        // The SDK's typed message model omits the position and AppLink fields.
+        let mut request = ApiReq::new(HttpMethod::GET, "/open-apis/im/v1/messages");
+        request.supported_access_token_types = vec![AccessTokenType::Tenant];
+        request.query_params.set("container_id_type", "thread");
+        request.query_params.set("container_id", thread);
+        request.query_params.set("sort_type", "ByCreateTimeDesc");
+        request.query_params.set("page_size", "1");
+        let option = RequestOption::default();
+        let (_, response) = with_tenant_token_refresh(self, Some(topic), || {
+            self.client
+                .raw_request_typed::<serde_json::Value>(&request, &option)
+        })
+        .await
+        .inspect_err(|error| tracing::debug!(%error, "Feishu thread history unavailable"))
+        .ok()?;
+        let data = response.data?;
+        let latest = data.pointer("/items/0")?;
+        let position = &latest["thread_message_position"];
+        position
+            .as_u64()
+            .or_else(|| position.as_str()?.parse().ok())
+            .or_else(|| {
+                let link = url::Url::parse(latest["message_app_link"].as_str()?).ok()?;
+                link.query_pairs()
+                    .find(|(key, _)| key == "thread_position")?
+                    .1
+                    .parse()
+                    .ok()
+            })
+    }
 }
 
 #[async_trait]
@@ -196,6 +228,10 @@ impl ChannelAdapter for FeishuAdapter {
             .and_then(|d| d.items)
             .and_then(|items| items.into_iter().find_map(|message| message.thread_id))
             .filter(|id| !id.is_empty());
+        let position = match thread.as_deref() {
+            Some(id) => self.latest_thread_position(topic, id).await,
+            None => None,
+        };
         // A thread that has no replies yet can still be opened at its root.
         let thread = thread.as_deref().unwrap_or(root);
         let api_base = self.client.config().base_url();
@@ -214,7 +250,10 @@ impl ChannelAdapter for FeishuAdapter {
             .append_pair("openchatid", &parent.conversation_id)
             .append_pair("open_thread_id", thread)
             .append_pair("open_chat_id", &parent.conversation_id)
-            .append_pair("thread_position", "-1");
+            .append_pair(
+                "thread_position",
+                &position.map_or_else(|| "-1".into(), |p| p.to_string()),
+            );
         Ok(Some(link.into()))
     }
     async fn existing_topic_root(
@@ -411,7 +450,9 @@ impl ChannelAdapter for FeishuAdapter {
                         .and_then(|value| value.as_str())
                         .filter(|command| command.starts_with('/'))
                         .map(str::to_owned);
-                    if token.is_none() && command.is_none() {
+                    // Previously sent command menus may still contain a stop button.
+                    if command.as_deref() == Some("/stop") || (token.is_none() && command.is_none())
+                    {
                         return Ok(());
                     }
                     if !policy.contains_owner(&owner_id) {
@@ -881,7 +922,11 @@ pub fn render_command_menu(menu: &CommandMenu) -> Result<CardDocument, ChannelEr
     } else {
         "Select a command."
     })));
-    for command in &menu.commands {
+    for command in menu
+        .commands
+        .iter()
+        .filter(|command| command.name != "stop")
+    {
         let marker = if command.contextual {
             ATTACHED_COMMAND_MARKER
         } else {

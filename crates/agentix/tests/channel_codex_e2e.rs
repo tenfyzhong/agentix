@@ -1295,10 +1295,31 @@ async fn open_feishu_group_topic(api: &MockFeishuApi, timestamp: &str) -> String
         }),
     )
     .await;
+    api.set_message(
+        "om_latest_reply",
+        serde_json::json!({
+            "message_id": "om_latest_reply",
+            "root_id": root,
+            "chat_id": "oc_mock_chat",
+            "msg_type": "text",
+            "thread_id": FEISHU_THREAD_ID,
+            "create_time": timestamp,
+            "thread_message_position": "17",
+        }),
+    )
+    .await;
     api.push_event(feishu_group_sessions("reopen-picker", timestamp))
         .await;
     let button = feishu_picker_button(api, picker_request_count, "POST", "Open topic").await;
     assert_feishu_topic_button(&button, FEISHU_THREAD_ID);
+    let link = button["behaviors"][0]["default_url"].as_str().unwrap();
+    assert!(
+        reqwest::Url::parse(link)
+            .unwrap()
+            .query_pairs()
+            .any(|(key, value)| key == "thread_position" && value == "17"),
+        "expected the latest reply's position in the topic link, got {link}"
+    );
     let navigation_requests = api.requests().await;
     assert_eq!(
         navigation_requests

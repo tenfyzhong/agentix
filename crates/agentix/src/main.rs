@@ -1972,7 +1972,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::too_many_lines)] // Output, Stop and input recovery through the production dispatcher.
+    #[allow(clippy::too_many_lines)] // Output, /stop and input recovery through the production dispatcher.
     async fn engine_runtime_slow_input_keeps_output_and_stop_live() {
         use agentix_core::{Engine, InboundEnvelope};
         use std::time::Duration;
@@ -2023,35 +2023,42 @@ mod tests {
                 })
                 .unwrap();
             agent.input_started.cancelled().await;
-            let stop = loop {
-                let action = channel
+            let running_view = loop {
+                let view = channel
                     .views
                     .lock()
                     .unwrap()
                     .iter()
                     .rev()
-                    .filter(|view| format!("{view:?}").contains("First answer"))
-                    .flat_map(|view| &view.actions)
-                    .find(|action| action.label == "Stop")
+                    .find(|view| {
+                        view.status == agentix_core::ViewStatus::Running
+                            && view.body.contains("First answer")
+                    })
                     .cloned();
-                if let Some(action) = action {
-                    break action;
+                if let Some(view) = view {
+                    break view;
                 }
                 tokio::time::sleep(Duration::from_millis(5)).await;
             };
+            assert!(
+                running_view
+                    .actions
+                    .iter()
+                    .all(|action| action.label != "Stop")
+            );
             sender
-                .send(InboundEnvelope::action(
+                .send(InboundEnvelope::text(
                     "stop",
                     conversation.clone(),
                     "owner",
-                    stop.token,
+                    "/stop",
                 ))
                 .await
                 .unwrap();
             agent.interrupted.cancelled().await;
             assert!(
                 !agent.input_release.is_cancelled(),
-                "Stop should not wait for input recovery"
+                "/stop should not wait for input recovery"
             );
             agent.input_release.cancel();
             loop {
@@ -2073,7 +2080,7 @@ mod tests {
             .unwrap();
         assert!(
             result.is_ok(),
-            "slow input blocked output, Stop or eventual recovery"
+            "slow input blocked output, /stop or eventual recovery"
         );
     }
 

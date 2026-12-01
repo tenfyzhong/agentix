@@ -1,9 +1,8 @@
 //! Live turn projection and lifecycle orchestration.
 use super::{
-    ActionButton, ActionStyle, AgentEvent, ConversationRef, DeliveryClass, Duration, Engine,
-    EngineError, EventImportance, Instant, ItemSummary, MessageRef, OutboundView, SessionId,
-    StoredTurnView, TurnBuffer, TurnStatus, TurnSummary, UiAction, Uuid, ViewStatus, cold_turns,
-    live_turn_view,
+    AgentEvent, ConversationRef, DeliveryClass, Duration, Engine, EngineError, EventImportance,
+    Instant, ItemSummary, MessageRef, OutboundView, SessionId, StoredTurnView, TurnBuffer,
+    TurnStatus, TurnSummary, ViewStatus, cold_turns, live_turn_view,
 };
 
 fn completes_in_place(conversation: &ConversationRef) -> bool {
@@ -253,8 +252,6 @@ impl Engine {
             self.turns.remove_active(session_id).await;
         }
         if delivery == DeliveryClass::Draining {
-            self.clear_turn_stop_action(&(session_id.clone(), turn_id.clone()))
-                .await?;
             self.state.delete_turn_view(session_id, &turn_id).await?;
             let notification = self
                 .prepare_background_completion(
@@ -301,8 +298,7 @@ impl Engine {
         {
             buffer.set_status(status.clone());
         }
-        self.clear_turn_stop_action(&(session_id.clone(), turn_id.to_owned()))
-            .await?;
+        self.state.delete_turn_view(session_id, turn_id).await?;
         let notification = self
             .prepare_background_completion(session_id, turn_id, status, error, None)
             .await;
@@ -376,8 +372,7 @@ impl Engine {
         if let Some(previous) = self.turns.active_turn(&session_id).await
             && previous != turn_id
         {
-            self.clear_turn_stop_action(&(session_id.clone(), previous.clone()))
-                .await?;
+            self.state.delete_turn_view(&session_id, &previous).await?;
             self.archive_turn(&session_id, &previous).await?;
         }
         self.turns
@@ -467,11 +462,6 @@ impl Engine {
                 .lock()
                 .await
                 .retain(|(session, _), _| session != session_id);
-            self.turns
-                .stop_actions
-                .lock()
-                .await
-                .retain(|(session, _), _| session != session_id);
             return Ok(());
         };
         if self
@@ -515,15 +505,6 @@ impl Engine {
             .map(|(_, turn_id)| turn_id.clone())
             .collect::<Vec<_>>();
         turn_ids.extend(self.turns.cold.session_turns(session_id).await?);
-        turn_ids.extend(
-            self.interactions
-                .turn_action_groups
-                .lock()
-                .await
-                .keys()
-                .filter(|(session, _)| session == session_id)
-                .map(|(_, turn_id)| turn_id.clone()),
-        );
         if let Some(turn_id) = active_turn {
             turn_ids.push(turn_id);
         }
@@ -717,14 +698,6 @@ impl Engine {
                     tracing::warn!(%session_id, %turn_id, "exited turn card cleanup exceeded its deadline");
                 }
             }
-        } else if let Some(group_id) = self
-            .interactions
-            .turn_action_groups
-            .lock()
-            .await
-            .remove(&key)
-        {
-            self.revoke_action_group(&group_id).await;
         }
         if let Err(error) = self.state.delete_turn_view(session_id, turn_id).await {
             tracing::warn!(
@@ -737,7 +710,6 @@ impl Engine {
         self.turns.buffers.lock().await.remove(&key);
         self.turns.views.lock().await.remove(&key);
         self.turns.last_renders.lock().await.remove(&key);
-        self.turns.stop_actions.lock().await.remove(&key);
         if let Err(error) = self.turns.cold.remove(session_id, turn_id).await {
             tracing::warn!(%error, %session_id, %turn_id, "failed to remove exited turn cache");
         }
@@ -858,7 +830,7 @@ impl Engine {
                 buffer.clone(),
             )
         };
-        let can_stop = is_running
+        let checkpoint_running_turn = is_running
             && self.agent.session_access(session_id).await.can_write()
             && delivery == DeliveryClass::Live
             && self.sessions.current(conversation).await.as_ref() == Some(session_id)
@@ -874,23 +846,20 @@ impl Engine {
                     .get(session_id)
                     .is_some_and(|active_turn| active_turn == turn_id)
             };
-        let owner_id = {
-            let owners = self.interactions.owners.lock().await;
-            owners.get(conversation).cloned()
-        };
-        if let Some(stop_action) = self
-            .replace_stop_action(&key, conversation, owner_id.as_deref(), can_stop)
-            .await
-        {
-            view.actions.push(stop_action);
-        }
-        if delivery == DeliveryClass::Draining
-            && !self.topic_mode(conversation)
-            && !is_running
-            && let Some(owner_id) = owner_id.as_deref()
-        {
-            view.actions
-                .push(self.attach_action(conversation, owner_id, session_id).await);
+        if delivery == DeliveryClass::Draining && !self.topic_mode(conversation) && !is_running {
+            let owner_id = self
+                .interactions
+                .owners
+                .lock()
+                .await
+                .get(conversation)
+                .cloned();
+            if let Some(owner_id) = owner_id {
+                view.actions.push(
+                    self.attach_action(conversation, &owner_id, session_id)
+                        .await,
+                );
+            }
         }
         let recover_final = !is_running && completes_in_place(conversation) && existing.is_some();
         if recover_final {
@@ -912,7 +881,7 @@ impl Engine {
         self.turns
             .mark_elapsed_rendered(&key, snapshot.elapsed_seconds())
             .await;
-        if can_stop {
+        if checkpoint_running_turn {
             self.persist_turn_receipt(conversation, &key, &snapshot, message)
                 .await?;
         } else {
@@ -1036,21 +1005,12 @@ impl Engine {
         Ok(())
     }
 
-    pub(super) async fn clear_session_stop_actions(
+    pub(super) async fn clear_running_turn_checkpoint(
         &self,
-        session_id: &SessionId,
+        session: &SessionId,
     ) -> Result<(), EngineError> {
-        let keys: Vec<_> = self
-            .interactions
-            .turn_action_groups
-            .lock()
-            .await
-            .keys()
-            .filter(|(session, _)| session == session_id)
-            .cloned()
-            .collect();
-        for key in keys {
-            self.clear_turn_stop_action(&key).await?;
+        if let Some(turn) = self.turns.active_turn(session).await {
+            self.state.delete_turn_view(session, &turn).await?;
         }
         Ok(())
     }
@@ -1113,119 +1073,6 @@ impl Engine {
             buffer.final_card_delivered = true;
         }
         Ok(Some(message))
-    }
-
-    pub(super) async fn clear_turn_stop_action(
-        &self,
-        key: &(SessionId, String),
-    ) -> Result<(), EngineError> {
-        if !self
-            .interactions
-            .turn_action_groups
-            .lock()
-            .await
-            .contains_key(key)
-        {
-            return Ok(());
-        }
-        let message = self.turns.views.lock().await.get(key).cloned();
-        let buffer = self.turns.buffers.lock().await.get(key).cloned();
-        if let (Some(message), Some(buffer)) = (message, buffer)
-            && matches!(buffer.status, TurnStatus::InProgress | TurnStatus::Unknown)
-        {
-            let revision = self.card_writes.reserve_turn(&message);
-            let card_title = self.session_card_title(&message.conversation, &key.0).await;
-            let view = live_turn_view(
-                self.agent.session_display_name(&key.0),
-                &card_title,
-                &key.1,
-                &buffer,
-                DeliveryClass::Live,
-            );
-            // Revoke the action independently of its visual projection. A failed
-            // edit must not preserve a usable stale button or block a new binding.
-            self.replace_stop_action(key, &message.conversation, None, false)
-                .await;
-            self.state.delete_turn_view(&key.0, &key.1).await?;
-            match tokio::time::timeout(
-                Duration::from_millis(250),
-                self.update_card_revision(&message.conversation, &revision, &view),
-            )
-            .await
-            {
-                Ok(Ok(_)) => {}
-                Ok(Err(error)) => {
-                    tracing::warn!(%error, session = %key.0, turn = %key.1,
-                        "failed to remove the revoked stop button from its message");
-                }
-                Err(_) => {
-                    tracing::warn!(session = %key.0, turn = %key.1,
-                        "revoked stop button edit exceeded its navigation budget");
-                }
-            }
-        }
-        // Terminal buffers still own action tokens until their group is revoked.
-        if let Some(group) = self
-            .interactions
-            .turn_action_groups
-            .lock()
-            .await
-            .remove(key)
-        {
-            self.revoke_action_group(&group).await;
-        }
-        self.turns.stop_actions.lock().await.remove(key);
-        Ok(())
-    }
-
-    pub(super) async fn replace_stop_action(
-        &self,
-        key: &(SessionId, String),
-        conversation: &ConversationRef,
-        owner_id: Option<&str>,
-        can_stop: bool,
-    ) -> Option<ActionButton> {
-        let previous_group = self
-            .interactions
-            .turn_action_groups
-            .lock()
-            .await
-            .remove(key);
-        if let Some(previous_group) = previous_group {
-            self.revoke_action_group(&previous_group).await;
-        }
-        self.turns.stop_actions.lock().await.remove(key);
-        let owner_id = owner_id.filter(|_| can_stop)?;
-        let action_group = Uuid::new_v4().simple().to_string();
-        let token = self
-            .issue_action(
-                conversation,
-                owner_id,
-                &action_group,
-                UiAction::Stop {
-                    session_id: key.0.clone(),
-                    turn_id: key.1.clone(),
-                },
-            )
-            .await;
-        self.interactions
-            .turn_action_groups
-            .lock()
-            .await
-            .insert(key.clone(), action_group);
-        let action = ActionButton {
-            url: None,
-            disabled: false,
-            label: "Stop".into(),
-            token,
-            style: ActionStyle::Danger,
-        };
-        self.turns
-            .stop_actions
-            .lock()
-            .await
-            .insert(key.clone(), action.clone());
-        Some(action)
     }
 
     /// Refreshes visible running turns so their working duration advances without agent output.
@@ -1373,18 +1220,13 @@ impl Engine {
             .await;
         let revision = self.card_writes.reserve_turn(&message);
         let card_title = self.session_card_title(&conversation, session_id).await;
-        let mut view = live_turn_view(
+        let view = live_turn_view(
             self.agent.session_display_name(session_id),
             &card_title,
             turn_id,
             &buffer,
             delivery,
         );
-        if delivery == DeliveryClass::Live
-            && let Some(action) = self.turns.stop_actions.lock().await.get(&key).cloned()
-        {
-            view.actions.push(action);
-        }
         let result = self
             .update_card_revision(&conversation, &revision, &view)
             .await;

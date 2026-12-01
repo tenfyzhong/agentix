@@ -261,6 +261,7 @@ async fn feishu_command_menu_is_sent_once_and_updated_for_attached_sessions() {
     let attached = CommandMenu::new(vec![
         ChannelCommand::new("sessions", "Browse running sessions"),
         ChannelCommand::new("status", "Show detailed session status").contextual(),
+        ChannelCommand::new("stop", "Stop the active turn").contextual(),
     ]);
 
     adapter
@@ -307,6 +308,10 @@ async fn feishu_command_menu_is_sent_once_and_updated_for_attached_sessions() {
     assert_eq!(
         updated_card["body"]["elements"][2]["behaviors"][0]["value"],
         serde_json::json!({"command": "/status"})
+    );
+    assert_eq!(
+        updated_card["body"]["elements"].as_array().unwrap().len(),
+        3
     );
 }
 
@@ -1181,6 +1186,15 @@ async fn feishu_mock_long_connection_forwards_messages_and_card_actions() {
     server.push_event(message_event(&now)).await;
     server.push_event(card_action_event()).await;
     server.push_event(card_command_event()).await;
+    let mut stop_button = card_command_event();
+    stop_button["header"]["event_id"] = serde_json::json!("ev_stop_command");
+    stop_button["event"]["action"]["value"]["command"] = serde_json::json!("/stop");
+    server.push_event(stop_button).await;
+    server
+        .push_event(message_event_from(
+            "om_stop", &now, "ou_owner", "/stop", "p2p",
+        ))
+        .await;
     let client = LarkClient::builder("mock-app", "mock-secret")
         .base_url(server.base_url())
         .max_retries(1)
@@ -1229,7 +1243,17 @@ async fn feishu_mock_long_connection_forwards_messages_and_card_actions() {
         command.payload,
         agentix_domain::InboundPayload::Text("/status".into())
     );
-    server.wait_for_acknowledgements(3).await;
+    let typed_stop = tokio::time::timeout(std::time::Duration::from_secs(2), receiver.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(typed_stop.event_id, "om_stop");
+    assert_eq!(
+        typed_stop.payload,
+        agentix_domain::InboundPayload::Text("/stop".into())
+    );
+    server.wait_for_acknowledgements(5).await;
+    assert!(receiver.try_recv().is_err());
 
     shutdown.cancel();
     tokio::time::timeout(std::time::Duration::from_secs(2), task)
@@ -2193,6 +2217,123 @@ async fn topic_applink_uses_thread_metadata_when_available_and_root_before_first
             )
         );
     }
+    let history_requests: Vec<_> = server
+        .requests()
+        .await
+        .into_iter()
+        .filter(|request| request.target.starts_with("/open-apis/im/v1/messages?"))
+        .collect();
+    assert_eq!(history_requests.len(), 1);
+    assert!(
+        history_requests[0]
+            .target
+            .contains("container_id=omt_topic")
+    );
+}
+
+#[tokio::test]
+async fn topic_applink_locates_the_latest_reply_in_the_requested_thread() {
+    let server = MockFeishuApi::start().await;
+    let client = LarkClient::builder("mock-app", "mock-secret")
+        .base_url(server.base_url())
+        .build()
+        .unwrap();
+    let channel = FeishuAdapter::with_client(client, ["ou_owner"]);
+    server
+        .set_message("om_root", serde_json::json!({"thread_id": "omt_topic"}))
+        .await;
+    for (id, thread, time, position) in [
+        ("om_older", "omt_topic", "1000", "2"),
+        ("om_latest", "omt_topic", "2000", "3"),
+        ("om_other", "omt_other", "3000", "9"),
+    ] {
+        server
+            .set_message(
+                id,
+                serde_json::json!({
+                    "message_id": id,
+                    "thread_id": thread,
+                    "root_id": "om_root",
+                    "create_time": time,
+                    "thread_message_position": position,
+                }),
+            )
+            .await;
+    }
+    let topic = ConversationRef::new(ChannelKind::Feishu, "oc_chat:om_root");
+    let link = channel.topic_link(&topic).await.unwrap().unwrap();
+    let url = url::Url::parse(&link).unwrap();
+    assert_eq!(url.host_str(), Some("applink.feishu.cn"));
+    assert_eq!(url.path(), "/client/thread/open");
+    assert!(
+        url.query_pairs()
+            .any(|(key, value)| key == "thread_position" && value == "3"),
+        "expected the position of the newest reply in the selected topic, got {link}"
+    );
+    let request = server
+        .requests()
+        .await
+        .into_iter()
+        .find(|request| {
+            request.method == "GET" && request.target.starts_with("/open-apis/im/v1/messages?")
+        })
+        .expect("expected one topic history request");
+    let query = request.target.split_once('?').unwrap().1;
+    for pair in [
+        "container_id_type=thread",
+        "container_id=omt_topic",
+        "sort_type=ByCreateTimeDesc",
+        "page_size=1",
+    ] {
+        assert!(query.split('&').any(|actual| actual == pair));
+    }
+}
+
+#[tokio::test]
+async fn topic_applink_uses_the_reply_applink_position_and_falls_back_on_history_denial() {
+    let server = MockFeishuApi::start().await;
+    let client = LarkClient::builder("mock-app", "mock-secret")
+        .base_url(server.base_url())
+        .build()
+        .unwrap();
+    let channel = FeishuAdapter::with_client(client, ["ou_owner"]);
+    server
+        .set_message("om_root", serde_json::json!({"thread_id": "omt_topic"}))
+        .await;
+    server
+        .set_message(
+            "om_latest",
+            serde_json::json!({
+                "message_id": "om_latest",
+                "thread_id": "omt_topic",
+                "root_id": "om_root",
+                "create_time": "2000",
+                "message_app_link": "https://applink.feishu.cn/client/thread/open?chatid=oc_chat&threadid=omt_topic&thread_position=7",
+            }),
+        )
+        .await;
+    let topic = ConversationRef::new(ChannelKind::Feishu, "oc_chat:om_root");
+    let link = channel.topic_link(&topic).await.unwrap().unwrap();
+    assert!(
+        url::Url::parse(&link)
+            .unwrap()
+            .query_pairs()
+            .any(|(key, value)| key == "thread_position" && value == "7"),
+        "expected the API-provided reply position, got {link}"
+    );
+
+    server
+        .fail_next(
+            "/open-apis/im/v1/messages?",
+            230_027,
+            "Missing read permission",
+        )
+        .await;
+    let link = channel.topic_link(&topic).await.unwrap().unwrap();
+    assert_eq!(
+        link,
+        "https://applink.feishu.cn/client/thread/open?openthreadid=omt_topic&openchatid=oc_chat&open_thread_id=omt_topic&open_chat_id=oc_chat&thread_position=-1"
+    );
 }
 
 #[tokio::test]

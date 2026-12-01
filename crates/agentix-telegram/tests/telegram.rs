@@ -380,7 +380,9 @@ fn telegram_attached_menu_lists_session_commands() {
         assert!(names.contains(&name), "attached menu is missing /{name}");
     }
     assert!(!names.contains(&"new"));
+    assert!(!names.contains(&"stop"));
     assert!(!names.contains(&"thinking"));
+    assert!(parse_input("/stop").is_ok());
     assert!(
         commands
             .iter()
@@ -427,7 +429,7 @@ async fn telegram_registers_commands_and_the_private_chat_menu_button() {
 }
 
 #[tokio::test]
-async fn telegram_sync_command_menu_only_updates_native_commands() {
+async fn telegram_sync_command_menu_omits_the_stop_shortcut() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let requests = tokio::spawn(capture_boolean_requests(listener, 1));
@@ -436,6 +438,7 @@ async fn telegram_sync_command_menu_only_updates_native_commands() {
     let conversation = ConversationRef::new(ChannelKind::Telegram, "42");
     let menu = CommandMenu::new(vec![
         ChannelCommand::new("current", "Current session").contextual(),
+        ChannelCommand::new("stop", "Stop the active turn").contextual(),
     ]);
     adapter
         .sync_command_menu(&conversation, &menu)
@@ -449,8 +452,10 @@ async fn telegram_sync_command_menu_only_updates_native_commands() {
     assert!(requests[0].0.ends_with("/SetMyCommands"));
     let body: serde_json::Value = serde_json::from_str(&requests[0].1).unwrap();
     assert_eq!(body["scope"]["chat_id"], 42);
-    assert_eq!(body["commands"][0]["command"], "current");
-    assert_eq!(body["commands"][0]["description"], "✌️ Current session");
+    assert_eq!(
+        body["commands"],
+        serde_json::json!([{"command": "current", "description": "✌️ Current session"}]),
+    );
 }
 
 #[tokio::test]

@@ -795,7 +795,7 @@ impl Engine {
             .await
             .ok_or(EngineError::NoCurrentSession)?;
         let active = self.turns.is_active(&current).await;
-        self.clear_session_stop_actions(&current).await?;
+        self.clear_running_turn_checkpoint(&current).await?;
         let session = self.sessions.commit_detach(conversation, active).await?;
         self.turns
             .pending_prompts
@@ -1068,9 +1068,9 @@ impl Engine {
         old_active: bool,
     ) -> Result<(), EngineError> {
         if let Some(previous) = self.sessions.current(conversation).await {
-            self.clear_session_stop_actions(&previous).await?;
+            self.clear_running_turn_checkpoint(&previous).await?;
         }
-        self.clear_session_stop_actions(session_id).await?;
+        self.clear_running_turn_checkpoint(session_id).await?;
         let transition = self
             .sessions
             .commit_binding(conversation, session_id, old_active)

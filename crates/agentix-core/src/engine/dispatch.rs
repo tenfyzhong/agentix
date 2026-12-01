@@ -63,10 +63,6 @@ impl From<&UiAction> for ActionRoute {
                 session_id: session,
                 ..
             }
-            | UiAction::Stop {
-                session_id: session,
-                ..
-            }
             | UiAction::QueueControl {
                 session_id: session,
                 ..
