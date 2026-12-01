@@ -63,6 +63,8 @@ def pair_coverage(tasks, memory):
         count, cursor = 0, 0
         for receipt, source_instance, data in memory_db.execute("SELECT receipt_id,instance_id,data FROM sources"):
             source = json.loads(data)
+            if not isinstance(source, dict):
+                raise BackupError("invalid Memory source receipt: expected a JSON object")
             row = task_db.execute("""SELECT sequence,project_id,session_id,turn_id,revision,snapshot
                 FROM memory_source_outbox WHERE receipt_id=?""", (receipt,)).fetchone()
             if row:
