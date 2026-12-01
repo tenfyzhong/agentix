@@ -165,12 +165,11 @@ Pi/OMP FIFO submission.
 
 | IM interface group | Behavioral evidence |
 | --- | --- |
-| `/sessions [backend]`, `/attach`, `/current`, `/detach`, `/help` | Engine picker/filter/transfer/current/help tests cover Telegram per-session cards, target-specific Attach callbacks, whole-picker keyboard cleanup, current-binding markers and unnamed-session fallbacks. Mock Feishu and Slack round trips verify session discovery in the parent chat and command restrictions inside the topic. Both mocked IM transports attach to each production native plugin and receive its reply. |
+| `/sessions [backend]` and `/help` | Telegram mock round trips verify private topic activation, discovery in General, per-session topic creation and reuse, topic routing, and retirement of old private bindings and commands. Feishu and Slack round trips cover parent discovery and scope restrictions. All three transports exercise native backend bridges. |
 | `/exit` | Engine forwarding/access/failure tests; mock Codex original-client targeting and confirmed-exit cleanup; isolated terminal compositor/PID checks for native `/exit` |
 | Prompt, `/steer`, `/stop`, stop buttons | Core turn/owner/action tests plus native control and runtime tests; Codex approval and input dialogs use its stateful mock app-server |
 | Card write ordering | Engine module regressions cover same-card serialization/coalescing, stale query revisions, duplicate admission, late remote commits after cancellation/timeout, replacement aliases across reload and callbacks, independent-card progress, action disabling composed with pending final content, cancelled local waiters, separate admission/remote deadlines, definite rejection recovery, binding changes while waiting and uncertain replacement sends. Adapter tests verify progress markers, Slack cooldowns longer than the wire deadline, malformed response uncertainty, and Feishu disable retry cache retention. Guarantees cover Engine-managed cards within one runtime and reloads; live-provider timing and remote requests surviving process restart remain outside this proof. |
 | Background completion notices | Engine tests cover complete/partial cached output, stalled history, bounded retry, exact loading-card updates, overlapping turns, recipient failures, deduplication, queue saturation, reload and generation fencing. Production runtime tests cover same-session event progress and cancellation with retained Engine snapshots; the release admission benchmark and its limits are documented in [Background completions](background-completions.md). Real IM/provider timing remains manual. |
-| `/last` | Telegram engine tests cover contextual menu/help, latest history, live content and Stop transfer, continued updates, cold process output, repeated requests, background isolation, read-only refresh, empty history and pagination. Command-scope tests cover Feishu and Slack help and dispatch, including existing flat bindings. Slack manifest tests cover removal of retired native commands. |
 | `/history`, older/newer buttons | Engine cursor/render tests plus native control pagination and native session projection tests |
 | `/queue`, `/queue resume`, `/queue clear` | Core queue/control and scoped-button tests, native queue-stack tests, runtime persistence tests; both IM transports query every native backend's empty queue |
 | Session commands and `/cancel` | Core command gating, model/reasoning choice, rename input, plan/custom input and cancellation tests; native control command matrix; both IM transports query `/status` and reject `/fork` for Pi/OMP/Claude |
@@ -951,7 +950,7 @@ agy through the production workspace adapter and drives the production Telegram
 adapter, Engine, Registry and bridge against a mock Telegram HTTP endpoint. It
 checks pre-input attachment, first-input identity handoff, lazy `/new` in the
 same pane, reuse of one message card through completion, active `/stop`,
-and a subsequent turn followed by `/last` returning that latest response.
+and a subsequent turn whose response is visible in `/history`.
 It requires installed native plugins and uses real model inference. Cancellation
 is confirmed from the native interruption result and idle composer when agy
 omits its Stop hook. Set `AGENTIX_TEST_TMUX` to the real tmux executable when a

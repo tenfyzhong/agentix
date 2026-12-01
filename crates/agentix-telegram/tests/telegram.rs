@@ -21,44 +21,63 @@ use tokio_util::sync::CancellationToken;
 use support::MockTelegramApi;
 
 #[tokio::test]
-async fn telegram_applies_private_topic_settings_only_on_activation_and_when_needed() {
-    for (initial, requested, fail, expected, writes) in [
-        (false, true, false, true, 1),
-        (true, false, false, false, 1),
-        (true, true, false, true, 0),
-        (false, true, true, false, 1),
-        (true, false, true, true, 1),
-    ] {
+async fn telegram_does_not_start_polling_when_private_topics_cannot_be_enabled() {
+    let server = MockTelegramApi::start().await;
+    server.fail_next("setMySettings", "Not Found").await;
+    let bot = Bot::new("test").set_api_url(server.api_url().parse().unwrap());
+    let adapter = TelegramAdapter::with_bot(bot, TelegramPolicy::new([42]));
+    let shutdown = CancellationToken::new();
+    let (sender, _) = mpsc::channel(1);
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        adapter.run(sender, shutdown.clone()),
+    )
+    .await;
+    shutdown.cancel();
+    let error = result
+        .expect("topic initialization must stop before polling")
+        .unwrap_err();
+    assert!(error.to_string().contains("private chat topics"));
+    assert!(
+        !server
+            .requests()
+            .await
+            .iter()
+            .any(|request| request.target.ends_with("/GetUpdates"))
+    );
+}
+
+#[tokio::test]
+async fn telegram_enables_private_topics_once_when_activating_a_connection() {
+    for already_enabled in [true, false] {
         let server = MockTelegramApi::start().await;
-        if initial {
+        if already_enabled {
             server.enable_private_topics();
         }
-        if fail {
-            server.fail_next("setMySettings", "Not Found").await;
-        }
         let bot = Bot::new("test").set_api_url(server.api_url().parse().unwrap());
-        let adapter =
-            TelegramAdapter::with_bot(bot, TelegramPolicy::new([42])).with_threaded_mode(requested);
-        let chat = ConversationRef::new(ChannelKind::Telegram, "42");
+        let adapter = TelegramAdapter::with_bot(bot, TelegramPolicy::new([42]));
 
         adapter.prepare_connection().await.unwrap();
-        assert_eq!(adapter.supports_session_topics(&chat), initial);
-        adapter.apply_connection_settings().await;
-        assert_eq!(adapter.supports_session_topics(&chat), expected);
-        adapter.apply_connection_settings().await;
-        adapter.identity().await.unwrap();
-        assert_eq!(adapter.supports_session_topics(&chat), expected);
+        assert!(
+            server
+                .requests()
+                .await
+                .iter()
+                .all(|request| request.target.ends_with("/GetMe"))
+        );
+        adapter.apply_connection_settings().await.unwrap();
+        adapter.apply_connection_settings().await.unwrap();
 
         let requests = server.requests().await;
         let settings = requests
             .iter()
             .filter(|request| request.target.ends_with("/SetMySettings"))
             .collect::<Vec<_>>();
-        assert_eq!(settings.len(), writes);
+        assert_eq!(settings.len(), usize::from(!already_enabled));
         if let Some(request) = settings.first() {
             assert_eq!(
                 serde_json::from_str::<serde_json::Value>(&request.body).unwrap(),
-                serde_json::json!({"has_topics_enabled": requested})
+                serde_json::json!({"has_topics_enabled": true})
             );
         }
     }
@@ -72,9 +91,6 @@ async fn telegram_private_topic_capability_links_and_delivery() {
     let parent = ConversationRef::new(ChannelKind::Telegram, "42");
     let topic = parent.with_topic_root("31");
 
-    adapter.identity().await.unwrap();
-    assert!(!adapter.supports_session_topics(&parent));
-    server.enable_private_topics();
     adapter.identity().await.unwrap();
     assert!(adapter.supports_session_topics(&parent));
     assert_eq!(
@@ -288,8 +304,8 @@ fn groups_require_and_strip_the_bot_mention() {
         Some("/sessions".into())
     );
     assert_eq!(
-        policy.accept_text(42, false, "/current@agentix_bot", "agentix_bot"),
-        Some("/current".into())
+        policy.accept_text(42, false, "/status@agentix_bot", "agentix_bot"),
+        Some("/status".into())
     );
 }
 

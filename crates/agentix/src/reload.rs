@@ -246,7 +246,6 @@ impl RunningService {
                 .iter()
                 .any(|running| Arc::ptr_eq(channel, &running.adapter))
             {
-                channel.apply_connection_settings().await;
                 retained.push(RunningChannel::start(channel.clone(), self.inbound.clone()));
             }
         }
@@ -346,6 +345,7 @@ async fn prepare_reload(
         {
             bail!("changing the bot identity requires restarting agentix serve");
         }
+        channel.apply_connection_settings().await?;
         next.identities.insert(channel.kind(), identity);
     }
     Arc::get_mut(&mut next.engine)
@@ -380,7 +380,7 @@ where
         }
         result = async {
             for channel in &initial.channels {
-                channel.apply_connection_settings().await;
+                channel.apply_connection_settings().await?;
             }
             let updates = initial.engine.restore_bindings_deferred().await?;
             for channel in &initial.channels {
@@ -498,7 +498,7 @@ pub(super) fn same_channel_connection(old: &Config, next: &Config) -> bool {
     match old.channel.kind {
         agentix_core::ChannelKind::Telegram => {
             match (&old.channel.telegram, &next.channel.telegram) {
-                (Some(a), Some(b)) => a.token == b.token && a.threaded_mode == b.threaded_mode,
+                (Some(a), Some(b)) => a.token == b.token,
                 _ => false,
             }
         }

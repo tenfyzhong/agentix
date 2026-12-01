@@ -135,8 +135,7 @@ fn replied_text(message: &Message) -> Option<&str> {
 pub struct TelegramAdapter {
     bot: Bot,
     topics: Arc<RwLock<Topics>>,
-    threaded_mode: Option<bool>,
-    applied_settings: Arc<OnceCell<()>>,
+    private_topics_enabled: Arc<OnceCell<()>>,
     policy: TelegramPolicy,
     owner_claim: Option<OwnerClaim>,
     rate_limiter: Arc<RateLimiter>,
@@ -155,22 +154,13 @@ impl TelegramAdapter {
         Self {
             bot,
             topics: Arc::default(),
-            threaded_mode: None,
-            applied_settings: Arc::default(),
+            private_topics_enabled: Arc::default(),
             policy,
             owner_claim: None,
             rate_limiter: Arc::new(RateLimiter::default()),
             messages: MessageCenter::default(),
             menu_commands: menu_commands(),
         }
-    }
-
-    /// Set the bot's private chat topic mode when activating the connection.
-    #[must_use]
-    pub fn with_threaded_mode(mut self, enabled: bool) -> Self {
-        self.threaded_mode = Some(enabled);
-        self.applied_settings = Arc::default();
-        self
     }
 
     /// Configure the default menu registered when polling starts.
@@ -254,8 +244,8 @@ impl TelegramAdapter {
             })
     }
 
-    async fn bot_info(&self, threaded_mode: Option<bool>) -> Result<(u64, String), ChannelError> {
-        let mut info = self
+    async fn bot_info(&self) -> Result<(u64, String, bool), ChannelError> {
+        let info = self
             .request(
                 JsonRequest::new(self.bot.clone(), GetBotInfo {}),
                 "getMe",
@@ -265,35 +255,39 @@ impl TelegramAdapter {
             .map_err(|_| {
                 ChannelError::Transport("Telegram getMe failed while resolving bot identity".into())
             })?;
-        if let Some(enabled) = threaded_mode.filter(|enabled| *enabled != info.has_topics_enabled) {
-            let request = self.request(
-                JsonRequest::new(
-                    self.bot.clone(),
-                    SetPrivateTopicMode {
-                        has_topics_enabled: enabled,
-                    },
-                ),
-                "setMySettings",
-                None,
-            );
-            if tokio::time::timeout(Duration::from_secs(5), request)
-                .await
-                .is_ok_and(|result| result.is_ok())
-            {
-                info.has_topics_enabled = enabled;
-            } else {
-                tracing::warn!(
-                    requested = enabled,
-                    "Telegram setMySettings failed; continuing with the reported private topic mode"
-                );
-            }
-        }
-        let identity = (info.id, info.username.clone());
+        let identity = (info.id, info.username.clone(), info.has_topics_enabled);
         self.topics
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .bot = Some(info);
         Ok(identity)
+    }
+
+    async fn enable_private_topics(&self) -> Result<(), ChannelError> {
+        let (_, _, enabled) = self.bot_info().await?;
+        if enabled {
+            return Ok(());
+        }
+        let request = self.request(
+            JsonRequest::new(
+                self.bot.clone(),
+                SetPrivateTopicMode {
+                    has_topics_enabled: true,
+                },
+            ),
+            "setMySettings",
+            None,
+        );
+        if tokio::time::timeout(Duration::from_secs(5), request)
+            .await
+            .is_ok_and(|result| result.is_ok())
+        {
+            Ok(())
+        } else {
+            Err(ChannelError::Transport(
+                "Telegram could not enable private chat topics through setMySettings (Bot API 10.5+)".into(),
+            ))
+        }
     }
 
     async fn forward_message(
@@ -380,8 +374,8 @@ impl TelegramAdapter {
 
     async fn initialize_bot(&self) -> Result<String, ChannelError> {
         let started = std::time::Instant::now();
-        self.apply_connection_settings().await;
-        let (_, username) = self.bot_info(None).await?;
+        self.apply_connection_settings().await?;
+        let (_, username, _) = self.bot_info().await?;
         self.register_menu().await?;
         tracing::info!(
             elapsed_ms = started.elapsed().as_millis(),
@@ -393,13 +387,19 @@ impl TelegramAdapter {
 
 #[async_trait]
 impl ChannelAdapter for TelegramAdapter {
-    async fn apply_connection_settings(&self) {
-        if self.threaded_mode.is_some() {
-            let _ = self
-                .applied_settings
-                .get_or_try_init(|| async { self.bot_info(self.threaded_mode).await.map(|_| ()) })
-                .await;
-        }
+    async fn apply_connection_settings(&self) -> Result<(), ChannelError> {
+        self.private_topics_enabled
+            .get_or_try_init(|| self.enable_private_topics())
+            .await
+            .copied()
+    }
+
+    fn supports_flat_session_commands(&self) -> bool {
+        false
+    }
+
+    fn requires_session_topics(&self, conversation: &ConversationRef) -> bool {
+        parse_chat_id(conversation).is_ok_and(|chat| chat.0 > 0)
     }
 
     fn supports_session_topics(&self, conversation: &ConversationRef) -> bool {
@@ -522,7 +522,7 @@ impl ChannelAdapter for TelegramAdapter {
     }
 
     async fn identity(&self) -> Result<Option<String>, ChannelError> {
-        let (id, _) = self.bot_info(None).await?;
+        let (id, _, _) = self.bot_info().await?;
         Ok(Some(id.to_string()))
     }
 
@@ -889,11 +889,9 @@ pub fn attached_menu_commands() -> Vec<BotCommand> {
     let mut commands: Vec<_> = [
         ("sessions", "Browse running sessions"),
         ("rmux", "Manage rmux workspaces"),
-        ("current", "Show the attached session"),
         ("history", "Show recent conversation history"),
         ("queue", "Show queued follow-up messages"),
         ("stop", "Stop the active turn"),
-        ("detach", "Detach the current session"),
         ("compact", "Compact the session context"),
         ("fork", "Fork and attach a copy"),
         ("fast", "Toggle Fast mode"),

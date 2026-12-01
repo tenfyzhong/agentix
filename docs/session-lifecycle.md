@@ -565,7 +565,7 @@ operations, not total user-visible latency.
 ### Terminal card timing
 
 Live turn elapsed time freezes when the turn first completes, fails, or is
-interrupted. Exit cleanup, repeated completion events, and `/last` reuse that
+interrupted. Exit cleanup and repeated completion events reuse that
 duration, including after the turn leaves the hot buffer and is restored from
 the temporary cache. Historical turns with no observed start time do not invent
 a duration.

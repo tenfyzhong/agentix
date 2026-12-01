@@ -225,12 +225,6 @@ pub struct TelegramConfig {
     pub token_pass: Option<String>,
     #[serde(default)]
     pub owner_user_ids: Vec<u64>,
-    #[serde(default = "default_threaded_mode")]
-    pub threaded_mode: bool,
-}
-
-const fn default_threaded_mode() -> bool {
-    true
 }
 
 #[derive(Clone, Deserialize)]
@@ -787,7 +781,6 @@ impl std::fmt::Debug for TelegramConfig {
         f.debug_struct("TelegramConfig")
             .field("token", &"[redacted]")
             .field("owner_user_ids", &self.owner_user_ids)
-            .field("threaded_mode", &self.threaded_mode)
             .finish_non_exhaustive()
     }
 }

@@ -64,11 +64,7 @@ impl Topics {
     }
 
     pub(super) fn enabled(&self, chat: ChatId) -> bool {
-        if chat.0 > 0 {
-            self.bot.as_ref().is_some_and(|bot| bot.has_topics_enabled)
-        } else {
-            self.forums.get(&chat) == Some(&true)
-        }
+        chat.0 > 0 || self.forums.get(&chat) == Some(&true)
     }
 
     pub(super) fn inbound_address(&self, message: &Message) -> Option<ConversationRef> {

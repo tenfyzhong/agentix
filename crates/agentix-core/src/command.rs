@@ -1,13 +1,6 @@
 use thiserror::Error;
 
-use crate::{ChannelKind, GoalCommand, SessionCommand};
-
-pub(crate) const fn supports_session_inspection_commands(
-    channel: ChannelKind,
-    topic_mode: bool,
-) -> bool {
-    matches!(channel, ChannelKind::Telegram) && !topic_mode
-}
+use crate::{GoalCommand, SessionCommand};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentCommand {
@@ -31,8 +24,6 @@ pub enum AgentCommand {
         backend: Option<String>,
     },
     Attach(String),
-    Current,
-    Last,
     Detach,
     Stop,
     Queue,
@@ -71,8 +62,15 @@ pub enum InputParseError {
     InvalidIssueStatus,
 }
 
-#[allow(clippy::too_many_lines)] // Keep the command grammar in one dispatch table.
 pub fn parse_input(input: &str) -> Result<ParsedInput, InputParseError> {
+    parse_input_with_flat_session_commands(input, true)
+}
+
+#[allow(clippy::too_many_lines)] // Keep the command grammar in one dispatch table.
+pub(crate) fn parse_input_with_flat_session_commands(
+    input: &str,
+    flat_session_commands: bool,
+) -> Result<ParsedInput, InputParseError> {
     let input = input.trim();
     if input.is_empty() {
         return Err(InputParseError::Empty);
@@ -133,15 +131,13 @@ pub fn parse_input(input: &str) -> Result<ParsedInput, InputParseError> {
             },
             backend: parts.next().map(str::to_owned),
         },
-        "/attach" => AgentCommand::Attach(
+        "/attach" if flat_session_commands => AgentCommand::Attach(
             parts
                 .next()
                 .ok_or(InputParseError::MissingArgument("/attach <thread-id>"))?
                 .to_owned(),
         ),
-        "/current" => AgentCommand::Current,
-        "/last" => AgentCommand::Last,
-        "/detach" => AgentCommand::Detach,
+        "/detach" if flat_session_commands => AgentCommand::Detach,
         "/stop" => AgentCommand::Stop,
         "/steer" => AgentCommand::Steer(
             optional_remainder(parts).ok_or(InputParseError::MissingArgument("/steer <text>"))?,

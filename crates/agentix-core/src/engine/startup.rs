@@ -183,32 +183,7 @@ impl Engine {
             topic_sessions: self.restore_topic_routes_and_owners().await?,
             ..RestoredBindings::default()
         };
-        for (conversation, session) in &self.state.list_bindings().await? {
-            if !self.transports.contains_key(&conversation.channel) {
-                continue;
-            }
-            if self.topic_mode(conversation)
-                && let Some((parent, root)) = conversation.topic_parts()
-            {
-                self.state
-                    .save_session_topic(&parent, session, root)
-                    .await?;
-                self.channel(conversation.channel)?
-                    .register_session_topic(conversation)
-                    .await;
-                updates.topic_sessions.insert(session.clone());
-            }
-            let status = self
-                .sessions
-                .restore_binding(self.agent.as_ref(), conversation, session)
-                .await?;
-            updates.bindings.push(RestoredBinding {
-                conversation: conversation.clone(),
-                session: session.clone(),
-                status,
-                epoch: self.sessions.epoch(conversation).await,
-            });
-        }
+        self.restore_conversation_bindings(&mut updates).await?;
         for stored in self.state.list_turn_views().await? {
             if !self
                 .transports
@@ -278,11 +253,55 @@ impl Engine {
         Ok(updates)
     }
 
+    async fn restore_conversation_bindings(
+        &self,
+        updates: &mut RestoredBindings,
+    ) -> Result<(), EngineError> {
+        for (conversation, session) in &self.state.list_bindings().await? {
+            let Some(channel) = self.transports.get(&conversation.channel) else {
+                continue;
+            };
+            if channel.requires_session_topics(conversation) && conversation.topic_parts().is_none()
+            {
+                // A former private-chat binding must not receive session output in General.
+                self.state.detach(conversation).await?;
+                updates.retired_flat_chats.push(conversation.clone());
+                continue;
+            }
+            if self.topic_mode(conversation)
+                && let Some((parent, root)) = conversation.topic_parts()
+            {
+                self.state
+                    .save_session_topic(&parent, session, root)
+                    .await?;
+                self.channel(conversation.channel)?
+                    .register_session_topic(conversation)
+                    .await;
+                updates.topic_sessions.insert(session.clone());
+            }
+            let status = self
+                .sessions
+                .restore_binding(self.agent.as_ref(), conversation, session)
+                .await?;
+            updates.bindings.push(RestoredBinding {
+                conversation: conversation.clone(),
+                session: session.clone(),
+                status,
+                epoch: self.sessions.epoch(conversation).await,
+            });
+        }
+        Ok(())
+    }
+
     /// Present restored bindings and turns. The caller owns cancellation and shutdown.
     pub async fn notify_restored_bindings(
         &self,
         updates: RestoredBindings,
     ) -> Result<(), EngineError> {
+        for conversation in updates.retired_flat_chats {
+            self.sync_command_menu_best_effort(&conversation, false)
+                .await;
+        }
         let mut recipients = self
             .service_recipients(updates.bindings.iter().map(|binding| &binding.conversation))
             .await?;

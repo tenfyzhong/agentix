@@ -90,14 +90,14 @@ codex --remote unix://
 
 For Pi, OMP, Claude Code, OpenCode, or Antigravity, start the configured host with its bridge loaded and keep the original terminal running.
 
-1. Send `/sessions` outside a session topic. In Slack, Feishu, and topic-enabled Telegram chats, choose **Create topic** if needed, then **Open topic**. In flat chats, choose **Attach**.
+1. Send `/sessions` outside a session topic. In Slack or Feishu, and in Telegram private chats or forum supergroups, choose **Create topic** if needed, then **Open topic**. In flat chats, choose **Attach**.
 2. Reply in the session topic to send input. Opening a topic preserves its current owner. If another chat controls the session, select **Take control** before sending input there.
-3. Use `/history` to browse turns. In flat Telegram chats, use `/current` to check the attached session or `/last` to resend its latest turn. Flat chats support `/detach`. Use `/exit` to request agent exit where supported (Codex requires its original CLI in the configured rmux, tmux, or Rex).
+3. Use `/history` to browse turns. Use `/exit` to request agent exit where supported (Codex requires its original CLI in the configured rmux, tmux, or Rex).
 4. Send `/help` to see available commands. Inside a topic it lists session commands and, when the Taskix board is enabled, project commands.
 
 Starting a session in the terminal makes it visible in `/sessions`. **Create topic** and the first eligible background notification share the same topic for that session in the chat. When the session exits, its topic keeps the history and shows the exit status. Resuming the same session reuses that topic. Running `/new` inside a topic creates a new one when the agent confirms the replacement and forwards queued input in order.
 
-Agentix enables **Threaded Mode** for Telegram bot private chats at startup with [Bot API 10.5 or later](https://core.telegram.org/bots/api#setmysettings). To use regular private chats, set `threaded_mode = false` under `[channel.telegram]`. If the settings request fails, Agentix uses the mode reported by Telegram. In Telegram supergroups, enable **Topics**, grant the bot **Manage Topics** as an administrator, and run `/sessions@your_bot_username` in **General**.
+Agentix enables **Threaded Mode** for Telegram bot private chats at startup using [Bot API 10.5 or later](https://core.telegram.org/bots/api#setmysettings). If it cannot enable topics, the Telegram service reports a startup error. In private chats, run `/sessions` in **General**, then open a session topic to send prompts. In Telegram supergroups, enable **Topics**, grant the bot **Manage Topics** as an administrator, and run `/sessions@your_bot_username` in **General**.
 
 Mention the bot outside a session topic in group chats. Inside a topic, authorized owners can reply directly when the bot receives ordinary group messages. Feishu requires `im:message.group_msg` for these replies. Slack requires `message.channels` and `message.groups` for public and private channels respectively. If another Codex process owns the session's writer, the attachment is read-only; send prompts through the original process.
 

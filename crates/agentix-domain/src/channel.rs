@@ -291,6 +291,16 @@ pub trait ChannelAdapter: Send + Sync {
         false
     }
 
+    /// Whether session bindings in this chat must address a topic.
+    fn requires_session_topics(&self, _chat: &ConversationRef) -> bool {
+        false
+    }
+
+    /// Whether the channel offers typed commands for managing flat-chat bindings.
+    fn supports_flat_session_commands(&self) -> bool {
+        true
+    }
+
     fn register_flat_chat(&self, _parent: &ConversationRef) {}
 
     async fn topic_link(&self, _topic: &ConversationRef) -> Result<Option<String>, ChannelError> {
@@ -350,7 +360,9 @@ pub trait ChannelAdapter: Send + Sync {
     }
 
     /// Apply provider settings when the service activates this connection.
-    async fn apply_connection_settings(&self) {}
+    async fn apply_connection_settings(&self) -> Result<(), ChannelError> {
+        Ok(())
+    }
 
     /// Replace the authorization policy shared by existing receive callbacks.
     /// Owners have already been validated by the service configuration loader.

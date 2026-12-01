@@ -29,7 +29,7 @@ protocol. Existing renderers and scoped action validation remain shared.
 
 ## Validation gates
 
-Before production changes, reproduce blocked completion handling with a reusable test. Cover cached/uncached output, slow/error/missing history, retry, duplicate and out-of-order completions, queue saturation, multiple recipients, draining/attach/last races, reload, backend generation change and shutdown. Exercise the production scheduler, not only direct Engine calls.
+Before production changes, reproduce blocked completion handling with a reusable test. Cover cached/uncached output, slow/error/missing history, retry, duplicate and out-of-order completions, queue saturation, multiple recipients, draining and attachment races, reload, backend generation change and shutdown. Exercise the production scheduler, not only direct Engine calls.
 
 Use repeatable local release-mode workloads for cached completion, immediate history and withheld history under event bursts. Measure admission latency, independent-event progress, lookup counts, pending/active bounds and notification completion. Compare iteration results and document fixture limitations. Optimize evidenced bottlenecks while preserving the invariants; no universal optimum or live IM/provider guarantee is claimed.
 

@@ -239,13 +239,14 @@ async fn session_topic_rejects_discovery_and_inspection_without_attaching() {
 }
 
 #[tokio::test]
-async fn telegram_parent_help_menu_and_typed_commands_follow_topic_mode() {
+async fn telegram_parent_omits_retired_commands_even_with_a_legacy_binding() {
     for topic_mode in [true, false] {
         let state = SqliteState::in_memory().await.unwrap();
         let chat = ConversationRef::new(ChannelKind::Telegram, "42");
         let session = SessionId::new("thr_a");
         let channel = Arc::new(FakeChannel {
             topic_channel: topic_mode.then_some(ChannelKind::Telegram),
+            disable_flat_session_commands: true,
             ..FakeChannel::default()
         });
         let engine = Engine::new(
@@ -253,70 +254,34 @@ async fn telegram_parent_help_menu_and_typed_commands_follow_topic_mode() {
             state.clone(),
             vec![channel.clone()],
         );
-        if topic_mode {
-            // A chat can already have a binding when its topic mode is enabled.
-            state.attach(&chat, &session).await.unwrap();
-            assert_eq!(engine.restore_bindings().await.unwrap(), 1);
-        } else {
-            engine
-                .handle_inbound(inbound("42", "/attach thr_a"))
-                .await
-                .unwrap();
-        }
-        assert_eq!(
-            state.current_session(&chat).await.unwrap(),
-            Some(session.clone())
-        );
+        state.attach(&chat, &session).await.unwrap();
+        assert_eq!(engine.restore_bindings().await.unwrap(), 1);
+
         {
             let menus = channel.synced_menus.lock().unwrap();
             let menu = menus.last().unwrap();
-            for command in ["detach", "current", "last"] {
-                assert_eq!(
-                    menu.commands.iter().any(|entry| entry.name == command),
-                    !topic_mode,
-                    "native menu {command} with topic mode {topic_mode}"
+            for name in ["attach", "detach", "current", "last"] {
+                assert!(
+                    !menu.commands.iter().any(|entry| entry.name == name),
+                    "{name}"
                 );
             }
             assert!(menu.commands.iter().any(|entry| entry.name == "sessions"));
         }
         engine.handle_inbound(inbound("42", "/help")).await.unwrap();
         let help = channel.sent().pop().unwrap().1;
-        for command in ["attach", "detach", "current", "last"] {
+        for name in ["attach", "detach", "current", "last"] {
+            assert!(!has_command(&help.body, name), "{name}: {}", help.body);
+        }
+        for command in ["/attach", "/attach thr_b", "/current", "/last", "/detach"] {
+            engine.handle_inbound(inbound("42", command)).await.unwrap();
             assert_eq!(
-                has_command(&help.body, command),
-                !topic_mode,
-                "{command}: {}",
-                help.body
+                channel.sent().last().unwrap().1.title,
+                "Invalid command",
+                "{command}"
             );
         }
-
-        let commands: &[(&str, &str)] = if topic_mode {
-            &[
-                ("/attach thr_b", "Invalid command"),
-                ("/current", "Invalid command"),
-                ("/last", "Invalid command"),
-                ("/detach", "Invalid command"),
-            ]
-        } else {
-            &[
-                ("/current", "Codex · thr_a · Parser cleanup"),
-                ("/last", "Codex · thr_a · Parser cleanup"),
-                ("/detach", "Agentix"),
-            ]
-        };
-        for (command, title) in commands {
-            engine.handle_inbound(inbound("42", command)).await.unwrap();
-            let sent = channel.sent();
-            let (_, view) = sent.last().unwrap();
-            assert_eq!(view.title, *title, "{command}");
-            if !topic_mode && *command == "/last" {
-                assert!(view.body.contains("previous answer"));
-            }
-        }
-        assert_eq!(
-            state.current_session(&chat).await.unwrap(),
-            topic_mode.then_some(session)
-        );
+        assert_eq!(state.current_session(&chat).await.unwrap(), Some(session));
     }
 }
 
