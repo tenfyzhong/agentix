@@ -263,9 +263,9 @@ async fn serve_request(
     } else if method == "GET" && target.starts_with("/open-apis/im/v1/chats/") {
         mock_chat_info(&target)
     } else if method == "GET"
-        && let Some(message_id) = request_message_id(&target)
+        && let Some(response) = mock_read_messages(&messages, &target).await
     {
-        mock_get_message(&messages, message_id).await
+        response
     } else if target.starts_with("/open-apis/im/v1/messages") {
         let message_id = if let Some(message) = sent_message {
             let id = next_message_id(&successful_message_deliveries);
@@ -303,8 +303,19 @@ async fn serve_request(
     write_response(&mut stream, &body, status).await;
 }
 
-async fn mock_get_message(messages: &Mutex<HashMap<String, Value>>, message_id: &str) -> String {
-    match messages.lock().await.get(message_id) {
+async fn mock_read_messages(
+    messages: &Mutex<HashMap<String, Value>>,
+    target: &str,
+) -> Option<String> {
+    if let Some(query) = target.strip_prefix("/open-apis/im/v1/messages?")
+        && query
+            .split('&')
+            .any(|pair| pair == "container_id_type=thread")
+    {
+        return Some(mock_list_thread_messages(messages, query).await);
+    }
+    let message_id = request_message_id(target)?;
+    Some(match messages.lock().await.get(message_id) {
         Some(message) => serde_json::json!({
             "code": 0,
             "msg": "ok",
@@ -312,7 +323,42 @@ async fn mock_get_message(messages: &Mutex<HashMap<String, Value>>, message_id: 
         })
         .to_string(),
         None => serde_json::json!({"code": 230_001, "msg": "unknown mock message"}).to_string(),
+    })
+}
+
+async fn mock_list_thread_messages(
+    messages: &Mutex<HashMap<String, Value>>,
+    query: &str,
+) -> String {
+    let query: HashMap<_, _> = query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .collect();
+    let messages = messages.lock().await;
+    let mut replies: Vec<_> = messages
+        .values()
+        .filter(|message| {
+            message["thread_id"].as_str() == query.get("container_id").copied()
+                && message["root_id"].is_string()
+        })
+        .collect();
+    replies.sort_by_key(|message| {
+        message["create_time"]
+            .as_str()
+            .and_then(|time| time.parse::<u64>().ok())
+    });
+    if query.get("sort_type") == Some(&"ByCreateTimeDesc") {
+        replies.reverse();
     }
+    if let Some(page_size) = query.get("page_size").and_then(|size| size.parse().ok()) {
+        replies.truncate(page_size);
+    }
+    serde_json::json!({
+        "code": 0,
+        "msg": "ok",
+        "data": {"items": replies}
+    })
+    .to_string()
 }
 
 fn mock_chat_info(target: &str) -> String {

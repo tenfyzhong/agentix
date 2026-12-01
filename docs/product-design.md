@@ -68,6 +68,8 @@ Running turn status includes a working duration that advances every five seconds
 4. Agentix subscribes upstream, atomically persists the binding, and loads only the latest turn. If it is still running, it becomes the live turn card with a fresh Stop action. `/history` remains the explicit way to load older turns.
 5. Transferring control between two flat conversations sends a “session moved” notice to the previous conversation.
 
+Feishu's **Open topic** button targets the latest reply when the picker is built. Running `/sessions` again picks up newer replies. If the thread is empty or Feishu does not return a reply position, the button opens the topic without a specific reply.
+
 ### Session lifecycle notifications
 
 Starting a session locally makes it available in `/sessions`. **Create topic** and background delivery use the same topic for a session in the current chat. Existing topics receive a status reply when Agentix observes the session exit or resume, even before an owner has replied or taken control. Agentix preserves each topic's history and updates the Feishu or Slack root card in place. Repeated events for the same status are deduplicated.
