@@ -220,6 +220,17 @@ if os.environ.get("MOCK_FAIL") or pathlib.Path(sys.argv[2]).name == os.environ.g
                 self.assertIn("unsupported memory database identity or schema", result.stderr)
                 self.assert_task_only_fallback(result)
 
+    def test_non_object_memory_receipt_keeps_task_snapshot_and_uploads_it(self):
+        memory = self.memory_fixture()
+        for data in ("[]", "null", '"unexpected"'):
+            with self.subTest(data=data):
+                with sqlite3.connect(memory) as db:
+                    db.execute("UPDATE sources SET data=? WHERE receipt_id='receipt'", (data,))
+                result = self.run_backup()
+                self.assert_task_only_fallback(result)
+                self.assertIn("Memory omitted from task snapshot: invalid Memory source receipt", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
     def test_mismatched_source_history_keeps_task_snapshot(self):
         self.memory_fixture()
         self.connection.execute("UPDATE memory_source_outbox SET snapshot='{}'")
