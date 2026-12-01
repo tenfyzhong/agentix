@@ -4,10 +4,11 @@ mod rate_limit;
 mod topics;
 
 use rate_limit::RateLimiter;
-use topics::{GetBotInfo, Topics, forum_thread, parse_address, topic_name};
+use topics::{GetBotInfo, SetPrivateTopicMode, Topics, forum_thread, parse_address, topic_name};
 
 use std::collections::HashSet;
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 pub use agentix_domain::include_reply_context;
 use agentix_domain::{
@@ -31,7 +32,7 @@ const BASE_MENU_COMMANDS: [(&str, &str); 4] = [
     ("help", "Show available commands"),
 ];
 const ATTACHED_COMMAND_MARKER: &str = "✌️ ";
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, OnceCell, mpsc};
 use tokio_util::sync::CancellationToken;
 
 const TELEGRAM_TEXT_LIMIT: usize = 4_096;
@@ -134,6 +135,8 @@ fn replied_text(message: &Message) -> Option<&str> {
 pub struct TelegramAdapter {
     bot: Bot,
     topics: Arc<RwLock<Topics>>,
+    threaded_mode: Option<bool>,
+    applied_settings: Arc<OnceCell<()>>,
     policy: TelegramPolicy,
     owner_claim: Option<OwnerClaim>,
     rate_limiter: Arc<RateLimiter>,
@@ -152,12 +155,22 @@ impl TelegramAdapter {
         Self {
             bot,
             topics: Arc::default(),
+            threaded_mode: None,
+            applied_settings: Arc::default(),
             policy,
             owner_claim: None,
             rate_limiter: Arc::new(RateLimiter::default()),
             messages: MessageCenter::default(),
             menu_commands: menu_commands(),
         }
+    }
+
+    /// Set the bot's private chat topic mode when activating the connection.
+    #[must_use]
+    pub fn with_threaded_mode(mut self, enabled: bool) -> Self {
+        self.threaded_mode = Some(enabled);
+        self.applied_settings = Arc::default();
+        self
     }
 
     /// Configure the default menu registered when polling starts.
@@ -241,8 +254,8 @@ impl TelegramAdapter {
             })
     }
 
-    async fn bot_info(&self) -> Result<(u64, String), ChannelError> {
-        let info = self
+    async fn bot_info(&self, threaded_mode: Option<bool>) -> Result<(u64, String), ChannelError> {
+        let mut info = self
             .request(
                 JsonRequest::new(self.bot.clone(), GetBotInfo {}),
                 "getMe",
@@ -252,6 +265,29 @@ impl TelegramAdapter {
             .map_err(|_| {
                 ChannelError::Transport("Telegram getMe failed while resolving bot identity".into())
             })?;
+        if let Some(enabled) = threaded_mode.filter(|enabled| *enabled != info.has_topics_enabled) {
+            let request = self.request(
+                JsonRequest::new(
+                    self.bot.clone(),
+                    SetPrivateTopicMode {
+                        has_topics_enabled: enabled,
+                    },
+                ),
+                "setMySettings",
+                None,
+            );
+            if tokio::time::timeout(Duration::from_secs(5), request)
+                .await
+                .is_ok_and(|result| result.is_ok())
+            {
+                info.has_topics_enabled = enabled;
+            } else {
+                tracing::warn!(
+                    requested = enabled,
+                    "Telegram setMySettings failed; continuing with the reported private topic mode"
+                );
+            }
+        }
         let identity = (info.id, info.username.clone());
         self.topics
             .write()
@@ -344,7 +380,8 @@ impl TelegramAdapter {
 
     async fn initialize_bot(&self) -> Result<String, ChannelError> {
         let started = std::time::Instant::now();
-        let (_, username) = self.bot_info().await?;
+        self.apply_connection_settings().await;
+        let (_, username) = self.bot_info(None).await?;
         self.register_menu().await?;
         tracing::info!(
             elapsed_ms = started.elapsed().as_millis(),
@@ -356,6 +393,15 @@ impl TelegramAdapter {
 
 #[async_trait]
 impl ChannelAdapter for TelegramAdapter {
+    async fn apply_connection_settings(&self) {
+        if self.threaded_mode.is_some() {
+            let _ = self
+                .applied_settings
+                .get_or_try_init(|| async { self.bot_info(self.threaded_mode).await.map(|_| ()) })
+                .await;
+        }
+    }
+
     fn supports_session_topics(&self, conversation: &ConversationRef) -> bool {
         parse_chat_id(conversation).is_ok_and(|chat| {
             self.topics
@@ -476,7 +522,7 @@ impl ChannelAdapter for TelegramAdapter {
     }
 
     async fn identity(&self) -> Result<Option<String>, ChannelError> {
-        let (id, _) = self.bot_info().await?;
+        let (id, _) = self.bot_info(None).await?;
         Ok(Some(id.to_string()))
     }
 

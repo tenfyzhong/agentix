@@ -97,7 +97,7 @@ For Pi, OMP, Claude Code, OpenCode, or Antigravity, start the configured host wi
 
 Starting a session in the terminal makes it visible in `/sessions`. **Create topic** and the first eligible background notification share the same topic for that session in the chat. When the session exits, its topic keeps the history and shows the exit status. Resuming the same session reuses that topic. Running `/new` inside a topic creates a new one when the agent confirms the replacement and forwards queued input in order.
 
-For Telegram private chats, enable **Threaded Mode** in [@BotFather](https://t.me/BotFather) and restart Agentix. In Telegram supergroups, enable **Topics**, grant the bot **Manage Topics** as an administrator, and run `/sessions@your_bot_username` in **General**.
+Agentix enables **Threaded Mode** for Telegram bot private chats at startup with [Bot API 10.5 or later](https://core.telegram.org/bots/api#setmysettings). To use regular private chats, set `threaded_mode = false` under `[channel.telegram]`. If the settings request fails, Agentix uses the mode reported by Telegram. In Telegram supergroups, enable **Topics**, grant the bot **Manage Topics** as an administrator, and run `/sessions@your_bot_username` in **General**.
 
 Mention the bot outside a session topic in group chats. Inside a topic, authorized owners can reply directly when the bot receives ordinary group messages. Feishu requires `im:message.group_msg` for these replies. Slack requires `message.channels` and `message.groups` for public and private channels respectively. If another Codex process owns the session's writer, the attachment is read-only; send prompts through the original process.
 

@@ -4,7 +4,7 @@ use agentix_domain::{ChannelError, ChannelKind, ConversationRef};
 use serde::{Deserialize, Serialize};
 use teloxide::prelude::{ChatId, Message};
 use teloxide::requests::Payload;
-use teloxide::types::{Chat, ChatKind, ChatPublic, MessageId, PublicChatKind, ThreadId};
+use teloxide::types::{Chat, ChatKind, ChatPublic, MessageId, PublicChatKind, ThreadId, True};
 
 #[derive(Default)]
 pub(super) struct Topics {
@@ -22,12 +22,23 @@ impl Payload for GetBotInfo {
     const NAME: &'static str = "GetMe";
 }
 
+// Bot API 10.5 added setMySettings after the pinned teloxide release.
+#[derive(Serialize)]
+pub(super) struct SetPrivateTopicMode {
+    pub(super) has_topics_enabled: bool,
+}
+
+impl Payload for SetPrivateTopicMode {
+    type Output = True;
+    const NAME: &'static str = "SetMySettings";
+}
+
 #[derive(Deserialize)]
 pub(super) struct BotInfo {
     pub(super) id: u64,
     pub(super) username: String,
     #[serde(default)]
-    has_topics_enabled: bool,
+    pub(super) has_topics_enabled: bool,
 }
 
 impl Topics {

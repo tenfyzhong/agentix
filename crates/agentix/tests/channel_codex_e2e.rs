@@ -47,6 +47,7 @@ async fn telegram_message_traverses_channel_engine_and_codex_then_updates_telegr
         .await;
     let client = Arc::new(CodexClient::connect(codex.endpoint()).await.unwrap());
     let telegram = MockTelegramApi::start().await;
+    telegram.enable_private_topics();
     telegram
         .push_updates(vec![
             telegram_message(100, 10, "/attach thr_telegram_e2e"),
@@ -54,7 +55,11 @@ async fn telegram_message_traverses_channel_engine_and_codex_then_updates_telegr
         ])
         .await;
     let bot = Bot::new("test-token").set_api_url(telegram.api_url().parse().unwrap());
-    let channel = Arc::new(TelegramAdapter::with_bot(bot, TelegramPolicy::new([42])));
+    let config: agentix::TelegramConfig = toml::from_str("threaded_mode = false").unwrap();
+    let channel = Arc::new(
+        TelegramAdapter::with_bot(bot, TelegramPolicy::new([42]))
+            .with_threaded_mode(config.threaded_mode),
+    );
     let shutdown = CancellationToken::new();
     let tasks = run_stack(client.clone(), channel, shutdown.clone()).await;
 
@@ -83,6 +88,9 @@ async fn telegram_message_traverses_channel_engine_and_codex_then_updates_telegr
         telegram.requests().await
     );
 
+    let settings =
+        wait_for_telegram_request(&telegram, "setmysettings", ["has_topics_enabled"]).await;
+    assert_eq!(settings, serde_json::json!({"has_topics_enabled": false}));
     verify_telegram_command_menu(&telegram, false).await;
     shutdown.cancel();
     join_stack(tasks).await;
@@ -102,9 +110,12 @@ async fn telegram_private_sessions_create_reuse_and_deliver_to_independent_topic
     }
     let client = Arc::new(CodexClient::connect(codex.endpoint()).await.unwrap());
     let api = MockTelegramApi::start().await;
-    api.enable_private_topics();
     let bot = Bot::new("test-token").set_api_url(api.api_url().parse().unwrap());
-    let channel = Arc::new(TelegramAdapter::with_bot(bot, TelegramPolicy::new([42])));
+    let config: agentix::TelegramConfig = toml::from_str("").unwrap();
+    let channel = Arc::new(
+        TelegramAdapter::with_bot(bot, TelegramPolicy::new([42]))
+            .with_threaded_mode(config.threaded_mode),
+    );
     let shutdown = CancellationToken::new();
     let state = SqliteState::in_memory().await.unwrap();
     let engine = Arc::new(Engine::new(
@@ -114,6 +125,8 @@ async fn telegram_private_sessions_create_reuse_and_deliver_to_independent_topic
     ));
     let tasks = spawn_channel_stack(client, channel, shutdown.clone(), engine);
     let parent = ConversationRef::new(ChannelKind::Telegram, "42");
+    let settings = wait_for_telegram_request(&api, "setmysettings", ["has_topics_enabled"]).await;
+    assert_eq!(settings, serde_json::json!({"has_topics_enabled": true}));
     let picker_thread = 90;
     api.push_updates(vec![telegram_topic_message(
         300,

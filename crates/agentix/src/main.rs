@@ -1350,6 +1350,7 @@ fn build_channels(
                 build_telegram_bot(telegram)?,
                 TelegramPolicy::new(telegram.owner_user_ids.iter().copied()),
             )
+            .with_threaded_mode(telegram.threaded_mode)
             .with_menu_commands(telegram_menu_commands(config));
             if telegram.owner_user_ids.is_empty() {
                 adapter = adapter.with_owner_claimer(Arc::new(MemoryTelegramOwnerClaimer {

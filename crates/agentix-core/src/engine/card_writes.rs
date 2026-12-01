@@ -508,6 +508,9 @@ impl ChannelAdapter for OrderedChannel {
     async fn prepare_connection(&self) -> Result<(), ChannelError> {
         self.inner.prepare_connection().await
     }
+    async fn apply_connection_settings(&self) {
+        self.inner.apply_connection_settings().await;
+    }
     async fn replace_owners(&self, owners: &[String]) {
         self.inner.replace_owners(owners).await;
     }

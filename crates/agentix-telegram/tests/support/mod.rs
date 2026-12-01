@@ -139,6 +139,8 @@ async fn serve_request(
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase();
+    let settings = (api_method == "setmysettings")
+        .then(|| serde_json::from_str::<Value>(&request.body).unwrap());
     requests.lock().await.push(request);
 
     let failure = {
@@ -184,6 +186,13 @@ async fn serve_request(
                     "has_topics_enabled": private_topics.load(Ordering::Relaxed)
                 }
             }),
+            "setmysettings" => {
+                let settings = settings.unwrap();
+                let enabled = settings["has_topics_enabled"].as_bool().unwrap();
+                assert_eq!(settings, json!({"has_topics_enabled": enabled}));
+                private_topics.store(enabled, Ordering::Relaxed);
+                json!({"ok": true, "result": true})
+            }
             "createforumtopic" => json!({
                 "ok": true,
                 "result": {"message_thread_id": topic_ids.fetch_add(1, Ordering::Relaxed), "name": "Session title", "icon_color": 7_322_096}

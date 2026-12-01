@@ -21,6 +21,50 @@ use tokio_util::sync::CancellationToken;
 use support::MockTelegramApi;
 
 #[tokio::test]
+async fn telegram_applies_private_topic_settings_only_on_activation_and_when_needed() {
+    for (initial, requested, fail, expected, writes) in [
+        (false, true, false, true, 1),
+        (true, false, false, false, 1),
+        (true, true, false, true, 0),
+        (false, true, true, false, 1),
+        (true, false, true, true, 1),
+    ] {
+        let server = MockTelegramApi::start().await;
+        if initial {
+            server.enable_private_topics();
+        }
+        if fail {
+            server.fail_next("setMySettings", "Not Found").await;
+        }
+        let bot = Bot::new("test").set_api_url(server.api_url().parse().unwrap());
+        let adapter =
+            TelegramAdapter::with_bot(bot, TelegramPolicy::new([42])).with_threaded_mode(requested);
+        let chat = ConversationRef::new(ChannelKind::Telegram, "42");
+
+        adapter.prepare_connection().await.unwrap();
+        assert_eq!(adapter.supports_session_topics(&chat), initial);
+        adapter.apply_connection_settings().await;
+        assert_eq!(adapter.supports_session_topics(&chat), expected);
+        adapter.apply_connection_settings().await;
+        adapter.identity().await.unwrap();
+        assert_eq!(adapter.supports_session_topics(&chat), expected);
+
+        let requests = server.requests().await;
+        let settings = requests
+            .iter()
+            .filter(|request| request.target.ends_with("/SetMySettings"))
+            .collect::<Vec<_>>();
+        assert_eq!(settings.len(), writes);
+        if let Some(request) = settings.first() {
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&request.body).unwrap(),
+                serde_json::json!({"has_topics_enabled": requested})
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn telegram_private_topic_capability_links_and_delivery() {
     let server = MockTelegramApi::start().await;
     let bot = Bot::new("test").set_api_url(server.api_url().parse().unwrap());

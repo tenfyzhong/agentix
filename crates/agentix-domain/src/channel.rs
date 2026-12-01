@@ -349,6 +349,9 @@ pub trait ChannelAdapter: Send + Sync {
         self.identity().await.map(|_| ())
     }
 
+    /// Apply provider settings when the service activates this connection.
+    async fn apply_connection_settings(&self) {}
+
     /// Replace the authorization policy shared by existing receive callbacks.
     /// Owners have already been validated by the service configuration loader.
     async fn replace_owners(&self, _owners: &[String]) {}
