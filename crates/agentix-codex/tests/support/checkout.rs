@@ -377,7 +377,7 @@ async fn im_exit_targets_the_unique_original_codex_cli_and_waits_for_its_exit() 
                 vec![]
             }
         );
-        engine.handle_inbound(inbound("/current")).await.unwrap();
+        engine.handle_inbound(inbound("/history")).await.unwrap();
         assert!(channel.views().last().unwrap().title.contains("Exit"));
         engine
             .handle_agent_event(AgentEvent::SessionExited {
@@ -385,10 +385,10 @@ async fn im_exit_targets_the_unique_original_codex_cli_and_waits_for_its_exit() 
             })
             .await
             .unwrap();
-        let mut current = inbound("/current");
-        current.event_id = "current-after-confirmed-exit".into();
+        let mut history = inbound("/history");
+        history.event_id = "history-after-confirmed-exit".into();
         assert!(matches!(
-            engine.handle_inbound(current).await,
+            engine.handle_inbound(history).await,
             Err(agentix_core::EngineError::NoCurrentSession)
         ));
     }

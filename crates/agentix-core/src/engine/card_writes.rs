@@ -469,8 +469,21 @@ impl ChannelAdapter for OrderedChannel {
     fn supports_session_topics(&self, chat: &ConversationRef) -> bool {
         self.inner.supports_session_topics(chat)
     }
+    fn requires_session_topics(&self, chat: &ConversationRef) -> bool {
+        self.inner.requires_session_topics(chat)
+    }
+    fn supports_flat_session_commands(&self) -> bool {
+        self.inner.supports_flat_session_commands()
+    }
     async fn topic_link(&self, topic: &ConversationRef) -> Result<Option<String>, ChannelError> {
         self.inner.topic_link(topic).await
+    }
+    async fn create_session_topic(
+        &self,
+        parent: &ConversationRef,
+        view: &OutboundView,
+    ) -> Result<String, ChannelError> {
+        self.inner.create_session_topic(parent, view).await
     }
     async fn existing_topic_root(
         &self,
@@ -500,6 +513,9 @@ impl ChannelAdapter for OrderedChannel {
     }
     async fn prepare_connection(&self) -> Result<(), ChannelError> {
         self.inner.prepare_connection().await
+    }
+    async fn apply_connection_settings(&self) -> Result<(), ChannelError> {
+        self.inner.apply_connection_settings().await
     }
     async fn replace_owners(&self, owners: &[String]) {
         self.inner.replace_owners(owners).await;

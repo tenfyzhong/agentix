@@ -345,6 +345,7 @@ async fn prepare_reload(
         {
             bail!("changing the bot identity requires restarting agentix serve");
         }
+        channel.apply_connection_settings().await?;
         next.identities.insert(channel.kind(), identity);
     }
     Arc::get_mut(&mut next.engine)
@@ -378,6 +379,9 @@ where
             return result;
         }
         result = async {
+            for channel in &initial.channels {
+                channel.apply_connection_settings().await?;
+            }
             let updates = initial.engine.restore_bindings_deferred().await?;
             for channel in &initial.channels {
                 initial.identities.insert(channel.kind(), channel.identity().await?);

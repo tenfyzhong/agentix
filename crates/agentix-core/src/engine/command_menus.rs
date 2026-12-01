@@ -5,7 +5,7 @@ use std::time::Duration;
 use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinSet;
 
-use super::{Engine, EngineError, SessionService, supports_session_inspection_commands};
+use super::{Engine, EngineError, SessionService};
 use crate::{AgentAdapter, ChannelAdapter, ChannelCommand, ConversationRef, MultiplexerKind};
 
 const MAX_MENU_WORKERS: usize = 128;
@@ -38,10 +38,10 @@ struct Request {
 struct MenuContext {
     agent: Arc<dyn AgentAdapter>,
     sessions: Arc<SessionService>,
-    multiplexer_kind: MultiplexerKind,
-    multiplexer_enabled: bool,
+    multiplexer_kind: Option<MultiplexerKind>,
     has_tasks: bool,
     topic_mode: bool,
+    flat_session_commands: bool,
 }
 
 impl CommandMenus {
@@ -150,10 +150,10 @@ impl Engine {
                 context: MenuContext {
                     agent: self.agent.clone(),
                     sessions: self.sessions.clone(),
-                    multiplexer_kind: self.multiplexer_kind,
-                    multiplexer_enabled: self.multiplexer_enabled,
+                    multiplexer_kind: self.multiplexer_enabled.then_some(self.multiplexer_kind),
                     has_tasks: self.tasks.backend.is_some(),
                     topic_mode: self.topic_mode(conversation),
+                    flat_session_commands: self.supports_flat_session_commands(conversation),
                 },
                 channel: channel.clone(),
                 attached,
@@ -173,11 +173,12 @@ impl MenuContext {
     ) -> Result<crate::CommandMenu, EngineError> {
         let mut menu = super::command_menu_for(
             attached && self.agent.capabilities().session_control,
-            self.multiplexer_enabled.then_some(self.multiplexer_kind),
+            self.multiplexer_kind,
         );
         if attached && !self.agent.capabilities().session_control {
-            menu.commands
-                .push(ChannelCommand::new("last", "Show the latest turn again").contextual());
+            menu.commands.push(
+                ChannelCommand::new("history", "Show recent conversation history").contextual(),
+            );
         }
         if attached && let Some(session) = self.sessions.current(conversation).await {
             let mut commands = Vec::new();
@@ -201,15 +202,7 @@ impl MenuContext {
             menu.commands.retain(|command| {
                 matches!(
                     command.name.as_str(),
-                    "sessions"
-                        | "rmux"
-                        | "tmux"
-                        | "current"
-                        | "history"
-                        | "last"
-                        | "detach"
-                        | "cancel"
-                        | "help"
+                    "sessions" | "rmux" | "tmux" | "history" | "detach" | "cancel" | "help"
                 )
             });
         }
@@ -230,22 +223,19 @@ impl MenuContext {
                 ]);
             }
         }
-        if self.topic_mode {
+        if !self.flat_session_commands {
             menu.commands
                 .retain(|command| !matches!(command.name.as_str(), "attach" | "detach"));
-            if conversation.topic_parts().is_some()
-                && self
-                    .sessions
-                    .session_for_command_context(conversation, true)
-                    .await?
-                    .is_some()
-            {
-                menu.commands.retain(|command| command.name != "sessions");
-            }
         }
-        if !supports_session_inspection_commands(conversation.channel) {
-            menu.commands
-                .retain(|command| !matches!(command.name.as_str(), "current" | "last"));
+        if self.topic_mode
+            && conversation.topic_parts().is_some()
+            && self
+                .sessions
+                .session_for_command_context(conversation, true)
+                .await?
+                .is_some()
+        {
+            menu.commands.retain(|command| command.name != "sessions");
         }
         menu.commands.sort_by(|left, right| {
             left.contextual

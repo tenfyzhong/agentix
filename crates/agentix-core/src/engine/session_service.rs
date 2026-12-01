@@ -187,8 +187,8 @@ impl SessionService {
                 ),
             );
             let root = if receipt == proposed {
-                match channel.send(&parent, &view).await {
-                    Ok(message) => message.message_id,
+                match channel.create_session_topic(&parent, &view).await {
+                    Ok(root) => root,
                     Err(error) => {
                         if !matches!(error, crate::ChannelError::Transport(_)) {
                             self.state

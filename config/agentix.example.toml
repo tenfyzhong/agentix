@@ -104,6 +104,7 @@ kind = "telegram"
 token = ""
 ## Alternatively, omit/empty token and configure pinentry before using pass:
 # token_pass = "agentix/telegram/token"
+## Agentix enables private chat topics on startup (Telegram Bot API 10.5+).
 ## Leave this empty or omit it on first setup. Run `agentix client claim` locally,
 ## then send the printed `/claim <code>` in a private chat to fill it automatically.
 owner_user_ids = []

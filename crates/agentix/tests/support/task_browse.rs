@@ -3,27 +3,32 @@ use serde_json::{Value, json};
 
 // Exercise identical navigation through each actual channel's inbound transport and renderer.
 enum Browser {
-    Telegram(MockTelegramApi),
+    Telegram(MockTelegramApi, Option<i32>),
     Feishu(MockFeishuApi, Option<String>),
 }
 
 impl Browser {
     async fn requests(&self) -> Vec<String> {
         match self {
-            Self::Telegram(api) => api.requests().await.into_iter().map(|r| r.body).collect(),
+            Self::Telegram(api, _) => api.requests().await.into_iter().map(|r| r.body).collect(),
             Self::Feishu(api, _) => api.requests().await.into_iter().map(|r| r.body).collect(),
         }
     }
 
     async fn command(&self, sequence: u32, text: &str) {
         match self {
-            Self::Telegram(api) => {
-                api.push_updates(vec![telegram_message(
-                    u64::from(sequence),
-                    i32::try_from(sequence).unwrap(),
-                    text,
-                )])
-                .await;
+            Self::Telegram(api, root) => {
+                let update = if let Some(root) = root {
+                    telegram_topic_message(
+                        u64::from(sequence),
+                        i32::try_from(sequence).unwrap(),
+                        *root,
+                        text,
+                    )
+                } else {
+                    telegram_message(u64::from(sequence), i32::try_from(sequence).unwrap(), text)
+                };
+                api.push_updates(vec![update]).await;
             }
             Self::Feishu(api, root) => {
                 let id = format!("browse_{sequence}");
@@ -39,14 +44,19 @@ impl Browser {
 
     async fn click(&self, sequence: u32, token: &str) {
         match self {
-            Self::Telegram(api) => {
+            Self::Telegram(api, root) => {
+                let update = root.map_or_else(
+                    || telegram_message(0, 77, "Board"),
+                    |thread| telegram_topic_message(0, 77, thread, "Board"),
+                );
                 api.push_updates(vec![json!({"update_id":sequence,"callback_query":{
                     "id":format!("browse_{sequence}"),
                     "from":{"id":42,"is_bot":false,"first_name":"Owner"},
                     "chat_instance":"mock-chat",
-                    "message":{"message_id":77,"date":1,"chat":{"id":42,"type":"private"},"text":"Board"},
+                    "message":update["message"],
                     "data":token
-                }})]).await;
+                }})])
+                .await;
             }
             Self::Feishu(api, root) => {
                 api.push_event(json!({"schema":"2.0","header":{
@@ -91,7 +101,7 @@ impl Browser {
     fn assert_markdown(&self, view: &Value, bold: &str) {
         let body = markdown_content(view).expect("channel must send a Markdown element");
         match self {
-            Self::Telegram(_) => {
+            Self::Telegram(_, _) => {
                 assert!(body.contains(&format!("*{bold}*")), "{body}");
                 assert!(
                     !body.contains(&format!("**{bold}**")),
@@ -203,7 +213,7 @@ async fn browse_round_trip(telegram: bool) {
         ));
         let stack =
             run_stack_with_tasks(client, channel, shutdown.clone(), Some(service.clone())).await;
-        (Browser::Telegram(api), stack)
+        (Browser::Telegram(api, None), stack)
     } else {
         let api = MockFeishuApi::start().await;
         let lark = LarkClient::builder("mock-app", "mock-secret")
@@ -254,21 +264,23 @@ async fn browse_round_trip(telegram: bool) {
         .follow(410, &board_again, "Dashboard", "Channel tests")
         .await;
 
-    if let Browser::Feishu(api, root) = &mut browser {
-        *root = Some(open_feishu_topic(api, &timestamp()).await);
-        browser.command(411, "/status").await;
-    } else {
-        browser.command(411, "/attach thr_tasks").await;
+    match &mut browser {
+        Browser::Feishu(api, root) => *root = Some(open_feishu_topic(api, &timestamp()).await),
+        Browser::Telegram(api, root) => {
+            open_telegram_session_topic(api, "Task integration", 415).await;
+            *root = Some(31);
+        }
     }
+    browser.command(417, "/status").await;
     let after = browser.requests().await.len();
-    browser.command(412, "/board").await;
+    browser.command(418, "/board").await;
     let board = browser.view(after, "Channel task").await;
     assert!(markdown_content(&board).unwrap().contains("Current"));
     let after = browser.requests().await.len();
-    browser.command(413, "/jobs").await;
+    browser.command(419, "/jobs").await;
     let jobs = browser.view(after, "IM integration").await;
     let job = browser
-        .follow(414, &jobs, "IM integration", "Channel task")
+        .follow(420, &jobs, "IM integration", "Channel task")
         .await;
     browser.assert_markdown(&job, "Bold notes");
     assert_eq!(
@@ -308,7 +320,7 @@ async fn issue_round_trip(browser: &Browser, service: &agentix_task::Service) {
     let content =
         "Transport requirement\n\n**Issue detail** and `code`\n\n- [ ] nested acceptance check";
     let after = browser.requests().await.len();
-    browser.command(415, "/issue new -title '  '").await;
+    browser.command(421, "/issue new -title '  '").await;
     wait_for_value(|| async {
         browser
             .requests()
@@ -322,18 +334,18 @@ async fn issue_round_trip(browser: &Browser, service: &agentix_task::Service) {
     let after = browser.requests().await.len();
     browser
         .command(
-            416,
+            422,
             &format!("/issue new -title \"Transport requirement\" {content}"),
         )
         .await;
     let detail = browser.view(after, "Edit requirement").await;
     browser.assert_markdown(&detail, "Issue detail");
     let list = browser
-        .follow(417, &detail, "Project issues", "Transport requirement")
+        .follow(423, &detail, "Project issues", "Transport requirement")
         .await;
     assert!(markdown_content(&list).unwrap().contains("Todo"));
     let detail = browser
-        .follow(418, &list, "Transport requirement", "Edit requirement")
+        .follow(424, &list, "Transport requirement", "Edit requirement")
         .await;
     browser.assert_markdown(&detail, "Issue detail");
     let state = service.store().snapshot().await.unwrap();

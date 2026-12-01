@@ -46,13 +46,14 @@ async fn session_topic_help_lists_secondary_and_project_commands_before_attachme
     for (kind, chat_id) in [
         (ChannelKind::Feishu, "oc_chat"),
         (ChannelKind::Slack, "T:C"),
+        (ChannelKind::Telegram, "42"),
     ] {
         let (_dir, service, _) = task_fixture().await;
         let state = SqliteState::in_memory().await.unwrap();
         let parent = ConversationRef::new(kind, chat_id);
-        let topic = parent.with_topic_root("root");
+        let topic = parent.with_topic_root("31");
         state
-            .save_session_topic(&parent, &SessionId::new("thr_a"), "root")
+            .save_session_topic(&parent, &SessionId::new("thr_a"), "31")
             .await
             .unwrap();
         let channel = Arc::new(FakeChannel {
@@ -121,7 +122,7 @@ async fn session_topic_help_lists_secondary_and_project_commands_before_attachme
 
         for (event, conversation) in [
             ("parent-help", parent.clone()),
-            ("unmapped-help", parent.with_topic_root("unmapped")),
+            ("unmapped-help", parent.with_topic_root("32")),
         ] {
             engine
                 .handle_inbound(InboundEnvelope::text(
@@ -149,12 +150,13 @@ async fn session_topic_rejects_discovery_and_inspection_without_attaching() {
     for (kind, chat_id) in [
         (ChannelKind::Feishu, "oc_chat"),
         (ChannelKind::Slack, "T:C"),
+        (ChannelKind::Telegram, "42"),
     ] {
         let state = SqliteState::in_memory().await.unwrap();
         let parent = ConversationRef::new(kind, chat_id);
-        let topic = parent.with_topic_root("root");
+        let topic = parent.with_topic_root("31");
         state
-            .save_session_topic(&parent, &SessionId::new("thr_a"), "root")
+            .save_session_topic(&parent, &SessionId::new("thr_a"), "31")
             .await
             .unwrap();
         let channel = Arc::new(FakeChannel {
@@ -167,6 +169,8 @@ async fn session_topic_rejects_discovery_and_inspection_without_attaching() {
             "/sessions",
             "/sessions codex",
             "/sessions@agentix invalid-backend",
+            "/attach thr_b",
+            "/detach",
             "/current",
             "/last@agentix",
         ] {
@@ -184,7 +188,7 @@ async fn session_topic_rejects_discovery_and_inspection_without_attaching() {
             assert_eq!(destination, &topic);
             assert_eq!(view.title, "Invalid command", "{command}");
             assert!(view.actions.is_empty());
-            for hidden in ["sessions", "current", "last"] {
+            for hidden in ["sessions", "attach", "detach", "current", "last"] {
                 assert!(!has_command(&view.body, hidden), "unexpected {hidden}");
             }
         }
@@ -228,9 +232,56 @@ async fn session_topic_rejects_discovery_and_inspection_without_attaching() {
         );
         let menus = channel.synced_menus.lock().unwrap();
         let menu = menus.last().unwrap();
-        for hidden in ["sessions", "current", "last"] {
+        for hidden in ["sessions", "attach", "detach", "current", "last"] {
             assert!(!menu.commands.iter().any(|command| command.name == hidden));
         }
+    }
+}
+
+#[tokio::test]
+async fn telegram_parent_omits_retired_commands_even_with_a_legacy_binding() {
+    for topic_mode in [true, false] {
+        let state = SqliteState::in_memory().await.unwrap();
+        let chat = ConversationRef::new(ChannelKind::Telegram, "42");
+        let session = SessionId::new("thr_a");
+        let channel = Arc::new(FakeChannel {
+            topic_channel: topic_mode.then_some(ChannelKind::Telegram),
+            disable_flat_session_commands: true,
+            ..FakeChannel::default()
+        });
+        let engine = Engine::new(
+            Arc::new(FakeAgent::new()),
+            state.clone(),
+            vec![channel.clone()],
+        );
+        state.attach(&chat, &session).await.unwrap();
+        assert_eq!(engine.restore_bindings().await.unwrap(), 1);
+
+        {
+            let menus = channel.synced_menus.lock().unwrap();
+            let menu = menus.last().unwrap();
+            for name in ["attach", "detach", "current", "last"] {
+                assert!(
+                    !menu.commands.iter().any(|entry| entry.name == name),
+                    "{name}"
+                );
+            }
+            assert!(menu.commands.iter().any(|entry| entry.name == "sessions"));
+        }
+        engine.handle_inbound(inbound("42", "/help")).await.unwrap();
+        let help = channel.sent().pop().unwrap().1;
+        for name in ["attach", "detach", "current", "last"] {
+            assert!(!has_command(&help.body, name), "{name}: {}", help.body);
+        }
+        for command in ["/attach", "/attach thr_b", "/current", "/last", "/detach"] {
+            engine.handle_inbound(inbound("42", command)).await.unwrap();
+            assert_eq!(
+                channel.sent().last().unwrap().1.title,
+                "Invalid command",
+                "{command}"
+            );
+        }
+        assert_eq!(state.current_session(&chat).await.unwrap(), Some(session));
     }
 }
 

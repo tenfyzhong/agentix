@@ -114,6 +114,20 @@ fn message(id: u64, text: &str) -> Value {
 fn callback(id: u64, token: &str) -> Value {
     serde_json::json!({"update_id":id,"callback_query":{"id":format!("cb-{id}"),"from":{"id":42,"is_bot":false,"first_name":"Owner"},"chat_instance":"native","message":{"message_id":77,"date":1,"chat":{"id":42,"type":"private","first_name":"Owner"},"text":"Native"},"data":token}})
 }
+fn topic_message(id: u64, thread: i32, text: &str) -> Value {
+    let mut update = message(id, text);
+    update["message"]["message_thread_id"] = thread.into();
+    update["message"]["is_topic_message"] = true.into();
+    update
+}
+
+fn topic_callback(id: u64, thread: i32, token: &str) -> Value {
+    let mut update = callback(id, token);
+    update["callback_query"]["message"]["message_thread_id"] = thread.into();
+    update["callback_query"]["message"]["is_topic_message"] = true.into();
+    update
+}
+
 async fn wait_body(api: &MockTelegramApi, needle: &str, after: usize) -> Value {
     let result = tokio::time::timeout(Duration::from_secs(35), async {
         loop {
@@ -309,12 +323,12 @@ async fn opencode_native_telegram_engine_permission_and_multiselect_closed_loop(
     wait_body(&telegram, "Attached", before).await;
     let before = telegram.requests().await.len();
     telegram
-        .push_updates(vec![message(101, "plain-loop")])
+        .push_updates(vec![topic_message(101, 31, "plain-loop")])
         .await;
     wait_final(&telegram, "Closed loop plain answer", before).await;
     let before = telegram.requests().await.len();
     telegram
-        .push_updates(vec![message(102, "permission-loop")])
+        .push_updates(vec![topic_message(102, 31, "permission-loop")])
         .await;
     let permission = wait_body(&telegram, "OpenCode permission", before).await;
     let old_token = button(&permission, "Allow once");
@@ -375,12 +389,15 @@ async fn opencode_native_telegram_engine_permission_and_multiselect_closed_loop(
         "restarted Engine must replace callback capabilities"
     );
     let before_stale = telegram.requests().await.len();
-    telegram.push_updates(vec![callback(103, &old_token)]).await;
+    telegram
+        .push_updates(vec![topic_callback(103, 31, &old_token)])
+        .await;
     wait_body(&telegram, "cb-103", before_stale).await;
     let rejected = engine
         .handle_inbound(agentix_core::InboundEnvelope::action(
             "verify-stale",
-            agentix_core::ConversationRef::new(agentix_core::ChannelKind::Telegram, "42"),
+            agentix_core::ConversationRef::new(agentix_core::ChannelKind::Telegram, "42")
+                .with_topic_root("31"),
             "42",
             &old_token,
         ))
@@ -389,30 +406,32 @@ async fn opencode_native_telegram_engine_permission_and_multiselect_closed_loop(
         matches!(rejected, Err(agentix_core::EngineError::InvalidAction)),
         "stale capability must be rejected: {rejected:?}"
     );
-    telegram.push_updates(vec![callback(104, &token)]).await;
+    telegram
+        .push_updates(vec![topic_callback(104, 31, &token)])
+        .await;
     wait_final(&telegram, "Closed loop tool answer", before).await;
     let before = telegram.requests().await.len();
     telegram
-        .push_updates(vec![message(105, "question-loop")])
+        .push_updates(vec![topic_message(105, 31, "question-loop")])
         .await;
     let question = wait_body(&telegram, "Choose closed loop features", before).await;
     let before_select = telegram.requests().await.len();
     telegram
-        .push_updates(vec![callback(106, &button(&question, "Alpha"))])
+        .push_updates(vec![topic_callback(106, 31, &button(&question, "Alpha"))])
         .await;
     let selected = wait_body(&telegram, "✓ Alpha", before_select).await;
     let before_select = telegram.requests().await.len();
     telegram
-        .push_updates(vec![callback(107, &button(&selected, "Beta"))])
+        .push_updates(vec![topic_callback(107, 31, &button(&selected, "Beta"))])
         .await;
     let selected = wait_body(&telegram, "✓ Beta", before_select).await;
     telegram
-        .push_updates(vec![callback(108, &button(&selected, "Submit"))])
+        .push_updates(vec![topic_callback(108, 31, &button(&selected, "Submit"))])
         .await;
     wait_final(&telegram, "Closed loop tool answer", before).await;
     let before = telegram.requests().await.len();
     telegram
-        .push_updates(vec![message(109, "taskix-loop")])
+        .push_updates(vec![topic_message(109, 31, "taskix-loop")])
         .await;
     wait_final(&telegram, "Closed loop tool answer", before).await;
     let provider: Value = serde_json::from_str(
@@ -559,7 +578,7 @@ async fn antigravity_native_telegram_workspace_first_input_closed_loop() {
         .await
         .unwrap();
     let engine = Arc::new(
-        Engine::new(agent.clone(), state, vec![channel.clone()])
+        Engine::new(agent.clone(), state.clone(), vec![channel.clone()])
             .with_multiplexer_kind(agentix_core::MultiplexerKind::Tmux),
     );
     engine.restore_bindings_deferred().await.unwrap();
@@ -618,8 +637,9 @@ async fn antigravity_native_telegram_workspace_first_input_closed_loop() {
     .unwrap();
     let before = telegram.requests().await.len();
     telegram
-        .push_updates(vec![message(
+        .push_updates(vec![topic_message(
             101,
+            31,
             "Reply exactly AGENTIXNATIVEACK. Do not use tools.",
         )])
         .await;
@@ -644,12 +664,16 @@ async fn antigravity_native_telegram_workspace_first_input_closed_loop() {
     assert_ne!(native.sessions[0].id, empty.sessions[0].id);
     assert!(!native.sessions[0].id.as_str().ends_with("-pending"));
     let before = telegram.requests().await.len();
-    telegram.push_updates(vec![message(102, "/new")]).await;
-    wait_body(&telegram, "New conversation ready", before).await;
+    telegram
+        .push_updates(vec![topic_message(102, 31, "/new")])
+        .await;
+    let ready = wait_body(&telegram, "New conversation ready", before).await;
+    let ready_thread = i32::try_from(ready["message_thread_id"].as_i64().unwrap()).unwrap();
     let before = telegram.requests().await.len();
     telegram
-        .push_updates(vec![message(
+        .push_updates(vec![topic_message(
             103,
+            ready_thread,
             "Reply exactly AGENTIXAFTERNEW. Do not use tools.",
         )])
         .await;
@@ -670,10 +694,24 @@ async fn antigravity_native_telegram_workspace_first_input_closed_loop() {
     assert_eq!(replaced.sessions.len(), 1);
     assert_ne!(replaced.sessions[0].id, native.sessions[0].id);
     assert_eq!(replaced.sessions[0].terminal, native.sessions[0].terminal);
+    let thread: i32 = state
+        .list_bindings()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|(_, session)| session == &replaced.sessions[0].id)
+        .unwrap()
+        .0
+        .topic_parts()
+        .unwrap()
+        .1
+        .parse()
+        .unwrap();
     let before = telegram.requests().await.len();
     telegram
-        .push_updates(vec![message(
+        .push_updates(vec![topic_message(
             104,
+            thread,
             "Write 2000 numbered lines about trees. Do not use tools.",
         )])
         .await;
@@ -702,7 +740,9 @@ async fn antigravity_native_telegram_workspace_first_input_closed_loop() {
     })
     .await
     .unwrap();
-    telegram.push_updates(vec![message(105, "/stop")]).await;
+    telegram
+        .push_updates(vec![topic_message(105, thread, "/stop")])
+        .await;
     wait_body(&telegram, "Interrupted", before).await;
     let history = agent
         .read_history(&replaced.sessions[0].id, None, 1)
@@ -714,8 +754,9 @@ async fn antigravity_native_telegram_workspace_first_input_closed_loop() {
     );
     let before = telegram.requests().await.len();
     telegram
-        .push_updates(vec![message(
+        .push_updates(vec![topic_message(
             106,
+            thread,
             "Reply exactly AGENTIXLATESTTURN. Do not use tools.",
         )])
         .await;
@@ -732,7 +773,9 @@ async fn antigravity_native_telegram_workspace_first_input_closed_loop() {
             .contains("AGENTIXLATESTTURN")
     );
     let before = telegram.requests().await.len();
-    telegram.push_updates(vec![message(107, "/last")]).await;
+    telegram
+        .push_updates(vec![topic_message(107, thread, "/history")])
+        .await;
     wait_body(&telegram, "AGENTIXLATESTTURN", before).await;
     shutdown.cancel();
     tokio::time::timeout(Duration::from_secs(10), engine_task)

@@ -1262,8 +1262,10 @@ impl SessionControlPort for FakeAgent {
 }
 
 #[derive(Clone, Default)]
+#[allow(clippy::struct_excessive_bools)] // Independent transport capabilities and failure injection for tests.
 struct FakeChannel {
     topic_channel: Option<ChannelKind>,
+    disable_flat_session_commands: bool,
     legacy_direct_chats: HashSet<ConversationRef>,
     removed_lifecycle_owners: HashSet<String>,
     bot_identity: Option<String>,
@@ -1339,6 +1341,10 @@ impl FakeChannel {
 
 #[async_trait]
 impl ChannelAdapter for FakeChannel {
+    fn supports_flat_session_commands(&self) -> bool {
+        !self.disable_flat_session_commands
+    }
+
     async fn accepts_lifecycle_recipient(&self, owner_id: &str) -> bool {
         !self.removed_lifecycle_owners.contains(owner_id)
     }
@@ -1540,9 +1546,7 @@ impl ChannelAdapter for FakeChannel {
         self.menus.lock().unwrap().push(menu.clone());
         self.session_commands.lock().unwrap().push((
             conversation.clone(),
-            menu.commands
-                .iter()
-                .any(|command| command.name == "current"),
+            menu.commands.iter().any(|command| command.name == "detach"),
         ));
         Ok(())
     }
@@ -3936,7 +3940,7 @@ async fn exit_forwards_to_agent_and_keeps_binding_until_session_exits() {
     assert!(!agent.calls().contains(&"detach:thr_a".to_string()));
     assert!(channel.session_commands().last().unwrap().1);
     engine
-        .handle_inbound(inbound("chat-a", "/current"))
+        .handle_inbound(inbound("chat-a", "/history"))
         .await
         .unwrap();
     assert!(
@@ -4104,7 +4108,7 @@ async fn help_groups_commands_by_level_in_alphabetical_order() {
                     );
                 }
                 if attached {
-                    for name in ["current", "detach", "history", "last"] {
+                    for name in ["detach", "history"] {
                         assert!(secondary.iter().any(|command| command == name));
                     }
                     assert_eq!(secondary.iter().any(|name| name == "model"), !read_only);
@@ -4146,7 +4150,7 @@ async fn help_reflects_whether_a_session_is_attached() {
         .await
         .unwrap();
     let attached = channel.sent().last().unwrap().1.clone();
-    assert!(attached.body.contains("/current"));
+    assert!(attached.body.contains("/history"));
     assert!(attached.body.contains("/model [id]"));
     assert!(attached.body.contains("/mcp"));
     for view in [&detached, &attached] {
@@ -4218,7 +4222,7 @@ async fn unsupported_command_returns_attached_help_without_switching_the_attachm
     assert_eq!(invalid.title, "Invalid command");
     assert_eq!(invalid.status, agentix_core::ViewStatus::Warning);
     assert!(invalid.body.contains("unknown command: /does-not-exist"));
-    assert!(invalid.body.contains("/current"));
+    assert!(invalid.body.contains("/history"));
     assert!(invalid.body.contains("/model [id]"));
     assert!(invalid.body.contains("/mcp"));
     engine
@@ -5036,7 +5040,7 @@ async fn attach_and_history_render_one_message_per_turn_with_distinct_speakers()
 }
 
 #[tokio::test]
-async fn current_detach_and_lifecycle_messages_show_the_session_title_and_id() {
+async fn history_and_detach_show_the_session_title_and_id() {
     let agent = Arc::new(FakeAgent::new());
     let channel = Arc::new(FakeChannel::default());
     let state = SqliteState::in_memory().await.unwrap();
@@ -5047,7 +5051,7 @@ async fn current_detach_and_lifecycle_messages_show_the_session_title_and_id() {
         .await
         .unwrap();
     engine
-        .handle_inbound(inbound("chat-a", "/current"))
+        .handle_inbound(inbound("chat-a", "/history"))
         .await
         .unwrap();
     assert_eq!(
@@ -6492,7 +6496,7 @@ async fn exited_current_session_notifies_the_im_and_detaches() {
     );
 
     let current_error = engine
-        .handle_inbound(inbound("chat-a", "/current"))
+        .handle_inbound(inbound("chat-a", "/history"))
         .await
         .unwrap_err();
     assert!(matches!(current_error, EngineError::NoCurrentSession));
@@ -6655,7 +6659,7 @@ async fn resumed_codex_session_reattaches_the_previous_im_conversation() {
     assert_eq!(notice.status, agentix_core::ViewStatus::Success);
 
     engine
-        .handle_inbound(inbound("chat-a", "/current"))
+        .handle_inbound(inbound("chat-a", "/history"))
         .await
         .unwrap();
     assert!(
@@ -6741,7 +6745,7 @@ async fn attaching_another_session_cancels_the_suspended_session_resume() {
         Some(SessionId::new("thr_b"))
     );
     engine
-        .handle_inbound(inbound("chat-a", "/current"))
+        .handle_inbound(inbound("chat-a", "/history"))
         .await
         .unwrap();
     assert!(
@@ -7635,7 +7639,7 @@ async fn dispatch_recomputes_bindings_between_consecutive_transfers() {
     for (chat, command) in [
         ("chat-a", "/attach thr_b"),
         ("chat-a", "/attach thr_a"),
-        ("chat-b", "/current"),
+        ("chat-b", "/history"),
     ] {
         queue
             .try_push(EngineWork::Inbound(inbound(chat, command)))
@@ -7821,7 +7825,7 @@ async fn dispatch_scopes_opaque_attach_actions_without_consuming_their_authoriza
         )))
         .unwrap();
     queue
-        .try_push(EngineWork::Inbound(inbound("chat-b", "/current")))
+        .try_push(EngineWork::Inbound(inbound("chat-b", "/history")))
         .unwrap();
     queue
         .try_push(EngineWork::Event(AgentEvent::QueueChanged {
@@ -7881,7 +7885,7 @@ async fn shutdown_preparation_finishes_all_local_state_before_any_im_io() {
     // when no shutdown notification can be delivered.
     for chat in ["chat-a", "chat-b"] {
         assert!(matches!(
-            engine.handle_inbound(inbound(chat, "/current")).await,
+            engine.handle_inbound(inbound(chat, "/history")).await,
             Err(EngineError::NoCurrentSession)
         ));
     }
@@ -10005,367 +10009,6 @@ fn last_turn_fixture(status: TurnStatus) -> TurnSummary {
     }
 }
 
-fn last_turn_delta(delta: &str) -> AgentEvent {
-    AgentEvent::AgentMessageDelta {
-        session_id: "thr_a".into(),
-        turn_id: "turn_last".into(),
-        item_id: "fresh".into(),
-        delta: delta.into(),
-    }
-}
-
-#[tokio::test]
-async fn last_reposts_live_card_with_process_content_and_moves_stop_and_updates() {
-    let agent = Arc::new(FakeAgent::with_history(vec![last_turn_fixture(
-        TurnStatus::InProgress,
-    )]));
-    let channel = Arc::new(FakeChannel {
-        streaming_interval: Some(std::time::Duration::ZERO),
-        ..FakeChannel::default()
-    });
-    let engine = Engine::new(
-        agent.clone(),
-        SqliteState::in_memory().await.unwrap(),
-        vec![channel.clone()],
-    )
-    .with_output(agentix_core::OutputConfig {
-        show_reasoning: true,
-        show_tool_calls: true,
-    });
-    let chat = ConversationRef::new(ChannelKind::Telegram, "chat-last");
-    engine
-        .handle_inbound(InboundEnvelope::text(
-            "attach-last",
-            chat.clone(),
-            "owner",
-            "/attach thr_a",
-        ))
-        .await
-        .unwrap();
-    engine
-        .handle_agent_event(last_turn_delta("Unsaved live output"))
-        .await
-        .unwrap();
-    let original = channel.sent().last().unwrap().1.clone();
-    let old_message = visible_stop_messages(&channel)[0].clone();
-    let old_token = original.actions[0].token.clone();
-    let count = channel.messages.lock().unwrap().len();
-    engine
-        .handle_inbound(InboundEnvelope::text(
-            "last-live",
-            chat.clone(),
-            "owner",
-            "/last",
-        ))
-        .await
-        .unwrap();
-    assert_eq!(channel.messages.lock().unwrap().len(), count + 1);
-    let repost = channel.sent().last().unwrap().1.clone();
-    assert!(original.body.contains("Trace the first failure"));
-    assert!(original.body.contains("cargo check"));
-    assert_eq!(repost.body, original.body);
-    assert_eq!(repost.sections, original.sections);
-    assert_eq!(repost.status, original.status);
-    assert_eq!(repost.actions.len(), 1);
-    assert_eq!(repost.actions[0].label, "Stop");
-    assert_ne!(repost.actions[0].token, old_token);
-    let new_message = visible_stop_messages(&channel);
-    assert_eq!(new_message.len(), 1);
-    assert_ne!(new_message[0], old_message);
-    assert!(
-        engine
-            .handle_inbound(InboundEnvelope::action(
-                "stale-last-stop",
-                chat.clone(),
-                "owner",
-                old_token
-            ))
-            .await
-            .is_err()
-    );
-    engine
-        .handle_agent_event(last_turn_delta(" continues"))
-        .await
-        .unwrap();
-    assert_eq!(channel.updated().last().unwrap().0, new_message[0]);
-    let token = channel.updated().last().unwrap().1.actions[0].token.clone();
-    engine
-        .handle_inbound(InboundEnvelope::action("last-stop", chat, "owner", token))
-        .await
-        .unwrap();
-    assert!(agent.calls().contains(&"stop:thr_a:turn_last".to_string()));
-    engine
-        .handle_agent_event(AgentEvent::TurnCompleted {
-            session_id: "thr_a".into(),
-            turn_id: "turn_last".into(),
-            status: TurnStatus::Completed,
-            error: None,
-        })
-        .await
-        .unwrap();
-    assert_eq!(channel.updated().last().unwrap().0, new_message[0]);
-    assert!(visible_stop_messages(&channel).is_empty());
-}
-
-#[tokio::test]
-async fn last_restores_completed_card_from_cold_output_without_losing_reasoning() {
-    let agent = Arc::new(FakeAgent::with_history(vec![last_turn_fixture(
-        TurnStatus::InProgress,
-    )]));
-    let channel = Arc::new(FakeChannel::default());
-    let engine = Engine::new(
-        agent.clone(),
-        SqliteState::in_memory().await.unwrap(),
-        vec![channel.clone()],
-    )
-    .with_output(agentix_core::OutputConfig {
-        show_reasoning: true,
-        show_tool_calls: true,
-    });
-    engine
-        .handle_inbound(inbound("chat-a", "/attach thr_a"))
-        .await
-        .unwrap();
-    engine
-        .handle_agent_event(AgentEvent::TurnCompleted {
-            session_id: "thr_a".into(),
-            turn_id: "turn_last".into(),
-            status: TurnStatus::Completed,
-            error: None,
-        })
-        .await
-        .unwrap();
-    let completed = channel.sent().last().unwrap().1.clone();
-    {
-        let mut turns = agent.history_turns.lock().unwrap();
-        turns[0].status = TurnStatus::Completed;
-        turns[0].items.clear();
-    }
-    engine
-        .handle_inbound(inbound("chat-a", "/last"))
-        .await
-        .unwrap();
-    let repost = channel.sent().last().unwrap().1.clone();
-    assert_eq!(repost.body, completed.body);
-    assert_eq!(repost.sections, completed.sections);
-    assert!(repost.actions.is_empty());
-}
-
-#[tokio::test]
-async fn last_reads_only_latest_history_preserves_cursor_and_supports_read_only() {
-    for read_only in [false, true] {
-        let mut agent = FakeAgent::with_history(vec![last_turn_fixture(TurnStatus::Completed)]);
-        agent.read_only = read_only;
-        let agent = Arc::new(agent);
-        let channel = Arc::new(FakeChannel::default());
-        let engine = Engine::new(
-            agent.clone(),
-            SqliteState::in_memory().await.unwrap(),
-            vec![channel.clone()],
-        )
-        .with_output(agentix_core::OutputConfig {
-            show_reasoning: true,
-            show_tool_calls: true,
-        });
-        engine
-            .handle_inbound(inbound("chat-a", "/attach thr_a"))
-            .await
-            .unwrap();
-        assert!(
-            channel
-                .synced_menus
-                .lock()
-                .unwrap()
-                .last()
-                .unwrap()
-                .commands
-                .iter()
-                .any(|c| c.name == "last" && c.contextual)
-        );
-        engine
-            .handle_inbound(inbound("chat-a", "/help"))
-            .await
-            .unwrap();
-        assert!(channel.sent().last().unwrap().1.body.contains("**/last**"));
-        *agent.history_result_cursors.lock().unwrap() = (Some("must-not-replace".into()), None);
-        let count = channel.messages.lock().unwrap().len();
-        engine
-            .handle_inbound(inbound("chat-a", "/last"))
-            .await
-            .unwrap();
-        assert_eq!(channel.messages.lock().unwrap().len(), count + 1);
-        let view = channel.sent().last().unwrap().1.clone();
-        assert!(view.body.contains("Trace the first failure"));
-        assert!(view.body.contains("Checking the compiler output"));
-        assert!(view.actions.is_empty());
-        assert_eq!(agent.calls().last().unwrap(), "history:thr_a:1");
-        engine
-            .handle_inbound(inbound("chat-a", "/history older"))
-            .await
-            .unwrap();
-        assert_eq!(
-            agent.history_cursors().last().unwrap(),
-            &Some("older".into())
-        );
-    }
-}
-
-#[tokio::test]
-async fn last_requires_attachment_and_handles_empty_history() {
-    let agent = Arc::new(FakeAgent::with_history(Vec::new()));
-    let channel = Arc::new(FakeChannel::default());
-    let engine = Engine::new(
-        agent,
-        SqliteState::in_memory().await.unwrap(),
-        vec![channel.clone()],
-    )
-    .with_output(agentix_core::OutputConfig {
-        show_reasoning: true,
-        show_tool_calls: true,
-    });
-    assert!(matches!(
-        engine.handle_inbound(inbound("chat-a", "/last")).await,
-        Err(EngineError::NoCurrentSession)
-    ));
-    engine
-        .handle_inbound(inbound("chat-a", "/attach thr_a"))
-        .await
-        .unwrap();
-    engine
-        .handle_inbound(inbound("chat-a", "/last"))
-        .await
-        .unwrap();
-    assert_eq!(
-        channel.sent().last().unwrap().1.body,
-        "No conversation history yet."
-    );
-}
-
-#[tokio::test]
-async fn last_refreshes_read_only_running_history_and_follows_its_completion() {
-    let mut agent = FakeAgent::with_history(vec![last_turn_fixture(TurnStatus::InProgress)]);
-    agent.read_only = true;
-    let agent = Arc::new(agent);
-    let channel = Arc::new(FakeChannel::default());
-    let engine = Engine::new(
-        agent.clone(),
-        SqliteState::in_memory().await.unwrap(),
-        vec![channel.clone()],
-    )
-    .with_output(agentix_core::OutputConfig {
-        show_reasoning: true,
-        show_tool_calls: true,
-    });
-    engine
-        .handle_inbound(inbound("chat-a", "/attach thr_a"))
-        .await
-        .unwrap();
-    for (request, status) in [TurnStatus::InProgress, TurnStatus::Completed]
-        .into_iter()
-        .enumerate()
-    {
-        {
-            let mut turns = agent.history_turns.lock().unwrap();
-            turns[0].agent_text = Some("Newly saved output".into());
-            turns[0].status = status.clone();
-        }
-        engine
-            .handle_inbound(InboundEnvelope::text(
-                format!("last-{request}"),
-                ConversationRef::new(ChannelKind::Telegram, "chat-a"),
-                "owner",
-                "/last",
-            ))
-            .await
-            .unwrap();
-        let view = channel.sent().last().unwrap().1.clone();
-        assert!(view.body.contains("Newly saved output"));
-        assert!(view.body.contains("Trace the first failure"));
-        assert!(view.actions.is_empty());
-        assert_eq!(
-            view.status,
-            if status == TurnStatus::Completed {
-                agentix_core::ViewStatus::Success
-            } else {
-                agentix_core::ViewStatus::Running
-            }
-        );
-    }
-}
-
-#[tokio::test]
-async fn last_hydrates_new_running_history_and_reposts_repeatedly() {
-    let agent = Arc::new(FakeAgent::new());
-    let channel = Arc::new(FakeChannel::default());
-    let engine = Engine::new(
-        agent.clone(),
-        SqliteState::in_memory().await.unwrap(),
-        vec![channel.clone()],
-    );
-    engine
-        .handle_inbound(inbound("chat-a", "/attach thr_a"))
-        .await
-        .unwrap();
-    *agent.history_turns.lock().unwrap() = vec![last_turn_fixture(TurnStatus::InProgress)];
-    let mut previous = None;
-    for request in 0..3 {
-        let count = channel.messages.lock().unwrap().len();
-        engine
-            .handle_inbound(InboundEnvelope::text(
-                format!("last-{request}"),
-                ConversationRef::new(ChannelKind::Telegram, "chat-a"),
-                "owner",
-                "/last",
-            ))
-            .await
-            .unwrap();
-        assert_eq!(channel.messages.lock().unwrap().len(), count + 1);
-        let messages = visible_stop_messages(&channel);
-        assert_eq!(messages.len(), 1);
-        assert_ne!(previous.as_ref(), Some(&messages[0]));
-        previous = Some(messages[0].clone());
-    }
-    engine
-        .handle_inbound(inbound("chat-a", "/detach"))
-        .await
-        .unwrap();
-    assert!(visible_stop_messages(&channel).is_empty());
-}
-
-#[tokio::test]
-async fn last_uses_attached_session_despite_background_output() {
-    let agent = Arc::new(FakeAgent::with_history(vec![last_turn_fixture(
-        TurnStatus::InProgress,
-    )]));
-    let channel = Arc::new(FakeChannel::default());
-    let engine = Engine::new(
-        agent,
-        SqliteState::in_memory().await.unwrap(),
-        vec![channel.clone()],
-    );
-    engine
-        .handle_inbound(inbound("chat-a", "/attach thr_a"))
-        .await
-        .unwrap();
-    engine
-        .handle_agent_event(AgentEvent::AgentMessageDelta {
-            session_id: "thr_b".into(),
-            turn_id: "turn_background".into(),
-            item_id: "background".into(),
-            delta: "Unrelated output".into(),
-        })
-        .await
-        .unwrap();
-    engine
-        .handle_inbound(inbound("chat-a", "/last"))
-        .await
-        .unwrap();
-    let view = channel.sent().last().unwrap().1.clone();
-    assert!(view.body.contains("Checking the compiler output"));
-    assert!(!view.body.contains("Unrelated output"));
-    assert_eq!(view.actions[0].label, "Stop");
-}
-
 #[tokio::test]
 async fn exit_notice_precedes_slow_turn_card_cleanup() {
     let agent = Arc::new(FakeAgent::with_history(vec![last_turn_fixture(
@@ -10807,7 +10450,7 @@ async fn delayed_title_read_is_shared_and_cached_after_attach() {
         loop {
             tokio::task::yield_now().await;
             engine
-                .handle_inbound(inbound("chat-a", "/current"))
+                .handle_inbound(inbound("chat-a", "/history"))
                 .await
                 .unwrap();
             if channel
@@ -12577,7 +12220,7 @@ async fn slow_menu_releases_session_work_and_keeps_latest_binding_menu() {
             .unwrap()
             .commands
             .iter()
-            .any(|command| command.name == "current")
+            .any(|command| command.name == "detach")
     );
 }
 

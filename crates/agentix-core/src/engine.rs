@@ -56,7 +56,6 @@ use task_board::{
 
 use coordinator::{InteractionCoordinator, MultiplexerController, TurnCoordinator};
 
-use crate::command::supports_session_inspection_commands;
 use crate::{
     ActionButton, ActionScope, ActionStyle, AgentAdapter, AgentCommand, AgentError, AgentEvent,
     AttachOutcome, ChannelAdapter, ChannelError, ChannelKind, ConversationRef, DeliveryClass,
@@ -322,6 +321,7 @@ enum PendingSessionInput {
 #[derive(Default)]
 pub struct RestoredBindings {
     bindings: Vec<RestoredBinding>,
+    retired_flat_chats: Vec<ConversationRef>,
     topic_sessions: HashSet<SessionId>,
     turns: Vec<RestoredTurn>,
 }
@@ -604,7 +604,7 @@ impl Engine {
         event_id: &str,
     ) -> Result<(), EngineError> {
         let is_command = text.trim_start().starts_with('/');
-        let parsed_command = is_command.then(|| parse_input(text));
+        let parsed_command = is_command.then(|| self.parse_chat_input(conversation, text));
         if let Some(Ok(ParsedInput::Command(command))) = &parsed_command
             && let Some(reason) = self.unavailable_command(conversation, command).await?
         {
@@ -708,14 +708,13 @@ impl Engine {
         conversation: &ConversationRef,
         command: &AgentCommand,
     ) -> Result<Option<&'static str>, EngineError> {
+        let topic_mode = self.topic_mode(conversation);
         match command {
-            AgentCommand::Current | AgentCommand::Last
-                if !supports_session_inspection_commands(conversation.channel) =>
-            {
-                Ok(Some("This command is unavailable in this chat."))
-            }
+            AgentCommand::Attach(_) | AgentCommand::Detach if topic_mode => Ok(Some(
+                "Use /sessions in the main chat and reply inside the session topic.",
+            )),
             AgentCommand::Sessions | AgentCommand::SessionsBackend(_)
-                if self.topic_mode(conversation)
+                if topic_mode
                     && conversation.topic_parts().is_some()
                     && self
                         .sessions
@@ -816,19 +815,10 @@ impl Engine {
                     self.show_multiplexer_root(conversation, owner_id).await?;
                 }
             }
-            AgentCommand::Attach(_) | AgentCommand::Detach if self.topic_mode(conversation) => {
-                self.show_invalid_command(
-                    conversation,
-                    "Use /sessions in the main chat and reply inside the session topic.",
-                )
-                .await?;
-            }
             AgentCommand::Attach(session_id) => {
                 self.attach(conversation, owner_id, SessionId::new(session_id))
                     .await?;
             }
-            AgentCommand::Current => self.show_current(conversation).await?,
-            AgentCommand::Last => self.show_last(conversation).await?,
             AgentCommand::Detach => self.detach(conversation).await?,
             AgentCommand::Stop => self.stop_current(conversation).await?,
             AgentCommand::Queue => self.show_queue(conversation).await?,
@@ -1062,6 +1052,27 @@ impl Engine {
         self.transports
             .get(&chat.channel)
             .is_some_and(|c| c.supports_session_topics(chat))
+    }
+
+    fn parse_chat_input(
+        &self,
+        chat: &ConversationRef,
+        text: &str,
+    ) -> Result<ParsedInput, crate::InputParseError> {
+        crate::command::parse_input_with_flat_session_commands(
+            text,
+            self.transports
+                .get(&chat.channel)
+                .is_some_and(|channel| channel.supports_flat_session_commands()),
+        )
+    }
+
+    fn supports_flat_session_commands(&self, chat: &ConversationRef) -> bool {
+        !self.topic_mode(chat)
+            && self
+                .transports
+                .get(&chat.channel)
+                .is_some_and(|channel| channel.supports_flat_session_commands())
     }
 
     fn channel(&self, kind: ChannelKind) -> Result<&Arc<dyn ChannelAdapter>, EngineError> {

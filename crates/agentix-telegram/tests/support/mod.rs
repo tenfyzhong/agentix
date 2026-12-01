@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -27,6 +28,7 @@ pub struct MockTelegramApi {
     requests: Arc<Mutex<Vec<CapturedRequest>>>,
     updates: Arc<Mutex<VecDeque<Vec<Value>>>>,
     failures: Arc<Mutex<VecDeque<PlannedFailure>>>,
+    private_topics: Arc<AtomicBool>,
     task: JoinHandle<()>,
 }
 
@@ -40,13 +42,18 @@ impl MockTelegramApi {
         let captured = Arc::clone(&requests);
         let pending_updates = Arc::clone(&updates);
         let planned_failures = Arc::clone(&failures);
+        let private_topics = Arc::new(AtomicBool::new(false));
+        let topics = Arc::clone(&private_topics);
+        let topic_ids = Arc::new(AtomicI32::new(31));
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let requests = Arc::clone(&captured);
                 let updates = Arc::clone(&pending_updates);
                 let failures = Arc::clone(&planned_failures);
+                let topics = Arc::clone(&topics);
+                let topic_ids = Arc::clone(&topic_ids);
                 tokio::spawn(async move {
-                    serve_request(stream, requests, updates, failures).await;
+                    serve_request(stream, requests, updates, failures, &topics, &topic_ids).await;
                 });
             }
         });
@@ -55,12 +62,17 @@ impl MockTelegramApi {
             requests,
             updates,
             failures,
+            private_topics,
             task,
         }
     }
 
     pub fn api_url(&self) -> &str {
         &self.api_url
+    }
+
+    pub fn enable_private_topics(&self) {
+        self.private_topics.store(true, Ordering::Relaxed);
     }
 
     pub async fn push_updates(&self, updates: Vec<Value>) {
@@ -112,6 +124,8 @@ async fn serve_request(
     requests: Arc<Mutex<Vec<CapturedRequest>>>,
     updates: Arc<Mutex<VecDeque<Vec<Value>>>>,
     failures: Arc<Mutex<VecDeque<PlannedFailure>>>,
+    private_topics: &AtomicBool,
+    topic_ids: &AtomicI32,
 ) {
     let Some(request) = read_request(&mut stream).await else {
         return;
@@ -125,6 +139,8 @@ async fn serve_request(
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase();
+    let settings = (api_method == "setmysettings")
+        .then(|| serde_json::from_str::<Value>(&request.body).unwrap());
     requests.lock().await.push(request);
 
     let failure = {
@@ -166,8 +182,20 @@ async fn serve_request(
                     "can_join_groups": true,
                     "can_read_all_group_messages": false,
                     "supports_inline_queries": false,
-                    "has_main_web_app": false
+                    "has_main_web_app": false,
+                    "has_topics_enabled": private_topics.load(Ordering::Relaxed)
                 }
+            }),
+            "setmysettings" => {
+                let settings = settings.unwrap();
+                let enabled = settings["has_topics_enabled"].as_bool().unwrap();
+                assert_eq!(settings, json!({"has_topics_enabled": enabled}));
+                private_topics.store(enabled, Ordering::Relaxed);
+                json!({"ok": true, "result": true})
+            }
+            "createforumtopic" => json!({
+                "ok": true,
+                "result": {"message_thread_id": topic_ids.fetch_add(1, Ordering::Relaxed), "name": "Session title", "icon_color": 7_322_096}
             }),
             "getupdates" => {
                 let batch = updates.lock().await.pop_front().unwrap_or_default();

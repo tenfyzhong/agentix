@@ -332,12 +332,14 @@ dependencies = [
  "agentix-metrics",
  "allocation-counter",
  "async-trait",
+ "serde",
  "serde_json",
  "telegram-markdown-v2",
  "teloxide",
  "tokio",
  "tokio-util",
  "tracing",
+ "url",
 ]
 
 [[package]]

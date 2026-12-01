@@ -291,10 +291,41 @@ pub trait ChannelAdapter: Send + Sync {
         false
     }
 
+    /// Whether session bindings in this chat must address a topic.
+    fn requires_session_topics(&self, _chat: &ConversationRef) -> bool {
+        false
+    }
+
+    /// Whether the channel offers typed commands for managing flat-chat bindings.
+    fn supports_flat_session_commands(&self) -> bool {
+        true
+    }
+
     fn register_flat_chat(&self, _parent: &ConversationRef) {}
 
     async fn topic_link(&self, _topic: &ConversationRef) -> Result<Option<String>, ChannelError> {
         Ok(None)
+    }
+
+    /// Create the channel's topic anchor and return its durable identifier.
+    async fn create_session_topic(
+        &self,
+        parent: &ConversationRef,
+        view: &OutboundView,
+    ) -> Result<String, ChannelError> {
+        self.send(parent, view)
+            .await
+            .map(|message| message.message_id)
+    }
+
+    async fn update_session_topic_root(
+        &self,
+        parent: &ConversationRef,
+        root: &str,
+        view: &OutboundView,
+    ) -> Result<(), ChannelError> {
+        self.update(parent, &MessageRef::new(parent.clone(), root), view)
+            .await
     }
 
     /// Read an existing Agentix-authored session root. Foreign messages are never returned.
@@ -326,6 +357,11 @@ pub trait ChannelAdapter: Send + Sync {
     /// Validate replacement credentials without starting another event consumer.
     async fn prepare_connection(&self) -> Result<(), ChannelError> {
         self.identity().await.map(|_| ())
+    }
+
+    /// Apply provider settings when the service activates this connection.
+    async fn apply_connection_settings(&self) -> Result<(), ChannelError> {
+        Ok(())
     }
 
     /// Replace the authorization policy shared by existing receive callbacks.

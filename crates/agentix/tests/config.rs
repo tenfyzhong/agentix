@@ -46,6 +46,14 @@ path = "/tmp/agentix.sqlite3"
 }
 
 #[test]
+fn telegram_rejects_the_removed_threaded_mode_option() {
+    let config = credential_config("telegram", "[channel.telegram]\ntoken='token'");
+    assert!(Config::from_toml(&config).is_ok());
+    let error = Config::from_toml(&format!("{config}threaded_mode = false\n")).unwrap_err();
+    assert!(format!("{error:#}").contains("unknown field `threaded_mode`"));
+}
+
+#[test]
 fn task_board_configuration_is_optional_and_expands_home() {
     let base = credential_config("telegram", "[channel.telegram]\ntoken='token'");
     assert!(Config::from_toml(&base).unwrap().task_board.is_none());

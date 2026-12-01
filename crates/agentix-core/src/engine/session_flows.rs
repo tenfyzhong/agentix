@@ -162,18 +162,6 @@ impl Engine {
             ]);
         }
         if session.is_some() {
-            if super::supports_session_inspection_commands(conversation.channel) {
-                secondary_commands.extend([
-                    (
-                        "/current",
-                        "Show the session attached to this conversation.",
-                    ),
-                    (
-                        "/last",
-                        "Show the latest turn again, including its live controls.",
-                    ),
-                ]);
-            }
             secondary_commands.extend([
                 (
                     "/history [recent|older|newer]",
@@ -209,7 +197,7 @@ impl Engine {
                 ]);
             }
         }
-        if topic_mode {
+        if !self.supports_flat_session_commands(conversation) {
             commands.retain(|(usage, _)| !usage.starts_with("/attach "));
             secondary_commands.retain(|(usage, _)| *usage != "/detach");
         }
@@ -348,7 +336,7 @@ impl Engine {
             };
             let action_tokens = vec![action.token.clone()];
             if let Some(mut card) = telegram_card {
-                if !is_current {
+                if topic_mode || !is_current {
                     card.actions.push(action.clone());
                 }
                 telegram_cards.push(card);
@@ -371,8 +359,15 @@ impl Engine {
             actions,
         };
         if !telegram_cards.is_empty() {
-            self.send_telegram_picker(conversation, telegram_cards, &picker_messages)
-                .await?;
+            if topic_mode {
+                for card in &telegram_cards {
+                    self.send_picker_view(conversation, &topic_picker, card)
+                        .await?;
+                }
+            } else {
+                self.send_telegram_picker(conversation, telegram_cards, &picker_messages)
+                    .await?;
+            }
         } else if topic_mode {
             self.send_picker_view(conversation, &topic_picker, &view)
                 .await?;
@@ -693,99 +688,6 @@ impl Engine {
             },
         )
         .await?;
-        Ok(())
-    }
-
-    pub(super) async fn show_current(
-        &self,
-        conversation: &ConversationRef,
-    ) -> Result<(), EngineError> {
-        let session = self
-            .sessions
-            .bindings
-            .lock()
-            .await
-            .current_session(conversation)
-            .cloned()
-            .ok_or(EngineError::NoCurrentSession)?;
-        let active = self.turns.active.lock().await.get(&session).cloned();
-        let card_title = self.session_card_title(conversation, &session).await;
-        self.send_view(
-            conversation,
-            &OutboundView {
-                sections: Vec::new(),
-                title: card_title,
-                subtitle: active.as_ref().map(|turn| format!("Turn {turn} · running")),
-                body: active.map_or_else(
-                    || "Session is idle.".into(),
-                    |_| "Session is active.".into(),
-                ),
-                status: ViewStatus::Info,
-                actions: Vec::new(),
-            },
-        )
-        .await?;
-        Ok(())
-    }
-
-    pub(super) async fn show_last(
-        &self,
-        conversation: &ConversationRef,
-    ) -> Result<(), EngineError> {
-        let session = self.current_session(conversation).await?;
-        let writable = self.agent.session_access(&session).await.can_write();
-        // Live buffers include output that the host has not persisted yet.
-        let active = if writable {
-            self.turns.active_turn(&session).await
-        } else {
-            None
-        };
-        let turn_id = if let Some(turn_id) = active {
-            self.restore_cold_turn(&session, &turn_id).await?;
-            turn_id
-        } else {
-            let history = self.operations.history(&session, None, 1).await?;
-            let Some(turn) = history.turns.last() else {
-                self.send_view(
-                    conversation,
-                    &OutboundView::text("Last message", "No conversation history yet."),
-                )
-                .await?;
-                return Ok(());
-            };
-            self.restore_cold_turn(&session, &turn.id).await?;
-            let key = (session.clone(), turn.id.clone());
-            {
-                let mut buffers = self.turns.buffers.lock().await;
-                let buffer = buffers
-                    .entry(key)
-                    .or_insert_with(|| TurnBuffer::from_summary(turn, self.output));
-                buffer.merge_summary(turn, self.output);
-                buffer.set_status(turn.status.clone());
-            }
-            if matches!(turn.status, TurnStatus::InProgress | TurnStatus::Unknown) {
-                self.record_turn_started(session.clone(), turn.id.clone())
-                    .await?;
-            } else {
-                self.clear_session_stop_actions(&session).await?;
-                self.turns.remove_active(&session).await;
-            }
-            turn.id.clone()
-        };
-        let key = (session.clone(), turn_id.clone());
-        self.clear_turn_stop_action(&key).await?;
-        let previous = self.turns.views.lock().await.remove(&key);
-        // Sending a new card makes it visible at the bottom of the conversation;
-        // subsequent deltas and completion continue updating this new message.
-        if let Err(error) = self
-            .render_turn(conversation, &session, &turn_id, DeliveryClass::Live, true)
-            .await
-        {
-            if let Some(previous) = previous {
-                self.turns.views.lock().await.entry(key).or_insert(previous);
-            }
-            return Err(error);
-        }
         Ok(())
     }
 

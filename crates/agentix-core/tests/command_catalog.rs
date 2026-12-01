@@ -37,20 +37,16 @@ fn native_new_is_exposed_only_when_attached() {
 }
 
 #[test]
-fn last_is_a_contextual_command_only_when_attached() {
-    let menu = agentix_core::command_menu(true);
-    assert!(
-        menu.commands
-            .iter()
-            .any(|command| command.name == "last" && command.contextual)
-    );
-    assert!(
-        !agentix_core::command_menu(false)
-            .commands
-            .iter()
-            .any(|command| command.name == "last")
-    );
-    assert!(agentix_core::parse_input("/last@agentix").is_ok());
+fn retired_inspection_commands_are_absent_from_the_catalog_and_parser() {
+    for name in ["current", "last"] {
+        assert!(
+            !agentix_core::command_menu(true)
+                .commands
+                .iter()
+                .any(|command| command.name == name)
+        );
+        assert!(agentix_core::parse_input(&format!("/{name}@agentix")).is_err());
+    }
 }
 
 #[test]
