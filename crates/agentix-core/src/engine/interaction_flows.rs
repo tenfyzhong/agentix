@@ -212,7 +212,9 @@ impl Engine {
             subtitle: Some(format!(
                 "Turn {} · {}",
                 request.turn_id,
-                if delivery == DeliveryClass::Live {
+                if self.is_session_topic(conversation) {
+                    "Awaiting response"
+                } else if delivery == DeliveryClass::Live {
                     "current session"
                 } else {
                     "background session"

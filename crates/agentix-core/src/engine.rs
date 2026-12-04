@@ -1046,6 +1046,10 @@ impl Engine {
             .is_some_and(|c| c.supports_session_topics(chat))
     }
 
+    fn is_session_topic(&self, conversation: &ConversationRef) -> bool {
+        conversation.topic_parts().is_some() && self.topic_mode(conversation)
+    }
+
     fn parse_chat_input(
         &self,
         chat: &ConversationRef,

@@ -260,19 +260,8 @@ impl Request {
             &format!("{name} · {label}"),
             &self.turn,
             &buffer,
-            if self.draining {
-                DeliveryClass::Draining
-            } else {
-                DeliveryClass::Live
-            },
+            DeliveryClass::Live,
         );
-        if !self.draining {
-            view.body = format!(
-                "{}\n\n{}",
-                background_completion_body(&self.status, None),
-                view.body
-            );
-        }
         let notice = if loading {
             Some("Loading turn content…")
         } else if history.is_none() {
@@ -318,12 +307,6 @@ impl Request {
                 ..agentix_domain::ViewSection::default()
             });
         }
-        view.subtitle = Some(format!(
-            "Background turn {} · {}",
-            short_identifier(&self.turn),
-            turn_status_label(&self.status)
-        ));
-        view.status = ViewStatus::Background;
         view
     }
 
@@ -437,10 +420,28 @@ impl Request {
         destination: &ConversationRef,
         mut view: OutboundView,
     ) -> (u64, OutboundView) {
-        if destination.topic_parts().is_some() {
+        let supports_topics = recipient.channel.supports_session_topics(destination);
+        if supports_topics && destination.topic_parts().is_some() {
             view.title = self.sessions.topic_title(&self.session).await;
+        } else {
+            if self.draining {
+                view.body
+                    .push_str("\n\nThis is a background session after switching.");
+            } else {
+                view.body = format!(
+                    "{}\n\n{}",
+                    background_completion_body(&self.status, None),
+                    view.body
+                );
+            }
+            view.subtitle = Some(format!(
+                "Background turn {} · {}",
+                short_identifier(&self.turn),
+                turn_status_label(&self.status)
+            ));
+            view.status = ViewStatus::Background;
         }
-        let epoch = if recipient.channel.supports_session_topics(destination) {
+        let epoch = if supports_topics {
             self.sessions.epoch(&recipient.conversation).await
         } else {
             let (epoch, button) = self.attachment_button(recipient).await;

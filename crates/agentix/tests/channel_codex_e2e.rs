@@ -266,9 +266,10 @@ async fn verify_telegram_background_topic(
         })
         .await
         .unwrap();
-    let notice = wait_for_telegram_request(api, "sendmessage", ["Background turn"]).await;
+    let notice = wait_for_telegram_request(api, "sendmessage", ["Turn turn", "Completed"]).await;
     assert_eq!(notice["message_thread_id"], 33);
     assert!(notice.get("reply_markup").is_none());
+    assert!(!notice["text"].as_str().unwrap().contains("⚫ Background"));
     if !notice["text"]
         .as_str()
         .unwrap()
@@ -407,11 +408,15 @@ fn feishu_message_traverses_channel_engine_and_codex_then_updates_feishu() {
 async fn feishu_message_traverses_channel_engine_and_codex_then_updates_feishu_scenario() {
     let codex = MockCodexAppServer::start();
     codex
-        .add_thread(MockThread::new(
-            "thr_feishu_e2e",
-            "Feishu integration",
-            "/work/feishu",
-        ))
+        .add_thread(
+            MockThread::new("thr_feishu_e2e", "Feishu integration", "/work/feishu").with_turn(
+                codex_support::MockTurn::completed(
+                    "turn_local",
+                    "previous local prompt",
+                    "previous local answer",
+                ),
+            ),
+        )
         .await;
     let (start_entered, release_start) = codex.hold_next_request("turn/start").await;
     let client = Arc::new(CodexClient::connect(codex.endpoint()).await.unwrap());
@@ -430,6 +435,8 @@ async fn feishu_message_traverses_channel_engine_and_codex_then_updates_feishu_s
     let shutdown = CancellationToken::new();
     let tasks = run_stack(client.clone(), channel, shutdown.clone()).await;
     let root = open_feishu_group_topic(&feishu, &timestamp).await;
+    let local_card = feishu_local_completion_card(&feishu, &tasks.engine).await;
+    let history_reads = codex.request_params("thread/turns/list").await.len();
     let mut input = topic_message("om_prompt", &timestamp, "run the integration", &root);
     input["event"]["message"]["chat_type"] = "group".into();
     feishu.push_event(input).await;
@@ -450,13 +457,23 @@ async fn feishu_message_traverses_channel_engine_and_codex_then_updates_feishu_s
     })
     .await
     .expect("pending input must reach Feishu before Codex acknowledges it");
+    assert_eq!(
+        codex.request_params("thread/turns/list").await.len(),
+        history_reads
+    );
     release_start.send(()).unwrap();
-    let turn_id = wait_for_value(|| codex.latest_turn_id("thr_feishu_e2e")).await;
+    let turn_id = wait_for_value(|| async {
+        codex
+            .latest_turn_id("thr_feishu_e2e")
+            .await
+            .filter(|id| id != "turn_local")
+    })
+    .await;
     codex
         .complete_turn("thr_feishu_e2e", &turn_id, "feishu integration answer")
         .await;
-    wait_until(|| async {
-        feishu.requests().await.iter().any(|request| {
+    let completed = wait_for_value(|| async {
+        feishu.requests().await.into_iter().find(|request| {
             request.body.contains("feishu integration answer") && request.body.contains("Completed")
         })
     })
@@ -466,6 +483,14 @@ async fn feishu_message_traverses_channel_engine_and_codex_then_updates_feishu_s
     shutdown.cancel();
     join_stack(tasks).await;
     let requests = feishu.requests().await;
+    assert!(!requests.iter().any(|r| r.body.contains("Attached")));
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|r| r.body.contains("previous local answer"))
+            .count(),
+        1
+    );
     let turn_requests: Vec<_> = requests
         .iter()
         .filter(|r| r.body.contains("run the integration"))
@@ -474,15 +499,38 @@ async fn feishu_message_traverses_channel_engine_and_codex_then_updates_feishu_s
         turn_requests.iter().filter(|r| r.method == "POST").count(),
         1
     );
-    let completed = turn_requests
-        .iter()
-        .find(|r| r.body.contains("Completed") && r.body.contains("feishu integration answer"))
-        .unwrap();
     assert_eq!(completed.method, "PATCH");
-    let payload: serde_json::Value = serde_json::from_str(&completed.body).unwrap();
-    let card: serde_json::Value =
-        serde_json::from_str(payload["content"].as_str().unwrap()).unwrap();
+    let card = parse_feishu_card(&completed.body);
     assert_eq!(card["header"]["title"]["content"], "Feishu integration");
+    assert_eq!(card["header"]["template"], "green");
+    assert_eq!(local_card["header"]["template"], card["header"]["template"]);
+}
+
+async fn feishu_local_completion_card(
+    feishu: &MockFeishuApi,
+    engine: &Engine,
+) -> serde_json::Value {
+    engine
+        .handle_agent_event(agentix_core::AgentEvent::TurnCompleted {
+            session_id: "thr_feishu_e2e".into(),
+            turn_id: "turn_local".into(),
+            status: agentix_core::TurnStatus::Completed,
+            error: None,
+        })
+        .await
+        .unwrap();
+    let request = wait_for_value(|| async {
+        feishu.requests().await.into_iter().find(|request| {
+            request.body.contains("previous local answer") && request.body.contains("Completed")
+        })
+    })
+    .await;
+    parse_feishu_card(&request.body)
+}
+
+fn parse_feishu_card(body: &str) -> serde_json::Value {
+    let payload: serde_json::Value = serde_json::from_str(body).unwrap();
+    serde_json::from_str(payload["content"].as_str().unwrap()).unwrap()
 }
 
 #[test]
