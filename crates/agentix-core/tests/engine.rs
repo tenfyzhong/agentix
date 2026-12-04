@@ -15066,6 +15066,99 @@ async fn restored_slack_thread_is_reused_and_legacy_chat_moves_on_first_output()
 }
 
 #[tokio::test]
+async fn first_session_topic_reply_does_not_announce_attachment_or_reload_history() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let agent = Arc::new(FakeAgent::new());
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Feishu),
+        ..Default::default()
+    });
+    let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
+    let parent = ConversationRef::new(ChannelKind::Feishu, "oc_chat");
+    let topic = parent.with_topic_root("root");
+    let session = SessionId::new("thr_a");
+    state
+        .save_session_topic(&parent, &session, "root")
+        .await
+        .unwrap();
+
+    engine
+        .handle_inbound(InboundEnvelope::text(
+            "first-reply",
+            topic.clone(),
+            "owner",
+            "continue here",
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(state.current_session(&topic).await.unwrap(), Some(session));
+    assert!(agent.calls().contains(&"start:thr_a:continue here".into()));
+    let duplicate_cards: Vec<_> = channel
+        .sent()
+        .into_iter()
+        .filter(|(_, view)| {
+            view.subtitle.as_deref() == Some("Attached") || view.body.contains("previous answer")
+        })
+        .collect();
+    assert_eq!(
+        (agent.history_cursors(), duplicate_cards.len()),
+        (vec![], 0),
+        "first topic input must not fetch or repost the previous turn"
+    );
+}
+
+#[tokio::test]
+async fn session_topic_local_completion_uses_the_normal_turn_status_and_layout() {
+    let state = SqliteState::in_memory().await.unwrap();
+    let agent = Arc::new(FakeAgent::new());
+    let channel = Arc::new(FakeChannel {
+        topic_channel: Some(ChannelKind::Feishu),
+        ..Default::default()
+    });
+    let engine = Engine::new(agent, state.clone(), vec![channel.clone()]);
+    let parent = ConversationRef::new(ChannelKind::Feishu, "oc_chat");
+    let topic = parent.with_topic_root("root");
+    let session = SessionId::new("thr_a");
+    state
+        .save_session_topic(&parent, &session, "root")
+        .await
+        .unwrap();
+    engine
+        .handle_inbound(InboundEnvelope::text("owner", parent, "owner", "/help"))
+        .await
+        .unwrap();
+
+    engine
+        .handle_agent_event(AgentEvent::TurnCompleted {
+            session_id: session.to_string(),
+            turn_id: "turn_history".into(),
+            status: TurnStatus::Completed,
+            error: None,
+        })
+        .await
+        .unwrap();
+    settle_background(&engine).await;
+
+    let sent = channel.sent();
+    let (_, card) = sent
+        .iter()
+        .find(|(conversation, view)| {
+            conversation == &topic && view.body.contains("previous answer")
+        })
+        .expect("local completion should post the answer in the session topic");
+    assert_eq!(card.status, agentix_core::ViewStatus::Success);
+    assert!(card.subtitle.as_deref().unwrap().starts_with("Turn "));
+    assert!(
+        card.body.starts_with("**👤 You**"),
+        "unexpected body: {}",
+        card.body
+    );
+    assert!(card.actions.is_empty());
+    assert_eq!(state.current_session(&topic).await.unwrap(), None);
+}
+
+#[tokio::test]
 async fn session_topic_completes_and_replays_on_the_original_named_card() {
     for (kind, chat_id) in [
         (ChannelKind::Feishu, "oc_chat"),

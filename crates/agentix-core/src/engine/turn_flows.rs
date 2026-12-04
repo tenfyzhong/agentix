@@ -824,7 +824,11 @@ impl Engine {
                     &card_title,
                     turn_id,
                     buffer,
-                    delivery,
+                    if self.is_session_topic(conversation) {
+                        DeliveryClass::Live
+                    } else {
+                        delivery
+                    },
                 ),
                 matches!(buffer.status, TurnStatus::InProgress | TurnStatus::Unknown),
                 buffer.clone(),

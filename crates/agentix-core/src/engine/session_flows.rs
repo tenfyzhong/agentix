@@ -497,8 +497,7 @@ impl Engine {
             self.send_view(conversation, &view).await?;
             return Ok(false);
         }
-        self.attach_with_delivery(conversation, owner, session.clone(), false)
-            .await?;
+        self.attach(conversation, owner, session.clone()).await?;
         Ok(self.sessions.current(conversation).await.as_ref() == Some(&session))
     }
 
@@ -508,17 +507,7 @@ impl Engine {
         owner_id: &str,
         session_id: SessionId,
     ) -> Result<(), EngineError> {
-        self.attach_with_delivery(conversation, owner_id, session_id, true)
-            .await
-    }
-
-    async fn attach_with_delivery(
-        &self,
-        conversation: &ConversationRef,
-        owner_id: &str,
-        session_id: SessionId,
-        deferred: bool,
-    ) -> Result<(), EngineError> {
+        let topic = self.is_session_topic(conversation);
         self.cancel_reattachment(conversation);
         let session_id = self.agent.canonical_session(&session_id).await?;
         self.cancel_session_attachments(&session_id);
@@ -536,23 +525,25 @@ impl Engine {
             .current_session(conversation)
             .is_some_and(|current| current == &session_id);
         if already_attached {
-            let card_title = self.session_card_title(conversation, &session_id).await;
-            self.send_view(
-                conversation,
-                &OutboundView::text(card_title, "This session is already attached."),
-            )
-            .await?;
+            if !topic {
+                let card_title = self.session_card_title(conversation, &session_id).await;
+                self.send_view(
+                    conversation,
+                    &OutboundView::text(card_title, "This session is already attached."),
+                )
+                .await?;
+            }
             self.show_queued_questions(conversation, &session_id)
                 .await?;
             return Ok(());
         }
         if self
-            .defer_subscription_cleanup(conversation, &session_id, owner_id, deferred)
+            .defer_subscription_cleanup(conversation, &session_id, owner_id)
             .await?
         {
             return Ok(());
         }
-        if deferred && super::pending_prompts::Delivery::current().is_some() {
+        if !topic && super::pending_prompts::Delivery::current().is_some() {
             return self
                 .begin_attachment(conversation, owner_id, session_id)
                 .await;
@@ -560,6 +551,14 @@ impl Engine {
         if let Err(error) = self.agent.attach(&session_id).await {
             return self
                 .show_attach_failure(conversation, owner_id, &session_id, &error)
+                .await;
+        }
+        if topic {
+            self.sessions
+                .cache_session_summary(self.agent.clone(), &session_id)
+                .await;
+            return self
+                .finish_attachment(conversation, &session_id, None)
                 .await;
         }
         let history = {
@@ -594,7 +593,7 @@ impl Engine {
                     .await;
             }
         };
-        self.finish_attachment(conversation, &session_id, &history)
+        self.finish_attachment(conversation, &session_id, Some(&history))
             .await
     }
 
@@ -602,11 +601,13 @@ impl Engine {
         &self,
         conversation: &ConversationRef,
         session_id: &SessionId,
-        history: &HistoryPage,
+        history: Option<&HistoryPage>,
     ) -> Result<(), EngineError> {
-        self.sessions
-            .remember_history_cursors(conversation, history)
-            .await;
+        if let Some(history) = history {
+            self.sessions
+                .remember_history_cursors(conversation, history)
+                .await;
+        }
         let old = self
             .sessions
             .bindings
@@ -621,13 +622,15 @@ impl Engine {
         };
         self.bind_subscribed_session(conversation, session_id, old_active)
             .await?;
-        self.send_history_views(
-            conversation,
-            session_id,
-            history,
-            HistoryPresentation::Attached,
-        )
-        .await?;
+        if let Some(history) = history {
+            self.send_history_views(
+                conversation,
+                session_id,
+                history,
+                HistoryPresentation::Attached,
+            )
+            .await?;
+        }
         self.show_queued_questions(conversation, session_id).await?;
         Box::pin(self.resume_issue_execution(conversation, session_id, false)).await?;
         Ok(())

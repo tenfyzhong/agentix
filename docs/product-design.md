@@ -54,7 +54,7 @@ Turn 019d… · Working 12s     short turn label, state, and elapsed time
 > Working response…          quoted Markdown agent output
 ```
 
-Each turn owns a separate IM message/card that is updated in place. Live turns, attach hydration, and `/history` share the same one-message-per-turn layout, with the user input and Markdown agent response shown in separate quoted sections beneath their respective headings. Only a short turn ID and a human-readable status appear in the header. Tool execution events and tool summaries are omitted from both live cards and history views so the conversation remains concise. Approval requests remain visible because they require an owner decision. A second session therefore updates a different message, even if events arrive simultaneously. Background completion and approval cards explicitly identify their background state.
+Each turn owns a separate IM message/card that is updated in place. Live turns, attach hydration, and `/history` share the same one-message-per-turn layout, with the user input and Markdown agent response shown in separate quoted sections beneath their respective headings. Only a short turn ID and a human-readable status appear in the header. Tool execution events and tool summaries are omitted from both live cards and history views so the conversation remains concise. Approval requests remain visible because they require an owner decision. A second session therefore updates a different message, even if events arrive simultaneously. Flat-chat completion and approval cards identify their background state. Turns inside session topics use the same status and style for local and IM input.
 
 Running turn status includes a working duration that advances every five seconds on Telegram, every second on Feishu, and every two seconds on Slack, even when no agent delta arrives. The refresh edits the existing card. Owners can interrupt supported running turns by typing `/stop` in the conversation. Outside a thread, Slack also accepts `/agentix /stop` through its command gateway. Terminal states stop refreshing and retain the final elapsed duration. Restored running turns measure elapsed time from the point Agentix observes them again.
 
@@ -64,7 +64,7 @@ Running turn status includes a working duration that advances every five seconds
 
 1. The owner sends `/sessions` to discover running sessions. In topic mode, this command is available outside individual session topics.
 2. Agentix lists each running session in a numbered quote block with a title, visual status, and monospace workspace path. Paths inside the current user's Home directory use `~`; internal session IDs are hidden from the picker.
-3. In Slack, Feishu, Telegram private chats, and Telegram forum supergroups, a session without a topic in the current chat shows **Create topic**. Creation opens a native Telegram topic or sends a root card on Feishu and Slack, then updates that session's button in place to **Open topic**. The client uses **Open topic** to navigate directly to the existing topic from the picker. An owner's first reply takes control and submits the input. If another chat controls the session, the owner must first select **Take control** and resend the input. Flat chats use **Attach**. Feishu and Slack also accept `/attach <id>` in flat chats.
+3. In Slack, Feishu, Telegram private chats, and Telegram forum supergroups, a session without a topic in the current chat shows **Create topic**. Creation opens a native Telegram topic or sends a root card on Feishu and Slack, then updates that session's button in place to **Open topic**. The client uses **Open topic** to navigate directly to the existing topic from the picker. An owner's first reply takes control and submits the input without an Attached notice or an automatic replay of the previous turn. If another chat controls the session, the owner must first select **Take control** and resend the input. Flat chats use **Attach**. Feishu and Slack also accept `/attach <id>` in flat chats.
 4. Agentix subscribes upstream, atomically persists the binding, and loads only the latest turn. If it is still running, it becomes the live turn card. `/history` remains the explicit way to load older turns.
 5. Transferring control between two flat conversations sends a “session moved” notice to the previous conversation.
 
@@ -109,13 +109,13 @@ When a turn finishes outside the currently attached session, Agentix delivers th
 
 ### Switch while running
 
-The old session becomes draining and the new session becomes current. Old stream deltas are hidden. Its completion, failure, or urgent interaction is still delivered with a background-session label. In flat chats, a terminal update adds an Attach button before Agentix unsubscribes the old session.
+The old session becomes draining and the new session becomes current. Old stream deltas are hidden. Its completion, failure, or urgent interaction is still delivered. In flat chats, the card has a background-session label and a terminal update adds an Attach button before Agentix unsubscribes the old session.
 
 ## 5. Channel presentation
 
 Telegram converts agent Markdown to MarkdownV2 in bounded UTF-8 text messages, registers a native command menu, and uses two-column inline keyboards. Feishu uses shared Card JSON 2.0 documents with a status-colored header, title/subtitle, Markdown body, and callback buttons. Attachment silently synchronizes native menus without posting command cards to Feishu or Slack; users can send `/help` to view available commands. Feishu uses an editable interactive command card for other menu updates because it has no runtime API for per-conversation native bot menus. Slack uses bounded Block Kit sections and buttons, with an editable command message and app-wide slash commands synchronized through Slack CLI during adapter initialization. All presentations are generated from the same channel-neutral `OutboundView` and `CommandMenu` models.
 
-Status colors are semantic: blue for running, orange for waiting/warning, green for success, red for error, and grey for muted information, and purple for background turns. Feishu also gives background quoted content a grey container; Telegram adds a ⚫ Background marker.
+Status colors are blue for running, orange for waiting or warning, green for success, red for error, and grey for muted information. In flat chats, Feishu uses a purple header and a grey quote container for background turns. Telegram uses a ⚫ Background marker when rendering background turns.
 
 ## 6. Security and privacy
 

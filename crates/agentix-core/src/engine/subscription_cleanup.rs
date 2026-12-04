@@ -311,9 +311,12 @@ impl super::Engine {
         conversation: &crate::ConversationRef,
         session_id: &SessionId,
         owner_id: &str,
-        deferred: bool,
     ) -> Result<bool, super::EngineError> {
         if let Some(pending) = self.sessions.cleanup.pending(session_id) {
+            if self.is_session_topic(conversation) {
+                wait(pending).await;
+                return Ok(false);
+            }
             self.send_view(
                 conversation,
                 &crate::OutboundView::text(
@@ -322,7 +325,7 @@ impl super::Engine {
                 ),
             )
             .await?;
-            if deferred && super::pending_prompts::Delivery::current().is_some() {
+            if super::pending_prompts::Delivery::current().is_some() {
                 self.sessions.cleanup.defer_attachment(Reattachment {
                     conversation: conversation.clone(),
                     session: session_id.clone(),
@@ -422,7 +425,7 @@ impl super::Engine {
         }
         let result = match result {
             Ok(history) => {
-                self.finish_attachment(&request.conversation, &request.session, &history)
+                self.finish_attachment(&request.conversation, &request.session, Some(&history))
                     .await
             }
             Err(error) => {
