@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -37,6 +37,10 @@ done
     const brew = join(dir, "brew");
     await writeFile(brew, '#!/bin/sh\nif [ "$1" = ruby ]; then shift 3; set -- ruby "$@"; fi\nprintf "%s|%s|%s|%s\\n" "$HOMEBREW_AGENTIX_LOCAL_SOURCE" "$HOMEBREW_AGENTIX_LOCAL_PROFILE" "$HOMEBREW_AGENTIX_LOCAL_TARGET_DIR" "$*" >> "$LOCAL_LOG"\n[ "$LOCAL_FAIL" != 1 ]\n');
     await chmod(brew, 0o755);
+    const uname = join(dir, "uname");
+    await writeFile(uname, '#!/bin/sh\nprintf "%s\\n" "${LOCAL_SIGN_OS:-Darwin}"\n', {mode: 0o755});
+    const codesign = join(dir, "codesign");
+    await writeFile(codesign, '#!/bin/sh\nprintf "codesign" >> "$LOCAL_LOG"\nprintf "|%s" "$@" >> "$LOCAL_LOG"\nprintf "\\n" >> "$LOCAL_LOG"\n[ "$1" != "$LOCAL_SIGN_FAIL" ]\n', {mode: 0o755});
     const successfulCalls = async (checkout = root.replace(/\/$/, ""), profile = "release", names = "agentix taskix", targetDirectory = target) => {
         const calls = (await readFile(log, "utf8")).trim().split("\n");
         const formulae = names.split(" ").map(name => `tenfyzhong/tap/${name}`).join(" ");
@@ -48,7 +52,7 @@ done
     };
     return {
         dir, brew, cargo, log, target, successfulCalls,
-        run: (...args) => spawnSync("make", ["update", "VERSION=local", `BREW=${brew}`, `CARGO=${cargo}`, `CARGO_TARGET_DIR=${target}`, ...args], {cwd: root, encoding: "utf8", env: {...process.env, LOCAL_LOG: log, LOCAL_FAIL: fail ? "1" : "0", LOCAL_BUILD_FAIL: failBuild ? "1" : "0"}}),
+        run: (...args) => spawnSync("make", ["update", "VERSION=local", `BREW=${brew}`, `CARGO=${cargo}`, `CARGO_TARGET_DIR=${target}`, ...args], {cwd: root, encoding: "utf8", env: {...process.env, PATH: [dir, process.env.PATH].join(delimiter), LOCAL_LOG: log, LOCAL_FAIL: fail ? "1" : "0", LOCAL_BUILD_FAIL: failBuild ? "1" : "0"}}),
         allCalls: async () => (await readFile(log, "utf8").catch(() => "")).trim().split("\n").filter(Boolean),
         calls: async () => (await readFile(log, "utf8").catch(() => "")).trim().split("\n").filter(line => line && !line.startsWith("cargo|")),
     };
@@ -67,6 +71,43 @@ test("update_local_selects_single_formula", { skip: process.platform === "win32"
     const f = await fixture(t);
     assert.equal(f.run("FORMULAE=taskix").status, 0);
     await f.successfulCalls(undefined, "release", "taskix");
+});
+const signingIdentity = "Apple Development: Example (TEAMID)";
+
+for (const profile of ["release", "debug"]) {
+    test(`update_local_${profile}_signs_selected_binary_before_homebrew`, {skip: process.platform === "win32"}, async t => {
+        const f = await fixture(t);
+        const result = f.run(`PROFILE=${profile}`, "FORMULAE=agentix", `CODESIGN_IDENTITY=${signingIdentity}`);
+        assert.equal(result.status, 0, result.stdout + result.stderr);
+        const calls = await f.allCalls();
+        assert.equal(calls.length, 5);
+        const [build, sign, verify, stage, link] = calls;
+        const artifact = join(f.target, profile, "agentix");
+        assert.match(build, /^cargo\|/);
+        assert.equal(sign, `codesign|--force|--timestamp=none|--sign|${signingIdentity}|--identifier|com.tenfyzhong.agentix|${artifact}`);
+        assert.equal(verify, `codesign|--verify|--strict|${artifact}`);
+        assert.match(stage, /\|ruby tenfyzhong\/tap\/agentix$/);
+        assert.match(link, /\|ruby .* tenfyzhong\/tap\/agentix$/);
+    });
+}
+
+for (const phase of ["--force", "--verify"]) {
+    test(`update_local_stops_before_homebrew_when_codesign_${phase.slice(2)}_fails`, {skip: process.platform === "win32"}, async t => {
+        const f = await fixture(t);
+        const result = f.run(`CODESIGN_IDENTITY=${signingIdentity}`, `LOCAL_SIGN_FAIL=${phase}`);
+        assert.notEqual(result.status, 0);
+        const calls = await f.allCalls();
+        assert.match(calls.at(-1), new RegExp(`^codesign\\|${phase}\\|`));
+        assert.ok(calls.every(call => call.startsWith("cargo|") || call.startsWith("codesign|")));
+    });
+}
+
+test("update_local_rejects_signing_on_non_macos", {skip: process.platform === "win32"}, async t => {
+    const f = await fixture(t);
+    const result = f.run(`CODESIGN_IDENTITY=${signingIdentity}`, "LOCAL_SIGN_OS=Linux");
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /CODESIGN_IDENTITY requires macOS/);
+    assert.ok((await f.allCalls()).every(call => call.startsWith("cargo|")));
 });
 test("update_local_hides_recipes_and_preserves_homebrew_output", {skip: process.platform === "win32"}, async t => {
     const f = await fixture(t);
