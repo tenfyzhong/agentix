@@ -87,6 +87,20 @@ Configuration, completion and service installation rules remain in the tap.
 make update VERSION=local CARGO_TARGET_DIR=/absolute/path/to/build
 ```
 
+On macOS, set `CODESIGN_IDENTITY` to sign local builds with a certificate from
+your keychain. Use the certificate hash shown by
+`security find-identity -v -p codesigning` or the full identity name:
+
+```sh
+make update VERSION=local FORMULAE=agentix CODESIGN_IDENTITY='<identity>'
+```
+
+`make build` and `make release` also accept this option. The signing identifiers
+are `com.tenfyzhong.agentix` and `com.tenfyzhong.taskix`. Use the same signing
+identity on each build so macOS can recognize it across updates. Make runs the
+signing step only when this option is set. If signing or verification fails,
+the local update stops before calling Homebrew.
+
 You can also stage binaries directly with Homebrew, then select the installed
 local kegs from the Agentix checkout:
 

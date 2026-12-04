@@ -19,6 +19,8 @@ override PLUGIN_BRANCH := $(if $(PLUGIN_TAG),$(PLUGIN_TAG),$(shell git symbolic-
 export PLUGIN_TAG
 export PLUGIN_BRANCH
 PROFILE ?= release
+CODESIGN_IDENTITY ?=
+export CODESIGN_IDENTITY
 BREW_FORMULAE = $(addprefix tenfyzhong/tap/,$(FORMULAE))
 DEBUG_TARGET_DIR = $(if $(CARGO_TARGET_DIR),$(CARGO_TARGET_DIR),target)
 
@@ -28,9 +30,15 @@ DEBUG_TARGET_DIR = $(if $(CARGO_TARGET_DIR),$(CARGO_TARGET_DIR),target)
 
 build:
 	$(CARGO) build --workspace --all-features
+ifneq ($(strip $(CODESIGN_IDENTITY)),)
+	$(call sign-local-binaries,debug)
+endif
 
 release:
 	$(CARGO) build --workspace --all-features --release
+ifneq ($(strip $(CODESIGN_IDENTITY)),)
+	$(call sign-local-binaries,release)
+endif
 
 completions:
 	$(CARGO) build --package agentix --package taskix
@@ -57,11 +65,27 @@ test: test-backup
 test-backup:
 	$(PYTHON) -m unittest discover -s scripts/tests -v
 
-define check-local-options
-	@case "$(PROFILE)" in release|debug) ;; *) echo 'PROFILE must be release or debug' >&2; exit 2 ;; esac
+define check-formulae
 	@test -n "$(strip $(FORMULAE))" || { echo 'FORMULAE must not be empty' >&2; exit 2; }
 	@for formula in $(FORMULAE); do \
 		case "$$formula" in agentix|taskix) ;; *) echo 'FORMULAE must contain only agentix or taskix' >&2; exit 2 ;; esac; \
+	done
+endef
+
+define check-local-options
+	@case "$(PROFILE)" in release|debug) ;; *) echo 'PROFILE must be release or debug' >&2; exit 2 ;; esac
+	$(check-formulae)
+endef
+
+define sign-local-binaries
+	$(check-formulae)
+	@set -eu; \
+	test "$$(uname -s)" = Darwin || { echo 'CODESIGN_IDENTITY requires macOS' >&2; exit 2; }; \
+	for formula in $(FORMULAE); do \
+		binary="$(DEBUG_TARGET_DIR)/$(1)/$$formula"; \
+		codesign --force --timestamp=none --sign "$$CODESIGN_IDENTITY" \
+			--identifier "com.tenfyzhong.$$formula" "$$binary"; \
+		codesign --verify --strict "$$binary"; \
 	done
 endef
 
@@ -243,6 +267,7 @@ help:
 		'  VERSION=local builds the selected profile before installing local binaries' \
 		'  PROFILE=release|debug (default: release), CARGO_TARGET_DIR selects build output' \
 		'  FORMULAE=agentix or FORMULAE=taskix selects one CLI (default: both)' \
+		'  CODESIGN_IDENTITY=<identity> signs selected CLIs in local macOS builds' \
 		'make plugin [PLUGIN_TAG=X.Y.Z]  Install current remote branch or a fixed release tag' \
 		'make plugin-stable  Resolve latest release once and install its fixed tag' \
 		'make plugin-status PLUGIN_PATH=/installed/plugin  Check version, source and updates' \
