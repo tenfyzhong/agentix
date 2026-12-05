@@ -352,6 +352,9 @@ async fn decision_requests_use_the_environment_proxy_for_each_destination_scheme
             .env("TASKIX_LOGIN_SHELL", "/nonexistent")
             .env(variable, format!("http://{proxy_addr}"))
             .kill_on_drop(true);
+        // Winsock needs SystemRoot even in an otherwise isolated test process.
+        #[cfg(windows)]
+        command.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
         let mut server = start(&mut command, &ipc).await;
         let request = ipc.call(json!({
             "op":"decision","protocol":"typesafe","model":"jev-latest","body":{"model":"jev-latest"}
