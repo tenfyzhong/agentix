@@ -2,7 +2,7 @@
 //! vault, closes only its own views, and removes only its generated test files.
 use std::{
     path::PathBuf,
-    process::Command,
+    process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
 
@@ -102,21 +102,45 @@ struct DesktopFixture {
     relative: String,
     output: tempfile::TempDir,
     metadata: tempfile::TempDir,
+    service: Option<Child>,
 }
 
 impl DesktopFixture {
-    fn cli(&self, args: &[&str]) -> Value {
-        let output = Command::new(
+    fn command(&self) -> Command {
+        let mut command = Command::new(
             std::env::var_os("TASKIX_OBSIDIAN_BINARY")
                 .unwrap_or_else(|| env!("CARGO_BIN_EXE_taskix").into()),
-        )
-        .arg("--config")
-        .arg(self.metadata.path().join("config.toml"))
-        .arg("--json")
-        .args(args)
-        .current_dir(self.metadata.path())
-        .output()
-        .unwrap();
+        );
+        command
+            .arg("--config")
+            .arg(self.metadata.path().join("config.toml"))
+            .arg("--json")
+            .env("TASKIX_DECISION_ENABLED", "false")
+            .current_dir(self.metadata.path());
+        command
+    }
+
+    fn start_service(&mut self) {
+        self.service = Some(
+            self.command()
+                .arg("serve")
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.cli(&["status"])["online"] != true {
+            assert!(
+                Instant::now() < deadline
+                    && self.service.as_mut().unwrap().try_wait().unwrap().is_none(),
+                "isolated Taskix service did not start"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn cli(&self, args: &[&str]) -> Value {
+        let output = self.command().args(args).output().unwrap();
         assert!(
             output.status.success(),
             "{args:?}: status={} stdout={} stderr={}",
@@ -181,6 +205,10 @@ impl Drop for DesktopFixture {
             self.original_leaf
         );
         let _ = std::panic::catch_unwind(|| obsidian_action(&self.vault, &expression));
+        if let Some(mut service) = self.service.take() {
+            let _ = service.kill();
+            let _ = service.wait();
+        }
     }
 }
 
@@ -552,13 +580,14 @@ fn desktop_fixture(vault: &str) -> (DesktopFixture, Value) {
     );
     let leaf = obsidian(vault, "app.workspace.getMostRecentLeaf()?.id");
     assert_ne!(leaf, info["leaf"], "use a dedicated test tab");
-    let f = DesktopFixture {
+    let mut f = DesktopFixture {
         vault: vault.to_owned(),
         original_leaf: info["leaf"].clone(),
         leaf,
         relative,
         output,
         metadata: tempfile::tempdir().unwrap(),
+        service: None,
     };
     f.cli(&[
         "init",
@@ -569,6 +598,7 @@ fn desktop_fixture(vault: &str) -> (DesktopFixture, Value) {
         "--database",
         f.metadata.path().join("tasks.sqlite3").to_str().unwrap(),
     ]);
+    f.start_service();
     let project = f.cli(&[
         "project",
         "register",
@@ -739,6 +769,11 @@ fn load_sync_plugin(f: &DesktopFixture) {
     )
     .unwrap();
     std::fs::write(
+        plugin_dir.join("service-client.cjs"),
+        include_str!("../../../plugins/taskix-manager/obsidian/taskix-sync/service-client.cjs"),
+    )
+    .unwrap();
+    std::fs::write(
         plugin_dir.join("styles.css"),
         include_str!("../../../plugins/taskix-manager/obsidian/taskix-sync/styles.css"),
     )
@@ -749,7 +784,7 @@ fn load_sync_plugin(f: &DesktopFixture) {
     .unwrap();
     manifest["id"] = json!("taskix-sync-smoke");
     manifest["dir"] = json!(format!("{}/test-plugin", f.relative));
-    let settings = json!({"cliPath":env!("CARGO_BIN_EXE_taskix"),"configPath":f.metadata.path().join("config.toml")});
+    let settings = json!({"configPath":f.metadata.path().join("config.toml")});
     std::fs::write(plugin_dir.join("data.json"), settings.to_string()).unwrap();
     obsidian(
         &f.vault,

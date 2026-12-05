@@ -2,45 +2,18 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { connectionFixture, loadPlugin } from "./support/obsidian-plugin.mjs";
 
-test("memory document subprocess enables existing-note protection without inherited memory enablement", async () => {
-    for (const enabled of [undefined, "false", "1"]) {
-        const env = { PATH: "/bin", TASKIX_CONFIG: "/config.toml" };
-        if (enabled !== undefined) env.TASKIX_MEMORY_ENABLED = enabled;
-        const inherited = { ...env };
-        const { runCli } = loadPlugin({}, { process: { env } }, {
-            "node:child_process": {
-                execFile(_binary, args, options, callback) {
-                    assert.equal(options.env?.TASKIX_MEMORY_ENABLED, "true");
-                    assert.equal(options.env.PATH, env.PATH);
-                    assert.equal(options.env.TASKIX_CONFIG, env.TASKIX_CONFIG);
-                    assert.equal(options.shell, undefined);
-                    queueMicrotask(() => callback(null, JSON.stringify({ schema_version: 1, ok: true,
-                        result: { path: args.at(-1), text: "Canonical database memory" } }), ""));
-                    return { kill() {} };
-                },
-            },
-        });
-        const result = await runCli({}, ["memory", "document", "11-Agents/Projects/demo/Memory/mem_a.md"]);
-        assert.equal(result.result.text, "Canonical database memory");
-        assert.deepEqual(env, inherited);
-    }
-});
-
-test("other Obsidian subprocesses preserve the inherited memory switch", async () => {
-    const env = { PATH: "/bin", TASKIX_MEMORY_ENABLED: "false" };
-    const { runCli } = loadPlugin({}, { process: { env } }, {
-        "node:child_process": {
-            execFile(_binary, _args, options, callback) {
-                assert.equal((options.env ?? env).TASKIX_MEMORY_ENABLED, "false");
-                queueMicrotask(() => callback(null, JSON.stringify({ schema_version: 1, ok: true, result: {} }), ""));
-                return { kill() {} };
-            },
-        },
-    });
-    for (const args of [["obsidian", "connection"], ["sync", "--pending"],
-        ["status"], ["serve"], ["reload"], ["memory", "document"]]) {
-        await runCli({}, args);
-    }
+test("memory document uses the vault service without changing the host environment", async () => {
+    const env = { TASKIX_CONFIG: "/config.toml", TASKIX_MEMORY_ENABLED: "false" };
+    const { runService } = loadPlugin({}, { process: { env } });
+    const requestTaskix = async ({ args, cwd }, { config }) => {
+        assert.equal(config, env.TASKIX_CONFIG);
+        assert.equal(cwd, "/vault");
+        assert.deepEqual(Array.from(args.slice(-3)),
+            ["memory", "document", "11-Agents/Projects/demo/Memory/mem_a.md"]);
+        return { schema_version: 1, ok: true, result: { text: "Canonical database memory" } };
+    };
+    const result = await runService(requestTaskix, { vaultPath: "/vault" }, ["memory", "document", "11-Agents/Projects/demo/Memory/mem_a.md"]);
+    assert.equal(result.result.text, "Canonical database memory");
     assert.equal(env.TASKIX_MEMORY_ENABLED, "false");
 });
 

@@ -1,3 +1,4 @@
+import { startTaskix } from "./support/task-service.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -256,10 +257,10 @@ test(
         await readFile(taskix);
         const env = isolatedOpenCodeEnvironment(home, f.config, taskix);
         env.TASKIX_CONFIG = join(home, "taskix.toml");
-        await writeFile(
-            env.TASKIX_CONFIG,
-            `schema_version = 1\n[storage]\npath = ${JSON.stringify(join(home, "tasks.sqlite3"))}\n[documents]\nroot = ${JSON.stringify(vault)}\ndirectory = "Tasks"\n`,
-        );
+        const initialized = spawnSync(taskix, ["--config", env.TASKIX_CONFIG, "init", "--root", vault,
+            "--directory", "Tasks", "--database", join(home, "tasks.sqlite3")], { cwd: project, env, encoding: "utf8" });
+        assert.equal(initialized.status, 0, initialized.stderr);
+        f.after(await startTaskix(taskix, env.TASKIX_CONFIG, project, env));
         const version = spawnSync(binary, ["--version"], {
             env,
             encoding: "utf8",

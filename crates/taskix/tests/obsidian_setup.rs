@@ -220,13 +220,10 @@ fn installs_sync_plugin_with_absolute_paths_and_preserves_user_configuration() {
             .is_file()
     );
     let config = f.read("vault/.obsidian/plugins/taskix-sync/data.json");
-    assert_eq!(
-        Path::new(config["cliPath"].as_str().unwrap())
-            .canonicalize()
-            .unwrap(),
-        Path::new(env!("CARGO_BIN_EXE_taskix"))
-            .canonicalize()
-            .unwrap()
+    assert!(config.get("cliPath").is_none());
+    assert!(
+        f.path("vault/.obsidian/plugins/taskix-sync/service-client.cjs")
+            .is_file()
     );
     assert_eq!(
         Path::new(config["configPath"].as_str().unwrap())
@@ -241,7 +238,7 @@ fn installs_sync_plugin_with_absolute_paths_and_preserves_user_configuration() {
     assert_eq!(f.run(true)["result"]["changed"], false);
     assert_eq!(
         f.read("vault/.obsidian/plugins/taskix-sync/data.json"),
-        custom
+        json!({"configPath":"/custom/config.toml", "other":true})
     );
 }
 

@@ -1,5 +1,7 @@
 # Taskix Manager implementation
 
+Run `taskix serve` with the same configuration as the plugin. The service owns task operations and optional Decision requests. Use `taskix status --json` to check connectivity and `taskix doctor --json` for storage and document diagnostics.
+
 ## Bundled entrypoints
 
 | Host | Plugin configuration | Lifecycle entrypoint |
@@ -25,7 +27,8 @@ Typesafe (Jev), OpenAI Decisions, Google Gemini and third-party services share t
 | `jev.mjs` | Shared confidence checks and semantic routing advice; legacy module name |
 | `routing-context.mjs` | Pure, bounded rendering of fallback hints; no I/O or task writes |
 | `runtime.mjs` | Shared Codex/Claude/Pi/OMP/OpenCode orchestration, deadlines, receipts and heartbeats |
-| `taskix-cli.mjs` | Shell-free CLI execution, host identity arguments and error handling |
+| `taskix-cli.mjs` | Local service requests with host identity and revision guards |
+| `obsidian/taskix-sync/service-client.cjs` | Shared IPC transport for agent hosts and Taskix Sync |
 | `discussion.mjs` | Discussion selection and its standalone command-line entrypoint |
 
 The runtime re-exports `buildArgs` and `runTaskix` for existing callers. The standalone
@@ -158,7 +161,7 @@ current LTS recommended). Bun hosts must support `node:util.parseEnv`.
 ## Optional pass credentials
 
 Memory accepts `api_key_pass` directly, or `api_key_env` with a matching `_PASS`
-entry in `taskix.env`. Plugins accept `TASKIX_DECISION_API_KEY_PASS`. Configure
+entry in `taskix.env`. The Decision service accepts `TASKIX_DECISION_API_KEY_PASS` and caches a successful lookup until reload or restart. Configure
 GPG/pinentry for the service user first; otherwise use a direct API key.
 The plugin checks decision settings without decrypting credentials during
 maintenance hooks. On Unix, it terminates the `pass` process group when

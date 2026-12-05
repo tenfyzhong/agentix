@@ -319,6 +319,31 @@ The ordinary regression covers full-field equality, absent versus empty values,
 duplicate IDs, repeated new items, filtering native input, and output order on both
 the small-snapshot and indexed paths.
 
+## Taskix local command latency
+
+The resident service keeps storage open and reports committed results before
+publishing generated notes. The reusable Node service test can compare a plugin
+request, a CLI request to the same server, and an explicit direct CLI read:
+
+```sh
+cargo build -p taskix
+AGENTIX_TEST_TASKIX="$PWD/target/debug/taskix" TASKIX_BENCH_IPC=1 \
+    node --test plugins/taskix-manager/tests/service-client.test.mjs
+```
+
+One macOS arm64 debug run measured 100 warm `job show` calls per path, after five
+warmups, using isolated SQLite and no optional providers.
+
+| Path | p95 | p99 |
+| --- | ---: | ---: |
+| Plugin IPC | 1.58 ms | 4.48 ms |
+| CLI IPC | 18.12 ms | 50.45 ms |
+| CLI direct database | 14.58 ms | 92.68 ms |
+
+CLI rows include process launch. These samples do not estimate provider or
+contention latency. The service logs command, Decision credential lookup, and
+document publication durations separately at debug level.
+
 ## OpenCode working set and Taskix overhead
 
 The opt-in reusable measurement exercises the production OpenCode bridge state
@@ -338,8 +363,9 @@ OPENCODE_PERF_TASKIX=/absolute/path/to/taskix OPENCODE_PERF_TASKIX_ONLY=1 AGENTI
 The historical OpenCode 1.19.3 paired measurement below predates the 2.x migration.
 It is not a before/after comparison for OpenCode 2.0.32.
 
-The optional actual-CLI scenario uses a fresh HOME, config, document vault and
-SQLite database, with Jev and memory disabled. The recorded binary was a debug
+The optional actual-CLI scenario starts a temporary Taskix service with a fresh
+HOME, config, document vault and SQLite database, with Jev and memory disabled.
+The recorded binary was a debug
 `taskix 0.0.0-dev+3add9529a43c.dirty`; its 40 native tool callbacks run without
 Jobs or owned leases. Three alternating before/after samples on macOS arm64 with
 Node 26.9.0 give these medians. [Raw samples](benchmarks/opencode-audit.json)

@@ -9,6 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { promisify } from 'node:util';
+import { startTaskix } from '../../taskix-manager/tests/support/task-service.mjs';
 
 // Opt-in, isolated measurements. No timing threshold depends on machine load.
 // SDK responses and Taskix runner are deterministic fixtures: CLI counts are
@@ -128,7 +129,7 @@ async function workload() {
     const { setupOpenCode } = await import(pathToFileURL(join(plugins, 'taskix-manager/opencode/runtime.mjs')));
     const root = mkdtempSync(join(tmpdir(), 'opencode-performance-'));
     const results = [];
-    let bridge;
+    let bridge, stopTaskix;
     try {
         results.push(await measure('bridge_12000_messages_and_text_parts', async () => {
             const api = bridgeHost(root, 'ses_perf');
@@ -305,6 +306,7 @@ async function workload() {
                 } finally { const elapsed = performance.now() - start; cliElapsed += elapsed; if (requested) requestedToolElapsed += elapsed; }
             };
             await runner(['init', '--root', vault, '--directory', 'Tasks', '--database', join(directory, 'tasks.sqlite3')]);
+            stopTaskix = await startTaskix(binary, env.TASKIX_CONFIG, directory, env);
             await runner(['project', 'register', '--root', directory, '--name', 'Isolated performance fixture']);
             const setupCalls = calls, setupElapsed = cliElapsed;
             const timers = new Set();
@@ -323,7 +325,14 @@ async function workload() {
                 isolation: 'temporary_HOME_config_vault_SQLite_no_inherited_credentials' };
         }));
         return results.filter(Boolean);
-    } finally { await bridge?.close(); rmSync(root, { recursive: true, force: true }); }
+    } finally {
+        try {
+            await stopTaskix?.();
+            await bridge?.close();
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    }
 }
 
 if (process.env.OPENCODE_PERF_CHILD !== '1') test('performance host executes the registered native Taskix tool', async () => {

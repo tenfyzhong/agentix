@@ -1,19 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { fakeAntigravityTaskix } from './support/task-service.mjs';
 import { createAntigravityHooks, hostKey } from '../antigravity/runtime.mjs';
 
 test('native_hook_entrypoint_returns_native_context_json', { timeout: 10000, skip: process.platform === 'win32' }, async t => {
     const root = await mkdtemp(join(tmpdir(), 'taskix-agy-hook-'));
     t.after(() => rm(root, { recursive: true, force: true }));
-    const bin = join(root, 'bin'); await mkdir(bin);
-    await writeFile(join(bin, 'taskix'), await readFile(new URL('./fixtures/antigravity-taskix-cli.mjs', import.meta.url)), { mode: 0o700 });
+    const log = join(root, 'calls.jsonl');
+    const { config } = await fakeAntigravityTaskix(t, log);
     const child = spawn(process.execPath, [new URL('../antigravity/hook.mjs', import.meta.url).pathname], {
-        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TASKIX_TEST_LOG: join(root, 'calls.jsonl'), TASKIX_ANTIGRAVITY_DATA_DIR: root },
+        env: { ...process.env, TASKIX_CONFIG: config, TASKIX_ANTIGRAVITY_DATA_DIR: root },
         stdio: ['pipe', 'pipe', 'pipe'],
     });
     let output = '', errors = '';
@@ -28,14 +29,13 @@ test('native_hook_entrypoint_returns_native_context_json', { timeout: 10000, ski
 
 test('native_mcp_tool_uses_original_session_and_releases_on_stdio_close', { timeout: 10000, skip: process.platform === 'win32' }, async t => {
     const root = await mkdtemp(join(tmpdir(), 'taskix-agy-mcp-'));
-    const bin = join(root, 'bin'), log = join(root, 'calls.jsonl');
-    await mkdir(bin);
-    await writeFile(join(bin, 'taskix'), await readFile(new URL('./fixtures/antigravity-taskix-cli.mjs', import.meta.url)), { mode: 0o700 });
+    const log = join(root, 'calls.jsonl');
+    const { config } = await fakeAntigravityTaskix(t, log);
     const hooks = createAntigravityHooks({ root, key: hostKey(process.pid), runner: async () => ({ result: {} }), routing: { env: {} } });
     await writeFile(join(root, 'transcript.jsonl'), '');
     await hooks.handle({ hookEventName: 'SessionStart', conversationId: 'native', workspacePaths: [root], transcriptPath: join(root, 'transcript.jsonl') });
     const child = spawn(process.execPath, [new URL('../antigravity/server.mjs', import.meta.url).pathname], {
-        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TASKIX_TEST_LOG: log, TASKIX_ANTIGRAVITY_DATA_DIR: root },
+        env: { ...process.env, TASKIX_CONFIG: config, TASKIX_ANTIGRAVITY_DATA_DIR: root },
         stdio: ['pipe', 'pipe', 'pipe'],
     });
     const frames = []; let errors = '';

@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 agentix-metrics = { path = "../agentix-metrics" }
 agentix-memory = { path = "../agentix-memory" }
+agentix-secrets = { path = "../agentix-secrets" }
 async-trait.workspace = true
 agentix-task = { path = "../agentix-task" }
 anyhow.workspace = true

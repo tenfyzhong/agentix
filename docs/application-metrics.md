@@ -32,9 +32,8 @@ listen = "127.0.0.1:9465"
 
 Metrics default to disabled. Only loopback IP addresses are accepted. Use the
 existing native service restart procedure after changing these settings; reload
-rejects metrics changes. Taskix can run `taskix serve` with metrics enabled and
-Memory disabled; it does not initialize Memory storage or model providers in that
-mode. Ordinary Taskix CLI invocations do not open metrics ports. The background
+rejects metrics changes. `taskix serve` always serves task coordination. Metrics can be enabled
+while Memory and Decisions are disabled. Ordinary Taskix CLI invocations do not open metrics ports. The background
 Taskix service reads the shared persisted database to observe CLI and plugin work.
 When using a non-default config, pass the same `--config` path to the service.
 

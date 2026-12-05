@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, ensure};
+use sha2::{Digest, Sha256};
 use std::{
     fs::{File, OpenOptions},
     io::{self, Read},
@@ -8,7 +9,7 @@ use std::{
     task::{Context as TaskContext, Poll},
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
     net::{TcpListener, TcpStream},
 };
 
@@ -29,12 +30,12 @@ impl Listener {
             .truncate(false)
             .open(path.with_extension("lock"))?;
         lock.try_lock()
-            .context("another memory service may already be running")?;
+            .context("another Taskix service may already be running")?;
         let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
         let address = listener.local_addr()?;
         let inner = TcpListener::from_std(listener)?;
-        let identity = uuid::Uuid::now_v7();
+        let identity = uuid::Uuid::new_v4();
         std::fs::write(&path, format!("tcp://{address}\n{identity}"))?;
         Ok(Self {
             inner,
@@ -50,7 +51,10 @@ impl Listener {
         Ok(Stream {
             inner: self.inner.accept().await?.0,
             identity: self.identity,
+            greeting: Sha256::digest(self.identity).into(),
             sent: 0,
+            received: 0,
+            proof: [0; 16],
         })
     }
 }
@@ -74,44 +78,48 @@ pub(super) fn socket_path(database: &Path) -> Result<PathBuf> {
 pub(super) async fn connect(path: &Path) -> Result<TcpStream> {
     let mut endpoint = String::new();
     File::open(path)
-        .context("memory service unavailable")?
+        .context("Taskix service unavailable")?
         .take(129)
         .read_to_string(&mut endpoint)?;
-    ensure!(endpoint.len() <= 128, "invalid memory TCP endpoint");
+    ensure!(endpoint.len() <= 128, "invalid Taskix TCP endpoint");
     let mut lines = endpoint.lines();
     let address: SocketAddr = lines
         .next()
         .context("missing TCP address")?
         .strip_prefix("tcp://")
-        .context("memory endpoint must use tcp://")?
+        .context("Taskix endpoint must use tcp://")?
         .parse()?;
     ensure!(
         address.ip().is_loopback() && address.port() != 0,
-        "memory TCP endpoint must use a loopback address and nonzero port"
+        "Taskix TCP endpoint must use a loopback address and nonzero port"
     );
     let expected = uuid::Uuid::parse_str(lines.next().context("missing service identity")?)?;
-    ensure!(lines.next().is_none(), "invalid memory TCP endpoint");
+    ensure!(lines.next().is_none(), "invalid Taskix TCP endpoint");
     let mut stream = TcpStream::connect(address)
         .await
-        .context("memory service unavailable")?;
-    let mut identity = [0; 16];
+        .context("Taskix service unavailable")?;
+    let mut greeting = [0; 32];
     stream
-        .read_exact(&mut identity)
+        .read_exact(&mut greeting)
         .await
-        .context("memory service identity unavailable")?;
+        .context("Taskix service identity unavailable")?;
     ensure!(
-        &identity == expected.as_bytes(),
-        "memory service instance changed; retry with the current endpoint"
+        greeting == <[u8; 32]>::from(Sha256::digest(expected.as_bytes())),
+        "Taskix service instance changed; retry with the current endpoint"
     );
+    stream.write_all(expected.as_bytes()).await?;
     Ok(stream)
 }
 
-// Send the instance greeting inside each connection's existing read deadline,
-// never in the accept loop. No client request bytes are sent before it matches.
+// Both peers prove they read the local endpoint file before exchanging frames.
+// The listener advertises a hash and does not disclose the client's proof.
 pub(super) struct Stream {
     inner: TcpStream,
     identity: [u8; 16],
+    greeting: [u8; 32],
     sent: usize,
+    received: usize,
+    proof: [u8; 16],
 }
 impl AsyncRead for Stream {
     fn poll_read(
@@ -120,13 +128,27 @@ impl AsyncRead for Stream {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let this = &mut *self;
-        while this.sent < this.identity.len() {
-            match Pin::new(&mut this.inner).poll_write(cx, &this.identity[this.sent..]) {
+        while this.sent < this.greeting.len() {
+            match Pin::new(&mut this.inner).poll_write(cx, &this.greeting[this.sent..]) {
                 Poll::Pending => return Poll::Pending,
                 Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
                 Poll::Ready(Ok(0)) => return Poll::Ready(Err(io::ErrorKind::WriteZero.into())),
                 Poll::Ready(Ok(n)) => this.sent += n,
             }
+        }
+        while this.received < this.proof.len() {
+            let mut proof = ReadBuf::new(&mut this.proof[this.received..]);
+            match Pin::new(&mut this.inner).poll_read(cx, &mut proof) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
+                Poll::Ready(Ok(())) if proof.filled().is_empty() => {
+                    return Poll::Ready(Ok(()));
+                }
+                Poll::Ready(Ok(())) => this.received += proof.filled().len(),
+            }
+        }
+        if this.proof != this.identity {
+            return Poll::Ready(Err(io::ErrorKind::PermissionDenied.into()));
         }
         Pin::new(&mut this.inner).poll_read(cx, buf)
     }

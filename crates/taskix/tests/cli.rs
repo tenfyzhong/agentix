@@ -185,6 +185,7 @@ impl Cli {
             .arg("--config")
             .arg(self.dir.path().join("config.toml"))
             .arg("--json")
+            .arg("--offline")
             .args(args)
             .current_dir(self.dir.path());
         if self.memory_enabled {
@@ -282,7 +283,7 @@ fn cli_deletes_jobs_and_projects_with_their_documents() {
     assert_eq!(cli.ok(&["project", "delete", project])["deleted"], true);
     assert!(!directory.exists());
     assert!(cli.ok(&["project", "list"]).as_array().unwrap().is_empty());
-    assert_eq!(cli.ok(&["doctor"])["healthy"], true);
+    assert_eq!(cli.ok(&["doctor"])["tasks"]["healthy"], true);
 }
 
 #[test]
@@ -533,7 +534,7 @@ fn concurrent_cli_jobs_preserve_notes_and_all_projections() {
             .len(),
         4
     );
-    assert_eq!(cli.ok(&["doctor"])["healthy"], true);
+    assert_eq!(cli.ok(&["doctor"])["tasks"]["healthy"], true);
 }
 
 #[tokio::test]
@@ -588,7 +589,7 @@ async fn killed_cli_after_database_commit_replays_without_duplicates_and_repairs
         .unwrap();
     assert_eq!(reopened.latest_sequence().await.unwrap(), sequence);
     assert_eq!(reopened.snapshot().await.unwrap().tasks.len(), 1);
-    assert_eq!(cli.ok(&["doctor"])["healthy"], true);
+    assert_eq!(cli.ok(&["doctor"])["tasks"]["healthy"], true);
     let path = cli.ok(&["job", "show", &job])["document_path"]
         .as_str()
         .unwrap()
@@ -960,7 +961,7 @@ fn standalone_json_workflow_in_obsidian() {
             .unwrap()
             .is_empty()
     );
-    assert_eq!(cli.ok(&["doctor"])["healthy"], true);
+    assert_eq!(cli.ok(&["doctor"])["tasks"]["healthy"], true);
     cli.ok(&["sync"]);
 }
 
@@ -987,7 +988,7 @@ fn hooks_consume_host_json_and_do_not_require_a_job() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_taskix"))
         .arg("--config")
         .arg(cli.dir.path().join("config.toml"))
-        .args(["--json", "hook", "session-start"])
+        .args(["--json", "--offline", "hook", "session-start"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .spawn()
@@ -1103,14 +1104,14 @@ fn legacy_document_language_is_ignored_without_accepting_other_unknown_fields() 
         .unwrap()
         .insert("language".into(), toml::Value::String("fr".into()));
     std::fs::write(&path, toml::to_string(&config).unwrap()).unwrap();
-    let docs = &cli.ok(&["doctor"])["documents"];
+    let docs = &cli.ok(&["doctor"])["tasks"]["documents"];
     assert!(docs.get("language").is_none());
     config["documents"].as_table_mut().unwrap().insert(
         "unknown_setting".into(),
         toml::Value::String("invalid".into()),
     );
     std::fs::write(&path, toml::to_string(&config).unwrap()).unwrap();
-    assert_eq!(cli.run(&["doctor"]).status.code(), Some(1));
+    assert_eq!(cli.ok(&["doctor"])["tasks"]["healthy"], false);
 }
 
 #[test]
@@ -1197,7 +1198,11 @@ fn initialization_ignores_language_environment_and_omits_language_configuration(
     );
     let config = std::fs::read_to_string(cli.dir.path().join("config.toml")).unwrap();
     assert!(!config.contains("language"));
-    assert!(cli.ok(&["doctor"])["documents"].get("language").is_none());
+    assert!(
+        cli.ok(&["doctor"])["tasks"]["documents"]
+            .get("language")
+            .is_none()
+    );
 }
 
 #[test]
@@ -1795,7 +1800,7 @@ fn doctor_pass_credentials_are_deferred_without_decryption() {
             String::from_utf8_lossy(&output.stderr)
         );
         let data: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let config = &data["result"]["configuration"];
+        let config = &data["result"]["memory"]["configuration"];
         assert_eq!(config["protocol"], "openai_responses");
         assert!(config.get("api").is_none());
         let provider = &config["providers"][0];

@@ -1,9 +1,7 @@
 import { taskEnvironment } from "./environment.mjs";
-import { execFile } from "node:child_process";
 import { resolve } from "node:path";
-import { promisify } from "node:util";
+import { requestTaskix } from "./obsidian/taskix-sync/service-client.cjs";
 
-const executeFile = promisify(execFile);
 const reserved = new Set([
     "--session",
     "--executor",
@@ -33,52 +31,39 @@ export function buildArgs(args, options = {}) {
 }
 
 export async function runTaskix(args, options = {}) {
+    const cwd = resolve(options.cwd || process.cwd());
+    const { config, commandArgs } = connectionOptions(buildArgs(args, options), cwd);
     try {
-        const { stdout } = await executeFile(
-            "taskix",
-            buildArgs(args, options),
-            {
-                cwd: options.cwd,
-                env: taskEnvironment(process.env, configArgument(args, options.cwd)),
-                signal: options.signal,
-                timeout: 30000,
-                maxBuffer: 4 * 1024 * 1024,
-                windowsHide: true,
-            },
-        );
-        const response = JSON.parse(stdout);
+        const response = await requestTaskix({ op: "command", cwd, args: commandArgs },
+            { cwd, config, signal: options.signal });
         if (response.schema_version !== 1 || !response.ok)
-            throw new Error(
-                response.error?.message || "Unsupported taskix response",
-            );
+            throw new Error(response.error?.message || "Unsupported Taskix response");
         return response;
     } catch (error) {
-        const status = error.signal ? `signal ${error.signal}`
-            : typeof error.code === "number" ? `exit code ${error.code}` : error.code;
-        let message = error.stderr?.trim() || (status ? `Taskix failed (${status})` : error.message);
-        if (error.stdout) {
-            try {
-                message = JSON.parse(error.stdout).error?.message || message;
-            } catch {
-                // Keep the subprocess error for non-JSON output.
-            }
-        }
-        // Keep only command words, never user-supplied arguments or lease tokens.
-        const command = `taskix ${args.slice(0, 2).filter(arg => /^[a-z][a-z-]*$/.test(arg)).join(" ")}`.trim();
+        const message = ["ENOENT", "ECONNREFUSED"].includes(error.code)
+            ? "Taskix service unavailable. Start taskix serve with the selected configuration."
+            : error.message;
+        const command = `taskix ${commandArgs.slice(1, 3).filter(arg => /^[a-z][a-z-]*$/.test(arg)).join(" ")}`.trim();
         const failure = new Error(`${command}: ${message}`, { cause: error });
         failure.command = command;
-        failure.exitCode = typeof error.code === "number" ? error.code : undefined;
         failure.code = error.code;
-        failure.signal = error.signal;
         throw failure;
     }
 }
 
-function configArgument(args, cwd = process.cwd()) {
-    const resolved = value => value && !value.startsWith("~/") ? resolve(cwd, value) : value;
+function connectionOptions(args, cwd) {
+    let config = process.env.TASKIX_CONFIG;
+    const commandArgs = [];
     for (let index = 0; index < args.length; index++) {
-        if (args[index] === '--config') return resolved(args[index + 1]);
-        if (args[index].startsWith('--config=')) return resolved(args[index].slice(9));
+        const arg = args[index];
+        if (arg === "--") { commandArgs.push(...args.slice(index)); break; }
+        if (arg === "--config") {
+            config = args[++index];
+            if (!config || config.startsWith("--")) throw new Error("--config requires a file path");
+        } else if (arg.startsWith("--config=")) {
+            config = arg.slice(9);
+            if (!config) throw new Error("--config requires a file path");
+        } else commandArgs.push(arg);
     }
-    return resolved(process.env.TASKIX_CONFIG);
+    return { config: config || taskEnvironment().TASKIX_CONFIG, commandArgs };
 }

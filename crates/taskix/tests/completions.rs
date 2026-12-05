@@ -199,7 +199,8 @@ fn memory_commands_load_configuration_on_supported_platforms() {
         .unwrap();
     assert!(output.status.success(), "{:?}", output.stderr);
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(value["result"]["enabled"], false);
+    assert_eq!(value["result"]["memory"]["enabled"], false);
+    assert_eq!(value["result"]["tasks"]["database_exists"], false);
     assert_eq!(value["result"]["online"], false);
     assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
 }

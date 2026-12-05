@@ -30,10 +30,15 @@ mod telemetry;
     about = "Coordinate agent tasks with SQLite and read-only Obsidian boards"
 )]
 struct Cli {
+    #[arg(skip)]
+    request_cwd: Option<PathBuf>,
     #[arg(long, global = true, value_hint = clap::ValueHint::FilePath)]
     config: Option<PathBuf>,
     #[arg(long, global = true)]
     json: bool,
+    /// Access local storage directly for maintenance when the service is stopped.
+    #[arg(long, global = true)]
+    offline: bool,
     #[arg(long, global = true)]
     project: Option<String>,
     #[arg(long, global = true, default_value = "user:cli")]
@@ -100,7 +105,7 @@ enum Command {
     },
     /// Check service configuration, availability, Plan files and document synchronization.
     Doctor,
-    /// Inspect Memory and metrics service availability.
+    /// Inspect task management, Memory, Decisions and metrics availability.
     Status,
     /// Regenerate task documents from the current database state.
     Sync {
@@ -589,10 +594,12 @@ fn completion_command() -> clap::Command {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    if !matches!(
-        cli.command,
-        Command::Env { .. } | Command::Completions { .. }
-    ) {
+    if !cli.uses_service()
+        && !matches!(
+            cli.command,
+            Command::Env { .. } | Command::Completions { .. }
+        )
+    {
         match cli
             .config_path()
             .and_then(|path| agentix_task::environment::bootstrap(&path, "taskix"))
@@ -721,6 +728,41 @@ fn print_human(value: &Value) {
 }
 
 impl Cli {
+    fn uses_service(&self) -> bool {
+        !self.offline
+            && !matches!(
+                self.command,
+                Command::Init(_)
+                    | Command::Env { .. }
+                    | Command::Completions { .. }
+                    | Command::Serve
+                    | Command::Status
+                    | Command::Doctor
+                    | Command::Reload
+                    | Command::Routing {
+                        action: RoutingCommand::Metrics { .. }
+                    }
+                    | Command::Obsidian {
+                        action: ObsidianCommand::Setup { .. }
+                    }
+                    | Command::Event {
+                        action: EventCommand::Worker { .. }
+                    }
+            )
+    }
+
+    fn cwd(&self) -> Result<PathBuf> {
+        if let Some(path) = &self.request_cwd {
+            Ok(path.clone())
+        } else {
+            Ok(std::env::current_dir()?)
+        }
+    }
+
+    fn resolve_path(&self, path: &std::path::Path) -> Result<PathBuf> {
+        Ok(self.cwd()?.join(expand_home(path)?))
+    }
+
     fn config_path(&self) -> Result<PathBuf> {
         let path = self
             .config
@@ -747,6 +789,12 @@ async fn setup_obsidian(cli: &Cli, no_reload: bool) -> Result<Value> {
 }
 
 async fn run(cli: &Cli) -> Result<Value> {
+    if cli.uses_service() {
+        #[cfg(any(unix, windows))]
+        return service::forward(cli).await;
+        #[cfg(not(any(unix, windows)))]
+        bail!("Taskix service commands require Unix or Windows");
+    }
     if let Command::Project {
         action: ProjectCommand::Check { path },
     } = &cli.command
@@ -754,7 +802,17 @@ async fn run(cli: &Cli) -> Result<Value> {
         let tracking = agentix_task::TrackingConfig::load(&cli.config_path()?)?.check(path)?;
         return Ok(response(json!({"tracking": tracking})));
     }
-    let automatic = matches!(&cli.command, Command::Context { task: None, job: None } if cli.project.is_none())
+    if automatically_tracks(cli) {
+        let config = agentix_task::TrackingConfig::load(&cli.config_path()?)?;
+        if let Some(result) = excluded_context(cli, &config)? {
+            return Ok(result);
+        }
+    }
+    run_command(cli).await
+}
+
+fn automatically_tracks(cli: &Cli) -> bool {
+    matches!(&cli.command, Command::Context { task: None, job: None } if cli.project.is_none())
         || matches!(
             &cli.command,
             Command::Routing {
@@ -762,16 +820,22 @@ async fn run(cli: &Cli) -> Result<Value> {
             } | Command::Hook {
                 action: HookCommand::Record { .. }
             }
-        );
-    if automatic {
-        let tracking = agentix_task::TrackingConfig::load(&cli.config_path()?)?
-            .check(&std::env::current_dir()?)?;
+        )
+}
+
+fn excluded_context(cli: &Cli, config: &agentix_task::TrackingConfig) -> Result<Option<Value>> {
+    if automatically_tracks(cli) {
+        let tracking = config.check(&cli.cwd()?)?;
         if !tracking.enabled {
-            return Ok(response(
+            return Ok(Some(response(
                 json!({"tracking":tracking,"project_id":null,"job_id":null,"task_id":null,"lease":null}),
-            ));
+            )));
         }
     }
+    Ok(None)
+}
+
+async fn run_command(cli: &Cli) -> Result<Value> {
     if matches!(cli.command, Command::Serve | Command::Reload) {
         #[cfg(any(unix, windows))]
         return Ok(response(match cli.command {
@@ -1052,7 +1116,7 @@ async fn routing(cli: &Cli, service: &Service, action: &RoutingCommand) -> Resul
                     cli.session
                         .as_deref()
                         .context("routing snapshot requires --session")?,
-                    &std::env::current_dir()?,
+                    &cli.cwd()?,
                     cli.project.as_deref(),
                     cli.options(),
                 )
@@ -1120,7 +1184,9 @@ async fn project(cli: &Cli, service: &Service, action: &ProjectCommand) -> Resul
             .await
         }
         ProjectCommand::Register { name, root } => {
-            let root = root.clone().unwrap_or(std::env::current_dir()?);
+            let root = root
+                .as_deref()
+                .map_or_else(|| cli.cwd(), |path| cli.resolve_path(path))?;
             let (root, remote) = git_identity(&root)?;
             let name = name
                 .clone()
@@ -1134,7 +1200,9 @@ async fn project(cli: &Cli, service: &Service, action: &ProjectCommand) -> Resul
             .await
         }
         ProjectCommand::Mv { id, root, remote } => {
-            let root = root.clone().unwrap_or(std::env::current_dir()?);
+            let root = root
+                .as_deref()
+                .map_or_else(|| cli.cwd(), |path| cli.resolve_path(path))?;
             let (root, discovered_remote) = git_identity(&root)?;
             let remote = remote.clone().or(discovered_remote);
             mutate(
@@ -1190,7 +1258,7 @@ async fn resolve_project(cli: &Cli, service: &Service) -> Result<String> {
     if let Some(id) = &cli.project {
         return Ok(service.store().project_result(id).await?.id);
     }
-    let directory = ProjectDirectory::discover(&std::env::current_dir()?)?;
+    let directory = ProjectDirectory::discover(&cli.cwd()?)?;
     service
         .ensure_directory_project(&directory)
         .await?
@@ -1437,7 +1505,7 @@ async fn plan(cli: &Cli, service: &Service, action: &PlanCommand) -> Result<Valu
     };
     let body = match (&args.body, &args.file) {
         (Some(body), _) => body.clone(),
-        (_, Some(path)) => std::fs::read_to_string(path)?,
+        (_, Some(path)) => tokio::fs::read_to_string(cli.resolve_path(path)?).await?,
         _ => bail!("Plan body is required"),
     };
     mutate(
@@ -1454,7 +1522,7 @@ async fn context(
     task: Option<&str>,
     job: Option<&str>,
 ) -> Result<Value> {
-    if service.store().has_pending_documents().await? {
+    if !service.defers_projections() && service.store().has_pending_documents().await? {
         service.sync_pending_documents().await?;
     }
     let mut directory = None;
@@ -1504,7 +1572,7 @@ async fn context_snapshot(
         Some(service.store().project_result(id).await?)
     } else {
         if directory.is_none() {
-            *directory = Some(ProjectDirectory::discover(&std::env::current_dir()?)?);
+            *directory = Some(ProjectDirectory::discover(&cli.cwd()?)?);
         }
         match service
             .ensure_directory_project(directory.as_ref().unwrap())
@@ -1576,7 +1644,8 @@ async fn hook(cli: &Cli, service: &Service, action: &HookCommand) -> Result<Valu
         .context("hook requires session_id on stdin or --session")?;
     let command = match action {
         HookCommand::Record { file, job } => {
-            let capture: Value = serde_json::from_slice(&std::fs::read(file)?)?;
+            let capture: Value =
+                serde_json::from_slice(&tokio::fs::read(cli.resolve_path(file)?).await?)?;
             let messages = if capture.is_array() {
                 &capture
             } else {
@@ -1587,7 +1656,7 @@ async fn hook(cli: &Cli, service: &Service, action: &HookCommand) -> Result<Valu
             if let Some(project) = &cli.project {
                 request["project"] = json!(service.store().project_result(project).await?.id);
             } else {
-                let directory = ProjectDirectory::discover(&std::env::current_dir()?)?;
+                let directory = ProjectDirectory::discover(&cli.cwd()?)?;
                 if let Some(project) = service.project_for_directory(&directory).await? {
                     request["project_hint"] = json!(project.id);
                 }

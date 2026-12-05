@@ -551,8 +551,9 @@ separate retained-source validation at startup described above.
 
 ## Service lifecycle
 
-Run `taskix serve` to host Taskix services (currently project memory). The former
-`taskix memory serve` and `taskix memory reload` commands have been removed.
+Run `taskix serve` for task coordination and optional Memory, Decisions, and
+metrics. Use `taskix status` or `taskix doctor` and inspect the nested `memory`
+component.
 Enable memory with `TASKIX_MEMORY_ENABLED=true` or `1`, then use `taskix reload`
 to reload the running service's startup configuration file for future work.
 `--config` selects the client configuration used to locate that service. Reload

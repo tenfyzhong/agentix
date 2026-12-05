@@ -68,18 +68,6 @@ test('hook language and decision defaults use local file without exporting to ho
     assert.equal(decisionConfig(), undefined);
 });
 
-test('Taskix subprocess receives file defaults from explicit config', {skip:process.platform==='win32'}, async t => {
-    const dir = mkdtempSync(join(tmpdir(), 'taskix-child-env-'));
-    const previousPath = process.env.PATH;
-    t.after(() => { process.env.PATH = previousPath; rmSync(dir,{recursive:true,force:true}); });
-    process.env.PATH = dir;
-    writeFileSync(join(dir, 'taskix'), '#!/bin/sh\nprintf \'{"schema_version":1,"ok":true,"result":"%s"}\\n\' "$LOCAL_ENV_CHILD_TEST"\n', {mode:0o700});
-    writeFileSync(join(dir, 'taskix.env'), 'LOCAL_ENV_CHILD_TEST=from-file\n');
-    const { runTaskix } = await import('../taskix-cli.mjs');
-    assert.equal((await runTaskix(['--config',join(dir,'config.toml'),'context'])).result, 'from-file');
-    assert.equal((await runTaskix(['--config','config.toml','context'], {cwd:dir})).result, 'from-file');
-    assert.equal(process.env.LOCAL_ENV_CHILD_TEST, undefined);
-});
 
 for (const app of ['taskix', 'agentix']) {
     test(`${app} expands only known file paths and preserves inherited overrides`, async t => {

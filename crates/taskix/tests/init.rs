@@ -33,14 +33,15 @@ fn init_creates_obsidian_configuration_and_bases_without_format_option() {
         let output = Command::new(env!("CARGO_BIN_EXE_taskix"))
             .arg("--config")
             .arg(&config_path)
-            .arg("--json")
+            .args(["--offline", "--json"])
             .args(command)
             .current_dir(dir.path())
             .output()
             .unwrap();
         assert!(
             output.status.success(),
-            "{}",
+            "stdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
         let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();

@@ -1,0 +1,193 @@
+use std::time::Duration;
+
+use agentix_memory::{IpcClient, ServiceConfig};
+use serde_json::{Value, json};
+
+#[tokio::test]
+async fn serves_task_transactions_and_resumes_projections_with_memory_disabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    let database = dir.path().join("tasks.db");
+    let vault = dir.path().join("vault");
+    std::fs::create_dir_all(vault.join("Work")).unwrap();
+    std::fs::create_dir(vault.join(".obsidian")).unwrap();
+    let output_lock = std::fs::File::create(vault.join("Work/.taskix.lock")).unwrap();
+    output_lock.lock().unwrap();
+    agentix_task::Store::open(&database).await.unwrap();
+    std::fs::write(
+        &config,
+        format!("schema_version=1\n[storage]\npath={database:?}\n[documents]\nroot={vault:?}\ndirectory='Work'\n"),
+    )
+    .unwrap();
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_taskix"));
+    command
+        .args(["--config", config.to_str().unwrap(), "serve"])
+        .env("TASKIX_MEMORY_ENABLED", "false")
+        .env("TASKIX_DECISION_ENABLED", "false")
+        .env("TASKIX_LOGIN_SHELL", "/nonexistent")
+        .kill_on_drop(true);
+    let client = IpcClient::new(&config, ServiceConfig::default()).unwrap();
+    let mut server = start(&mut command, &client).await;
+    let request = |args: &[&str]| json!({"op":"command","args":args,"cwd":dir.path()});
+    let project = client
+        .call(request(&["project", "register", "--name", "Test Project"]))
+        .await
+        .unwrap();
+    let project_id = project["result"]["id"].as_str().unwrap();
+    let job = request(&[
+        "--project",
+        project_id,
+        "--idempotency-key",
+        "create-job",
+        "job",
+        "create",
+        "--title",
+        "Check durable result",
+    ]);
+    let mut cli = tokio::process::Command::new(env!("CARGO_BIN_EXE_taskix"));
+    cli.args(["--config", config.to_str().unwrap(), "--json"])
+        .args(
+            job["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|arg| arg.as_str().unwrap()),
+        )
+        .env("TASKIX_DECISION_ENABLED", "false")
+        .current_dir(dir.path())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(Duration::from_secs(2), cli.output())
+        .await
+        .expect("the shell CLI must return while a document projection is blocked")
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let first: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let replay = client.call(job).await.unwrap();
+    assert_eq!(first["result"], replay["result"]);
+    assert_eq!(first["sequence"], replay["sequence"]);
+    let job_id = first["result"]["id"].as_str().unwrap();
+    let listed = client
+        .call(request(&["job", "show", job_id]))
+        .await
+        .unwrap();
+    assert_eq!(listed["result"]["id"], job_id);
+    let note = vault
+        .join("Work")
+        .join(first["result"]["document_path"].as_str().unwrap());
+    assert!(
+        !note.exists(),
+        "the database result must not wait for document publication"
+    );
+    let status: Value = client.call(json!({"op":"status"})).await.unwrap();
+    assert_eq!(status["tasks"]["online"], true);
+    assert_eq!(status["memory"]["enabled"], false);
+    server.kill().await.unwrap();
+    output_lock.unlock().unwrap();
+    let mut server = start(&mut command, &client).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !note.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let reloaded = client.call(json!({"op":"reload"})).await.unwrap();
+    assert_eq!(reloaded["reloaded"], true);
+    server.kill().await.unwrap();
+}
+
+async fn start(command: &mut tokio::process::Command, client: &IpcClient) -> tokio::process::Child {
+    let mut server = command.spawn().unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if client.call(json!({"op":"status"})).await.is_ok() {
+                return;
+            }
+            assert!(
+                server.try_wait().unwrap().is_none(),
+                "Taskix must serve tasks when Memory and metrics are disabled"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    server
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    let database = dir.path().join("tasks.db");
+    let vault = dir.path().join("vault");
+    std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+    agentix_task::Store::open(&database).await.unwrap();
+    std::fs::write(
+        &config,
+        format!("schema_version=1\n[storage]\npath={database:?}\n[documents]\nroot={vault:?}\ndirectory='Work'\n"),
+    ).unwrap();
+    let pass = dir.path().join("pass");
+    std::fs::write(&pass, "#!/bin/sh\nprintf 'call\\n' >> \"$TASKIX_TEST_PASS_CALLS\"\n/bin/sleep 0.15\nprintf 'test-key\\n'\n").unwrap();
+    std::fs::set_permissions(&pass, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let calls = dir.path().join("calls");
+    let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let provider_url = format!("http://{}/evaluate", provider.local_addr().unwrap());
+    let upstream = tokio::spawn(async move {
+        for _ in 0..3 {
+            let (mut connection, _) = provider.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0; 1024];
+            while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                let count = connection.read(&mut buffer).await.unwrap();
+                assert!(count > 0);
+                request.extend_from_slice(&buffer[..count]);
+            }
+            let head = String::from_utf8_lossy(&request).to_ascii_lowercase();
+            assert!(head.contains("\r\nauthorization: bearer test-key\r\n"));
+            connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 12\r\nConnection: close\r\n\r\n{\"ok\":true }").await.unwrap();
+        }
+    });
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_taskix"));
+    command
+        .args(["--config", config.to_str().unwrap(), "serve"])
+        .env_clear()
+        .env("HOME", dir.path())
+        .env("PATH", dir.path())
+        .env("TASKIX_TEST_PASS_CALLS", &calls)
+        .env("TASKIX_LOGIN_SHELL", "/nonexistent")
+        .env("TASKIX_DECISION_ENABLED", "true")
+        .env("TASKIX_DECISION_URL", &provider_url)
+        .env("TASKIX_DECISION_API_KEY_PASS", "taskix/decisions")
+        .kill_on_drop(true);
+    let client = IpcClient::new(&config, ServiceConfig::default()).unwrap();
+    let mut server = start(&mut command, &client).await;
+    assert!(
+        !calls.exists(),
+        "startup and status do not decrypt credentials"
+    );
+    let request = json!({"op":"decision","protocol":"typesafe","model":"jev-latest","body":{"model":"jev-latest"}});
+    let (first, second) = tokio::join!(client.call(request.clone()), client.call(request.clone()));
+    assert_eq!(first.unwrap()["ok"], true);
+    assert_eq!(second.unwrap()["ok"], true);
+    assert_eq!(std::fs::read_to_string(&calls).unwrap(), "call\n");
+    assert_eq!(
+        client.call(json!({"op":"reload"})).await.unwrap()["reloaded"],
+        true
+    );
+    assert_eq!(client.call(request).await.unwrap()["ok"], true);
+    assert_eq!(std::fs::read_to_string(&calls).unwrap(), "call\ncall\n");
+    upstream.await.unwrap();
+    server.kill().await.unwrap();
+}

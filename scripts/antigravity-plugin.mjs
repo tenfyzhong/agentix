@@ -79,6 +79,7 @@ export async function buildNativePlugins(repository, destination) {
         } else {
             for (const file of await readdir(source)) if (file.endsWith('.mjs') || file.endsWith('.sql')) await copy(file);
             await copy('hooks/error-log.mjs');
+            await copy('obsidian/taskix-sync/service-client.cjs');
             await copy('skills');
             const skill = join(target, 'skills/taskix-manager');
             const original = await readFile(join(skill, 'SKILL.md'), 'utf8');

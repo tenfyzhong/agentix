@@ -29,6 +29,10 @@ impl Drop for NativeHost {
         // OpenCode 2 can survive a terminal's SIGHUP. Derive ownership from the
         // isolated server's panes, then kill only those pane process trees.
         let mut owned = std::collections::HashSet::new();
+        if let Some(host_pid) = self.child.id().and_then(|pid| i32::try_from(pid).ok()) {
+            // The fixture host also owns the standalone Taskix process.
+            owned.insert(host_pid);
+        }
         let mut ordered = Vec::new();
         if let Ok(markers) = std::fs::read_to_string(&self.pid_file) {
             for line in markers.lines() {
@@ -452,7 +456,7 @@ async fn opencode_native_telegram_engine_permission_and_multiselect_closed_loop(
             .iter()
             .any(|message| message["role"] == "tool"
                 && message.to_string().contains("schema_version")),
-        "real Taskix CLI tool result: {provider}"
+        "real Taskix service tool result: {provider}"
     );
     let requests = std::fs::read_to_string(directory.path().join("provider.jsonl")).unwrap();
     assert!(
@@ -481,6 +485,14 @@ async fn opencode_native_telegram_engine_permission_and_multiselect_closed_loop(
         .unwrap();
     channel_task.abort();
     listener.abort();
+    drop(host.child.stdin.take());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), host.child.wait())
+            .await
+            .expect("native fixture host shutdown")
+            .unwrap()
+            .success()
+    );
 }
 
 /// Run the production default rmux endpoint in a fresh process so environment

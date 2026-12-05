@@ -7,7 +7,7 @@ Provider identity, protocol and model are independent: Typesafe is a provider,
 
 ## Configuration
 
-Set Decision variables in the environment of each host. Restart the host after changing its environment.
+Set Decision variables for `taskix serve` and use matching provider settings in each host. A shared `taskix.env` configures both. Restart the service and affected hosts after changing their environments.
 
 | Variable | Behavior |
 | --- | --- |
@@ -145,7 +145,7 @@ and plugin load it automatically; restart resident hosts after edits. See
 ## Optional pass credentials
 
 Memory accepts `api_key_pass` directly, or `api_key_env` with a matching `_PASS`
-entry in `taskix.env`. Plugins accept `TASKIX_DECISION_API_KEY_PASS`. The Google
+entry in `taskix.env`. The resident service accepts `TASKIX_DECISION_API_KEY_PASS`. Its first Decision request resolves the entry asynchronously with a two-second deadline. Concurrent callers share that lookup; successful keys stay in service memory until reload or restart. A failure delays another lookup for five seconds. Decision requests fall back to the Agent when the credential or provider is unavailable. The Google
 built-in also accepts `GEMINI_API_KEY_PASS`. Configure GPG/pinentry for the process
 user first, or configure a direct API key.
 See [pass setup and precedence](https://github.com/tenfyzhong/agentix/wiki/Pass-Secrets).

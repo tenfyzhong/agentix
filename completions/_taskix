@@ -25,6 +25,7 @@ _taskix() {
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 '-V[Print version]' \
@@ -51,6 +52,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -67,6 +69,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ":: :_taskix__subcmd__issue_commands" \
@@ -100,6 +103,7 @@ _arguments "${_arguments_options[@]}" : \
 '--clear-type[]' \
 '--unlink-milestone[]' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -125,6 +129,7 @@ _arguments "${_arguments_options[@]}" : \
 '--clear-type[]' \
 '--unlink-milestone[]' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -147,6 +152,7 @@ _arguments "${_arguments_options[@]}" : \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--archived[]' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -163,6 +169,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -180,6 +187,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -197,6 +205,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -214,6 +223,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -232,6 +242,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -249,6 +260,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -266,6 +278,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -283,6 +296,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -300,6 +314,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -389,6 +404,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ":: :_taskix__subcmd__milestone_commands" \
@@ -419,6 +435,7 @@ _arguments "${_arguments_options[@]}" : \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--clear-due-date[]' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -441,6 +458,7 @@ _arguments "${_arguments_options[@]}" : \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--clear-due-date[]' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -458,6 +476,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -474,6 +493,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -491,6 +511,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -508,6 +529,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -525,6 +547,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -542,6 +565,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -559,6 +583,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -576,6 +601,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -593,6 +619,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -678,6 +705,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -694,6 +722,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -710,6 +739,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ":: :_taskix__subcmd__memory_commands" \
@@ -736,6 +766,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -752,6 +783,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':path:_files' \
@@ -769,6 +801,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -786,6 +819,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':query:_default' \
@@ -804,6 +838,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -824,6 +859,7 @@ _arguments "${_arguments_options[@]}" : \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--all[]' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -842,6 +878,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':query:_default' \
@@ -861,6 +898,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':receipt_id:_default' \
@@ -879,6 +917,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -897,6 +936,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -916,6 +956,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -935,6 +976,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -955,6 +997,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -973,6 +1016,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -989,6 +1033,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -1006,6 +1051,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -1024,6 +1070,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':receipt_id:_default' \
@@ -1043,6 +1090,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':job:_default' \
@@ -1060,6 +1108,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':query:_default' \
@@ -1177,6 +1226,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ":: :_taskix__subcmd__conversation_commands" \
@@ -1204,6 +1254,7 @@ _arguments "${_arguments_options[@]}" : \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--full[Include original message bodies instead of only the bounded index]' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -1220,6 +1271,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':turn:_default' \
@@ -1240,6 +1292,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -1292,6 +1345,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':shell:(bash elvish fish powershell zsh)' \
@@ -1312,6 +1366,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -1328,6 +1383,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ":: :_taskix__subcmd__obsidian_commands" \
@@ -1352,6 +1408,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -1368,6 +1425,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -1385,6 +1443,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -1402,6 +1461,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -1419,6 +1479,7 @@ _arguments "${_arguments_options[@]}" : \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--no-reload[Skip Obsidian CLI calls; close Obsidian before setup and reopen it afterward]' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -1479,6 +1540,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -1495,6 +1557,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -1512,6 +1575,7 @@ _arguments "${_arguments_options[@]}" : \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--pending[Retry only pending document publications without a full rebuild]' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -1528,6 +1592,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ":: :_taskix__subcmd__project_commands" \
@@ -1553,6 +1618,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -1569,6 +1635,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -1588,6 +1655,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -1606,6 +1674,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -1624,6 +1693,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':first -- First Project ID; argument order does not choose the retained Project:_default' \
@@ -1643,6 +1713,7 @@ _arguments "${_arguments_options[@]}" : \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--archived[]' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -1659,6 +1730,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -1676,6 +1748,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -1693,6 +1766,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -1770,6 +1844,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ":: :_taskix__subcmd__job_commands" \
@@ -1801,6 +1876,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -1820,6 +1896,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -1837,6 +1914,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -1855,6 +1933,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -1872,6 +1951,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -1900,6 +1980,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -1925,6 +2006,7 @@ _arguments "${_arguments_options[@]}" : \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--unlink-issue[]' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -1951,6 +2033,7 @@ _arguments "${_arguments_options[@]}" : \
 '(--archived)--completed[]' \
 '--archived[]' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -1967,6 +2050,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -1984,6 +2068,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -2001,6 +2086,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -2018,6 +2104,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -2107,6 +2194,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ":: :_taskix__subcmd__task_commands" \
@@ -2134,6 +2222,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -2153,6 +2242,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -2173,6 +2263,7 @@ _arguments "${_arguments_options[@]}" : \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--ready[]' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -2189,6 +2280,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -2206,6 +2298,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -2224,6 +2317,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -2242,6 +2336,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -2259,6 +2354,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -2276,6 +2372,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -2294,6 +2391,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -2312,6 +2410,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -2330,6 +2429,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -2348,6 +2448,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -2367,6 +2468,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -2386,6 +2488,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -2403,6 +2506,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -2420,6 +2524,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':id:_default' \
@@ -2529,6 +2634,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ":: :_taskix__subcmd__plan_commands" \
@@ -2555,6 +2661,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':task:_default' \
@@ -2574,6 +2681,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':task:_default' \
@@ -2591,6 +2699,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':task:_default' \
@@ -2646,6 +2755,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -2662,6 +2772,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ":: :_taskix__subcmd__routing_commands" \
@@ -2686,6 +2797,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ":: :_taskix__subcmd__routing__subcmd__metrics_commands" \
@@ -2711,6 +2823,7 @@ _arguments "${_arguments_options[@]}" : \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--details[Include fallback reasons, answer issues, and all score gates]' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -2728,6 +2841,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -2744,6 +2858,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':request_id:_default' \
@@ -2798,6 +2913,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -2814,6 +2930,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':project_id:_default' \
@@ -2831,6 +2948,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ':job_id:_default' \
@@ -2912,6 +3030,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ":: :_taskix__subcmd__hook_commands" \
@@ -2938,6 +3057,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -2954,6 +3074,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -2970,6 +3091,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -2986,6 +3108,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -3002,6 +3125,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -3018,6 +3142,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -3034,6 +3159,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -3102,6 +3228,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 ":: :_taskix__subcmd__event_commands" \
@@ -3129,6 +3256,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -3149,6 +3277,7 @@ _arguments "${_arguments_options[@]}" : \
 '--apply[Apply the previewed policy instead of reporting candidates only]' \
 '--vacuum[Reclaim freed database pages after applying maintenance]' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -3168,6 +3297,7 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0
@@ -3919,7 +4049,7 @@ _taskix_commands() {
 'init:Create configuration, initialize \`SQLite\` storage, and generate task documents' \
 'obsidian:Install and configure Obsidian task views in the configured vault' \
 'doctor:Check service configuration, availability, Plan files and document synchronization' \
-'status:Inspect Memory and metrics service availability' \
+'status:Inspect task management, Memory, Decisions and metrics availability' \
 'sync:Regenerate task documents from the current database state' \
 'project:Register, inspect, archive, or delete Projects shared across worktrees' \
 'job:Manage Jobs that group Tasks for an independently deliverable requirement' \
@@ -4077,7 +4207,7 @@ _taskix__subcmd__help_commands() {
 'init:Create configuration, initialize \`SQLite\` storage, and generate task documents' \
 'obsidian:Install and configure Obsidian task views in the configured vault' \
 'doctor:Check service configuration, availability, Plan files and document synchronization' \
-'status:Inspect Memory and metrics service availability' \
+'status:Inspect task management, Memory, Decisions and metrics availability' \
 'sync:Regenerate task documents from the current database state' \
 'project:Register, inspect, archive, or delete Projects shared across worktrees' \
 'job:Manage Jobs that group Tasks for an independently deliverable requirement' \

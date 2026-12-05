@@ -43,8 +43,8 @@ fn check_login_service(shell_body: &str, inherited_key: Option<&str>, credential
         let output = cli.run(&["status"]);
         if output.status.success() {
             let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-            if value["result"]["online"] == true {
-                break value["result"].clone();
+            if value["result"]["memory"]["online"] == true {
+                break value["result"]["memory"].clone();
             }
         }
         assert!(

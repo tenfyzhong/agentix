@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync, appendFileSync, chmodSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isolatedOpenCodeEnvironment } from "../../taskix-manager/tests/fixtures/opencode-headless.mjs";
+import { startTaskix } from "../../taskix-manager/tests/support/task-service.mjs";
 const [root, endpoint] = process.argv.slice(2);
 const taskix =
     process.env.AGENTIX_TEST_TASKIX ??
@@ -228,9 +229,11 @@ writeFileSync(
         "\n",
 );
 chmodSync(join(root, "launch"), 0o700);
+const stopTaskix = await startTaskix(taskix, env.TASKIX_CONFIG, root, env);
 console.log("ready");
 process.stdin.resume();
-process.stdin.on("end", () => {
+process.stdin.on("end", async () => {
     server.closeAllConnections();
     server.close();
+    await stopTaskix();
 });

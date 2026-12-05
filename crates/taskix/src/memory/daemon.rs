@@ -327,6 +327,8 @@ pub async fn serve(
     path: &Path,
     location: MemoryLocation,
     logging: crate::service::logging::LoggingConfig,
+    tasks: agentix_task::Store,
+    mut shutdown: watch::Receiver<bool>,
 ) -> Result<Value> {
     ensure!(
         location.task_path.exists(),
@@ -341,7 +343,6 @@ pub async fn serve(
     let config = MemoryConfig::load(path)?;
     let server = IpcServer::bind(&location.path, config.service)?;
     let store = MemoryStore::open(&location.path).await?;
-    let tasks = agentix_task::Store::open(&location.task_path).await?;
     super::project_merge::migrate(&tasks, &store).await?;
     let replay_cursor = store
         .bind_source(&tasks.memory_source_instance().await?)
@@ -397,10 +398,9 @@ pub async fn serve(
     let (stop, rx) = watch::channel(false);
     tracing::info!("memory service listening at {}", server.path().display());
     let mut serving = tokio::spawn(server.serve(app, rx));
-    let shutdown = shutdown_signal();
     let result = tokio::select! {
         result=&mut serving=>Some(result),
-        result=shutdown=>{result?;None},
+        _=shutdown.wait_for(|stopping| *stopping)=>None,
         result=background.join_next()=>{if let Some(result)=result {result??;}None},
     };
     let _ = stop.send(true);

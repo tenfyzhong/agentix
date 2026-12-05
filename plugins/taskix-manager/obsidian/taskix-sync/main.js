@@ -1,7 +1,6 @@
 "use strict";
 
 const { Plugin, PluginSettingTab, Setting, Notice, TFile, Modal, parseYaml } = require("obsidian");
-const { execFile } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const { realpathSync } = require("node:fs");
 const path = require("node:path");
@@ -450,36 +449,30 @@ class SyncEngine {
     }
 }
 
-function runCli(settings, args, children = new Set()) {
-    return new Promise((resolve, reject) => {
-        const argv = ["--json", "--actor", "user:obsidian"];
-        if (settings.configPath) argv.push("--config", settings.configPath);
-        argv.push(...args);
-        // Protect existing notes even when the desktop app has no memory environment.
-        const memoryDocument = args.length === 3 && args[0] === "memory" && args[1] === "document";
-        const child = execFile(settings.cliPath || "taskix", argv, {
-            cwd: settings.vaultPath, timeout: 30000, maxBuffer: 8 * 1024 * 1024,
-            encoding: "utf8", windowsHide: true,
-            ...(memoryDocument ? { env: { ...process.env, TASKIX_MEMORY_ENABLED: "true" } } : {}),
-        }, (error, stdout, stderr) => {
-            children.delete(child);
-            let response;
-            try { response = JSON.parse(stdout); }
-            catch { reject(new Error(error?.message || stderr || "Invalid taskix JSON response")); return; }
-            if (response.schema_version !== 1 || response.ok !== true) {
-                reject(new Error(response.error?.message || error?.message || "Invalid taskix response"));
-                return;
-            }
-            resolve(response);
-        });
-        children.add(child);
-    });
+async function runService(requestTaskix, settings, args, requests = new Set()) {
+    const controller = new AbortController();
+    requests.add(controller);
+    try {
+        const cwd = settings.vaultPath || process.cwd();
+        const response = await requestTaskix({ op: "command", cwd,
+            args: ["--json", "--actor", "user:obsidian", ...args] },
+        { cwd, config: settings.configPath || process.env.TASKIX_CONFIG, signal: controller.signal });
+        if (response.schema_version !== 1 || response.ok !== true)
+            throw new Error(response.error?.message || "Invalid Taskix response");
+        return response;
+    } finally {
+        requests.delete(controller);
+    }
 }
 
 class TaskixSyncPlugin extends Plugin {
     async onload() {
-        this.settings = { cliPath: "taskix", configPath: "", ...await this.loadData() };
-        this.children = new Set();
+        // Obsidian's module loader resolves relative imports from the app.
+        const vaultPath = this.app.vault.adapter.getBasePath();
+        const { requestTaskix } = require(path.resolve(vaultPath, this.manifest.dir, "service-client.cjs"));
+        this.settings = { configPath: (await this.loadData())?.configPath || "" };
+        this.requests = new Set();
+        this.runService = (args) => runService(requestTaskix, { ...this.settings, vaultPath }, args, this.requests);
         this.memoryChecks = new Map();
         this.memoryTimers = new Map();
         this.memoryNotices = new Map();
@@ -674,8 +667,7 @@ class TaskixSyncPlugin extends Plugin {
             if (this.deliveryBodies.get(filePath) === body) { acknowledge(); return; }
             await engine.flush();
             if (engine !== this.engine || engine.disposed || this.stopped) return;
-            await runCli({ ...this.settings, vaultPath: this.app.vault.adapter.getBasePath() },
-                ["obsidian", "sync", properties.id], this.children);
+            await this.runService(["obsidian", "sync", properties.id]);
             if (engine === this.engine && !engine.disposed) {
                 this.deliveryBodies.delete(filePath);
                 this.deliveryBodies.set(filePath, body);
@@ -695,8 +687,7 @@ class TaskixSyncPlugin extends Plugin {
 
     async prepareMilestone(id, folderPath) {
         try {
-            const settings = { ...this.settings, vaultPath: this.app.vault.adapter.getBasePath() };
-            const { result: project } = await runCli(settings, ["project", "show", id], this.children);
+            const { result: project } = await this.runService(["project", "show", id]);
             const directory = project?.document_directory || `Projects/${project?.key}`;
             if (project?.id !== id || project.archived_at != null || !Number.isInteger(project.revision) ||
                 typeof directory !== "string" || directory.startsWith("/") || /^[A-Za-z]:/.test(directory) ||
@@ -712,8 +703,7 @@ class TaskixSyncPlugin extends Plugin {
 
     async prepareIssue(id, folderPath) {
         try {
-            const settings = { ...this.settings, vaultPath: this.app.vault.adapter.getBasePath() };
-            const { result: project } = await runCli(settings, ["project", "show", id], this.children);
+            const { result: project } = await this.runService(["project", "show", id]);
             const directory = project?.document_directory || `Projects/${project?.key}`;
             if (project?.id !== id || project.archived_at != null || !Number.isInteger(project.revision) ||
                 typeof directory !== "string" || directory.startsWith("/") || /^[A-Za-z]:/.test(directory) ||
@@ -721,7 +711,7 @@ class TaskixSyncPlugin extends Plugin {
                 folderPath !== path.posix.join(this.engine.directory, directory.replace(/\\/g, "/"), "Issues")) {
                 throw new Error("This Issues folder does not match a registered active Project.");
             }
-            const { result: milestones } = await runCli(settings, ["milestone", "list", "--project", id], this.children);
+            const { result: milestones } = await this.runService(["milestone", "list", "--project", id]);
             if (!Array.isArray(milestones)) throw new Error("Invalid Milestone list.");
             if (!this.stopped) this.openIssueDialog(project, folderPath,
                 milestones.filter(milestone => milestone.status !== "COMPLETED"));
@@ -824,12 +814,11 @@ class TaskixSyncPlugin extends Plugin {
 
     async createDelivery(kind, project, folderPath, fields, key) {
         if (!fields.title?.trim()) throw new Error(`${kind} title is required.`);
-        const settings = { ...this.settings, vaultPath: this.app.vault.adapter.getBasePath() };
         const args = [kind.toLowerCase(), "create", "--project", project.id, "--title", fields.title.trim(), "--idempotency-key", key];
         if (kind === "Issue" && fields.issue_type) args.push("--type", fields.issue_type);
         if (kind === "Issue" && fields.milestone) args.push("--milestone", fields.milestone);
         if (kind === "Milestone" && fields.goal?.trim()) args.push("--goal", fields.goal.trim());
-        const response = await runCli(settings, args, this.children);
+        const response = await this.runService(args);
         if (this.stopped) return response;
         if (response.projection_pending) {
             new Notice(`${kind} created; document publication is pending: ${response.projection_pending}. Run taskix sync after resolving the conflict.`, 10000);
@@ -855,8 +844,7 @@ class TaskixSyncPlugin extends Plugin {
 
     async prepareProjectMerge(id, boardPath) {
         try {
-            const settings = { ...this.settings, vaultPath: this.app.vault.adapter.getBasePath() };
-            const { result: project } = await runCli(settings, ["project", "show", id], this.children);
+            const { result: project } = await this.runService(["project", "show", id]);
             const directory = project?.document_directory || `Projects/${project?.key}`;
             const relative = directory.startsWith("Archived Projects/")
                 ? path.posix.join(this.engine.archiveDirectory || "Archived Projects", directory.slice("Archived Projects/".length))
@@ -865,8 +853,8 @@ class TaskixSyncPlugin extends Plugin {
                 path.posix.isAbsolute(directory) || /^[A-Za-z]:/.test(directory) || directory.replace(/\\/g, "/").split("/").includes("..") ||
                 boardPath !== path.posix.join(relative, "Board.md")) throw new Error("This Board does not match the registered Project folder.");
             if (!project.remote?.trim()) throw new Error("Project has no Git remote.");
-            const { result: active } = await runCli(settings, ["project", "list"], this.children);
-            const { result: archived } = await runCli(settings, ["project", "list", "--archived"], this.children);
+            const { result: active } = await this.runService(["project", "list"]);
+            const { result: archived } = await this.runService(["project", "list", "--archived"]);
             if (!Array.isArray(active) || !Array.isArray(archived)) throw new Error("Invalid Project list.");
             const candidates = [...active, ...archived].filter(other => other.id !== id &&
                 other.remote === project.remote && Number.isInteger(other.revision));
@@ -902,10 +890,9 @@ class TaskixSyncPlugin extends Plugin {
     }
 
     async mergeProject(project, source) {
-        const settings = { ...this.settings, vaultPath: this.app.vault.adapter.getBasePath() };
-        const response = await runCli(settings, ["project", "merge", project.id, source.id,
+        const response = await this.runService(["project", "merge", project.id, source.id,
             "--second-revision", String(source.revision), "--expect-revision", String(project.revision),
-            "--idempotency-key", randomUUID()], this.children);
+            "--idempotency-key", randomUUID()]);
         if (this.stopped) return response;
         await this.engine?.reconcile();
         const result = response.result;
@@ -918,8 +905,7 @@ class TaskixSyncPlugin extends Plugin {
 
     async archiveProject(id, archive, boardPath) {
         try {
-            const settings = { ...this.settings, vaultPath: this.app.vault.adapter.getBasePath() };
-            const { result: project } = await runCli(settings, ["project", "show", id], this.children);
+            const { result: project } = await this.runService(["project", "show", id]);
             if (project?.id !== id || !Number.isInteger(project.revision) ||
                 archive !== (project.archived_at == null)) throw new Error("Project archive state changed; refresh and try again.");
             const directory = project.document_directory || `Projects/${project.key}`;
@@ -932,8 +918,8 @@ class TaskixSyncPlugin extends Plugin {
                 boardPath !== path.posix.join(relative, "Board.md")) {
                 throw new Error("This Board does not match the registered Project folder.");
             }
-            const response = await runCli(settings, ["project", archive ? "archive" : "unarchive", id,
-                "--expect-revision", String(project.revision), "--idempotency-key", randomUUID()], this.children);
+            const response = await this.runService(["project", archive ? "archive" : "unarchive", id,
+                "--expect-revision", String(project.revision), "--idempotency-key", randomUUID()]);
             if (this.stopped) return;
             this.engine?.forget(boardPath);
             await this.engine?.reconcile();
@@ -1055,9 +1041,9 @@ class TaskixSyncPlugin extends Plugin {
         for (const type of ["markdown", "bases"]) {
             for (const leaf of this.app.workspace.getLeavesOfType(type)) leaf.view.containerEl.classList.remove("taskix-board");
         }
-        for (const child of this.children) child.kill();
-        const settings = { ...this.settings, vaultPath: this.app.vault.adapter.getBasePath() };
-        const execute = (args) => runCli(settings, args, this.children);
+        for (const request of this.requests) request.abort();
+        const vaultPath = this.app.vault.adapter.getBasePath();
+        const execute = this.runService;
         const read = async (filePath, note) => {
             const file = this.app.vault.getAbstractFileByPath(filePath);
             if (!(file instanceof TFile)) return null;
@@ -1072,7 +1058,7 @@ class TaskixSyncPlugin extends Plugin {
                 const { result } = await execute(["obsidian", "connection"]);
                 if (result?.protocol_version !== 1) throw new Error("Update taskix to support on-demand Obsidian queries.");
                 if (typeof result?.documents?.root !== "string" ||
-                    realpathSync(result.documents.root) !== realpathSync(settings.vaultPath)) {
+                    realpathSync(result.documents.root) !== realpathSync(vaultPath)) {
                     throw new Error("taskix must be configured for this Obsidian vault.");
                 }
                 return result;
@@ -1086,7 +1072,7 @@ class TaskixSyncPlugin extends Plugin {
             lookup: async (id) => {
                 const { result } = await execute(["obsidian", "show", id]);
                 if (result) {
-                    const relative = path.relative(settings.vaultPath, path.resolve(settings.vaultPath, result.path));
+                    const relative = path.relative(vaultPath, path.resolve(vaultPath, result.path));
                     if (relative === ".." || relative.startsWith("../") || path.isAbsolute(relative)) throw new Error("Note path escapes this vault.");
                 }
                 return result;
@@ -1159,7 +1145,7 @@ class TaskixSyncPlugin extends Plugin {
         for (const type of ["markdown", "bases"]) {
             for (const leaf of this.app.workspace.getLeavesOfType(type)) leaf.view.containerEl.classList.remove("taskix-board");
         }
-        for (const child of this.children || []) child.kill();
+        for (const request of this.requests || []) request.abort();
     }
 }
 
@@ -1171,7 +1157,6 @@ class TaskixSettings extends PluginSettingTab {
     display() {
         this.containerEl.empty();
         for (const [key, name, description] of [
-            ["cliPath", "Taskix executable", "Absolute path to the taskix executable."],
             ["configPath", "Taskix configuration", "Configuration for this vault. Leave blank to use the taskix default."],
         ]) {
             new Setting(this.containerEl).setName(name).setDesc(description).addText((text) => {
@@ -1197,4 +1182,4 @@ class TaskixSettings extends PluginSettingTab {
 module.exports = TaskixSyncPlugin;
 module.exports.SyncEngine = SyncEngine;
 module.exports.commandFor = commandFor;
-module.exports.runCli = runCli;
+module.exports.runService = runService;

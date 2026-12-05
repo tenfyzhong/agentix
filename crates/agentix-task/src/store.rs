@@ -458,6 +458,15 @@ impl Store {
     }
 
     pub async fn reap_expired(&self) -> Result<usize> {
+        let expired = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM task_leases WHERE json_extract(data,'$.lease_expires_at')<=?)",
+        )
+        .bind(self.now())
+        .fetch_one(&self.pool)
+        .await?;
+        if !expired {
+            return Ok(0);
+        }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let expired = crate::scoped::ids(&mut tx, "SELECT id FROM task_leases WHERE json_extract(data,'$.lease_expires_at')<=CAST(? AS INTEGER)", &self.now().to_string()).await?;
         if expired.is_empty() {

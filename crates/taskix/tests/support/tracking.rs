@@ -59,6 +59,7 @@ fn project_check_is_read_only_without_storage_or_vault() {
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_taskix"))
+        .arg("--offline")
         .args(["--json", "--config"])
         .arg(&config)
         .args(["project", "check", "--path"])

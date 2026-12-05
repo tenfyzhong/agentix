@@ -1,34 +1,42 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, delimiter } from "node:path";
-import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+
+import { taskService } from "./support/task-service.mjs";
 
 const hook = fileURLToPath(new URL("../hooks/run.mjs", import.meta.url));
 
 async function fixture(t) {
     const dir = await mkdtemp(join(tmpdir(), "taskix-hook-errors-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
-    const bin = join(dir, "bin");
-    await mkdir(bin);
-    return { dir, bin, log: join(dir, "state", "taskix", "hooks.jsonl") };
+    return { dir, log: join(dir, "state", "taskix", "hooks.jsonl") };
 }
 
-function run(f, input, extra = {}) {
-    return spawnSync(process.execPath, [hook], {
-        input: typeof input === "string" ? input : JSON.stringify(input),
-        encoding: "utf8",
-        env: { ...process.env, PATH: f.bin + delimiter + process.env.PATH,
+async function run(f, input, extra = {}) {
+    const child = spawn(process.execPath, [hook], {
+        env: { ...process.env, TASKIX_CONFIG: join(f.dir, "offline.toml"),
             XDG_STATE_HOME: join(f.dir, "state"), TASKIX_DECISION_ENABLED: "false", ...extra },
+        stdio: ["pipe", "pipe", "pipe"],
     });
+    let stdout = "", stderr = "";
+    child.stdout.on("data", data => stdout += data);
+    child.stderr.on("data", data => stderr += data);
+    child.stdin.end(typeof input === "string" ? input : JSON.stringify(input));
+    const status = await new Promise((resolve, reject) => {
+        child.once("error", reject);
+        child.once("close", resolve);
+    });
+    return { status, stdout, stderr };
 }
 
 test("hook_failure_persists_reason_and_context_without_event_payload", { skip: process.platform === "win32" }, async t => {
     const f = await fixture(t);
-    await writeFile(join(f.bin, "taskix"), '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":false,"error":{"code":"invalid_or_failed","message":"Operation not permitted (os error 1)"}}\'\nexit 1\n', { mode: 0o700 });
-    const result = run(f, { hook_event_name: "PostToolUse", session_id: "test-session", cwd: f.dir, prompt: "private-prompt", tool_input: { secret: "private-input" } });
+    const { config } = await taskService(t, () => { throw new Error("Operation not permitted (os error 1)"); });
+    const result = await run(f, { hook_event_name: "PostToolUse", session_id: "test-session", cwd: f.dir, prompt: "private-prompt", tool_input: { secret: "private-input" } }, { TASKIX_CONFIG: config });
     assert.equal(result.status, 1);
     assert.equal(result.stdout, "");
     assert.match(result.stderr, /Operation not permitted/);
@@ -40,7 +48,6 @@ test("hook_failure_persists_reason_and_context_without_event_payload", { skip: p
     assert.equal(entry.session_id, "test-session");
     assert.equal(entry.cwd, f.dir);
     assert.equal(entry.command, "taskix project check");
-    assert.equal(entry.exit_code, 1);
     assert.match(entry.message, /Operation not permitted/);
     assert.ok(Number.isFinite(Date.parse(entry.timestamp)));
     assert.doesNotMatch(raw, /private-prompt|private-input/);
@@ -52,12 +59,12 @@ test("hook_failure_persists_reason_and_context_without_event_payload", { skip: p
 
 test("hook_invalid_input_is_logged_and_log_failure_preserves_original_error", async t => {
     const f = await fixture(t);
-    const result = run(f, "{");
+    const result = await run(f, "{");
     assert.equal(result.status, 1);
     assert.equal(JSON.parse(await readFile(f.log, "utf8")).event, "unknown");
     const blocked = join(f.dir, "blocked");
     await writeFile(blocked, "file");
-    const failed = run(f, { hook_event_name: "Stop" }, { XDG_STATE_HOME: blocked });
+    const failed = await run(f, { hook_event_name: "Stop" }, { XDG_STATE_HOME: blocked });
     assert.equal(failed.status, 1);
     assert.match(failed.stderr, /Hook requires session_id/);
     assert.match(failed.stderr, /Could not write hook error log/);
@@ -66,40 +73,19 @@ test("hook_invalid_input_is_logged_and_log_failure_preserves_original_error", as
 
 test("successful_hook_does_not_create_error_log", async t => {
     const f = await fixture(t);
-    const result = run(f, { hook_event_name: "PostToolUseFailure", session_id: "test-session", is_interrupt: false });
+    const result = await run(f, { hook_event_name: "PostToolUseFailure", session_id: "test-session", is_interrupt: false });
     assert.equal(result.status, 0);
     assert.equal(result.stderr, "");
     assert.deepEqual(JSON.parse(result.stdout), {});
     await assert.rejects(readFile(f.log), { code: "ENOENT" });
 });
 
-test("missing_taskix_reports_spawn_reason_without_full_arguments", async t => {
+test("missing_taskix_service_reports_connection_failure_without_full_arguments", async t => {
     const f = await fixture(t);
-    const result = run(f, { hook_event_name: "PostToolUse", session_id: "test-session", cwd: f.dir }, { PATH: f.bin });
+    const result = await run(f, { hook_event_name: "PostToolUse", session_id: "test-session", cwd: f.dir });
     assert.equal(result.status, 1);
     const entry = JSON.parse(await readFile(f.log, "utf8"));
     assert.equal(entry.code, "ENOENT");
-    assert.match(entry.message, /taskix project check.*ENOENT/);
-    assert.doesNotMatch(entry.message, /--session|--json/);
-});
-
-test("non_json_cli_failure_preserves_stderr_and_exit_status", { skip: process.platform === "win32" }, async t => {
-    const f = await fixture(t);
-    await writeFile(join(f.bin, "taskix"), '#!/bin/sh\nprintf \'permission denied opening config\\n\' >&2\nexit 7\n', { mode: 0o700 });
-    const result = run(f, { hook_event_name: "PostToolUse", session_id: "test-session", cwd: f.dir });
-    assert.equal(result.status, 1);
-    const entry = JSON.parse(await readFile(f.log, "utf8"));
-    assert.equal(entry.exit_code, 7);
-    assert.match(entry.message, /permission denied opening config/);
-    assert.match(result.stderr, /permission denied opening config/);
-});
-
-test("silent_cli_failure_reports_exit_code_without_argument_dump", { skip: process.platform === "win32" }, async t => {
-    const f = await fixture(t);
-    await writeFile(join(f.bin, "taskix"), "#!/bin/sh\nexit 9\n", { mode: 0o700 });
-    const result = run(f, { hook_event_name: "PostToolUse", session_id: "test-session", cwd: f.dir });
-    const entry = JSON.parse(await readFile(f.log, "utf8"));
-    assert.equal(entry.exit_code, 9);
-    assert.match(entry.message, /exit code 9/);
+    assert.match(entry.message, /taskix project check.*service unavailable/);
     assert.doesNotMatch(entry.message, /--session|--json/);
 });
