@@ -340,16 +340,22 @@ async fn decision_requests_use_the_environment_proxy_for_each_destination_scheme
         std::fs::write(
             &config,
             format!(
-                "schema_version=1\n[storage]\npath={database}\n[documents]\nroot={vault}\ndirectory='Work'\n\
-                 [decisions]\nenabled=true\napi_key='proxy-test'\nurl='{scheme}://decision.invalid/evaluate'\n"
+                "schema_version=1\n[storage]\npath={database}\n[documents]\nroot={vault}\ndirectory='Work'\n"
             ),
         )
         .unwrap();
+        // Set decision defaults in the child environment so Windows bootstrap does not spawn a grandchild.
         let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_taskix"));
         command
             .args(["--config", config.to_str().unwrap(), "serve"])
             .env_clear()
             .env("TASKIX_LOGIN_SHELL", "/nonexistent")
+            .env("TASKIX_DECISION_ENABLED", "true")
+            .env("TASKIX_DECISION_API_KEY", "proxy-test")
+            .env(
+                "TASKIX_DECISION_URL",
+                format!("{scheme}://decision.invalid/evaluate"),
+            )
             .env(variable, format!("http://{proxy_addr}"))
             .kill_on_drop(true);
         // Winsock needs SystemRoot even in an otherwise isolated test process.
@@ -383,5 +389,9 @@ async fn decision_requests_use_the_environment_proxy_for_each_destination_scheme
             assert!(result.is_err());
         }
         server.kill().await.unwrap();
+        assert!(
+            ipc.call(json!({"op":"status"})).await.is_err(),
+            "stopping the spawned process must stop the Taskix service"
+        );
     }
 }
