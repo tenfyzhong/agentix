@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile, cp, access, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildNativePlugins } from '../../../scripts/antigravity-plugin.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -52,6 +52,15 @@ test('native_packages_exclude_foreign_configuration_and_preserve_the_complete_ta
     const full = await readFile(join(skill, 'references/antigravity-workflow.md'), 'utf8');
     const original = await readFile(join(root, 'plugins/taskix-manager/skills/taskix-manager/SKILL.md'), 'utf8');
     assert.equal(full, original.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').replaceAll('(references/', '('));
+});
+
+test('native_taskix_package_loads_its_service_client', async t => {
+    const target = await mkdtemp(join(tmpdir(), 'agy-taskix-service-'));
+    t.after(() => rm(target, { recursive: true, force: true }));
+    await buildNativePlugins(root, target);
+    const clientUrl = pathToFileURL(join(target, 'taskix-manager', 'taskix-cli.mjs'));
+    const { runTaskix } = await import(clientUrl.href);
+    assert.equal(typeof runTaskix, 'function');
 });
 
 test('native_packaging_preserves_workflow_from_a_crlf_checkout', async t => {
