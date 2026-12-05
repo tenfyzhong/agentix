@@ -19,7 +19,7 @@ Snapshots decode Rex VT output with bounded dimensions and pagination, retaining
 
 ## Verification
 
-Unit tests cover endpoint validation, executable discovery, local block filtering, process ancestry, launch arguments, paginated UTF-8 output, wide graphemes, and shared transport behavior. Node tests cover ownership rejection, native paste, draft preservation, and uncertain submission.
+Unit tests cover endpoint validation, executable discovery, local block filtering, process ancestry, login shell name validation, launch arguments, paginated UTF-8 output, wide graphemes, and shared transport behavior. Node tests cover ownership rejection, native paste, draft preservation, and uncertain submission.
 
 Opt-in tests create isolated sessions on an already running local Rex service and clean up only those sessions:
 
@@ -29,4 +29,4 @@ cd plugins/agentix-bridge
 AGENTIX_TEST_REX=1 node --test tests/rex-native.test.mjs
 ```
 
-Native tests exercise single-EOF return to the original shell PID with a quoted Unicode directory, session creation, splitting, snapshots, a deterministic Codex composer with draft confirmation and checkout selection, and a deterministic Claude composer with multiline Unicode paste. They do not contact a model or verify live IM delivery. Local macOS acceptance used Rex CLI `0.0.1793047680-g2db882` (API revision 7) against server `0.0.1792787366-g623b2d`; Linux and real-agent end-to-end acceptance remain separate checks.
+Native tests exercise launch in a Rex-created login shell and single-EOF return to its original PID with a quoted Unicode directory. They also cover session creation, splitting, snapshots, a deterministic Codex composer with draft confirmation and checkout selection, and a deterministic Claude composer with multiline Unicode paste. They do not contact a model or verify live IM delivery. Local macOS acceptance used Rex CLI `0.0.1793047680-g2db882` (API revision 7) against server `0.0.1792787366-g623b2d`; Linux and real-agent end-to-end acceptance remain separate checks.

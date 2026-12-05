@@ -341,13 +341,13 @@ async fn started_upstream_stops_on_owner_drop_and_has_separate_process_group() {
     );
     drop(owner);
     tokio::time::timeout(Duration::from_secs(8), async {
-        while nix::unistd::getpgid(Some(nix::unistd::Pid::from_raw(pid))).is_ok() {
+        // The background reaper unlinks the socket after waiting for the child.
+        while path.exists() || nix::unistd::getpgid(Some(nix::unistd::Pid::from_raw(pid))).is_ok() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("owned upstream must stop and be reaped on owner drop");
-    assert!(!path.exists(), "owned socket must be cleaned up");
+    .expect("owner drop must reap the upstream and unlink its socket");
 }
 
 async fn start_owned_upstream(

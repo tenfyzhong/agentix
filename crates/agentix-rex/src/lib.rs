@@ -655,6 +655,11 @@ fn is_shell(command: &str) -> bool {
     ["bash", "dash", "fish", "ksh", "sh", "zsh"].contains(&command)
 }
 
+fn process_name_matches(expected: &str, actual: &str) -> bool {
+    // macOS ps can report a leading dash for a login shell.
+    expected == actual || (is_shell(expected) && actual.strip_prefix('-') == Some(expected))
+}
+
 struct RexTerminal<'a> {
     driver: &'a RexDriver,
     session: String,
@@ -695,7 +700,7 @@ impl RexTerminal<'_> {
             return Err(error("Original agent does not belong to this Rex block"));
         }
         let command = agentix_multiplexer::verify_foreground(pid).await?;
-        if command != self.expected_command {
+        if !process_name_matches(&self.expected_command, &command) {
             return Err(error("Original Rex process changed"));
         }
         Ok(command)
@@ -869,30 +874,25 @@ mod live_tests {
         let _serial = NATIVE_TEST.lock().await;
         let directory = tempfile::tempdir().unwrap();
         let driver = RexDriver::default();
-        let prepared = PreparedMutation {
-            mutation: agentix_domain::MultiplexerMutation {
-                target: MultiplexerTarget::NewSession {
-                    name: format!("agentix-eof-test-{}", std::process::id()),
-                    cwd: directory.path().to_string_lossy().into_owned(),
-                },
-                launch_agent: false,
-            },
-            cwd: directory.path().into(),
-        };
-        let created = driver.execute(&prepared, None).await.unwrap();
-        let connection = driver.connection().await.unwrap();
-        let pane = driver
-            .panes()
+        let created = driver
+            .call(&[
+                "new".into(),
+                format!("agentix-eof-test-{}", std::process::id()),
+                "-c".into(),
+                directory.path().to_string_lossy().into_owned(),
+                "--json".into(),
+            ])
             .await
-            .unwrap()
-            .into_iter()
-            .find(|p| p.pane_id == created.location.pane_id)
             .unwrap();
+        let connection = driver.connection().await.unwrap();
         let _cleanup = SessionCleanup {
             command: connection.command.clone(),
             endpoint: connection.endpoint.clone(),
-            id: pane.session_id.clone(),
+            id: field(&created, "session_id").unwrap().into(),
         };
+        let block = created["initial_windows"][0]["block_ids"][0]
+            .as_str()
+            .unwrap();
         let shell = tokio::time::timeout(std::time::Duration::from_secs(10), async {
             loop {
                 let pane = driver
@@ -900,7 +900,7 @@ mod live_tests {
                     .await
                     .unwrap()
                     .into_iter()
-                    .find(|p| p.pane_id == created.location.pane_id)
+                    .find(|p| p.pane_id == block)
                     .unwrap();
                 if pane.foreground_pid.is_some()
                     && ["fish", "zsh", "bash", "sh"].contains(&pane.current_command.as_str())
@@ -1181,6 +1181,18 @@ mod pagination_tests {
 #[cfg(test)]
 mod process_tests {
     use super::*;
+
+    #[test]
+    fn process_name_matches_known_login_shells() {
+        assert!(process_name_matches("fish", "fish"));
+        assert!(process_name_matches("fish", "-fish"));
+        assert!(process_name_matches("zsh", "-zsh"));
+        assert!(process_name_matches("codex", "codex"));
+        assert!(!process_name_matches("fish", "-zsh"));
+        assert!(!process_name_matches("fish", "--fish"));
+        assert!(!process_name_matches("codex", "-codex"));
+    }
+
     #[test]
     fn ancestry_mapping_rejects_cycles_and_unrelated_processes() {
         let roots = std::collections::HashMap::from([(100u32, "block:one".to_string())]);
