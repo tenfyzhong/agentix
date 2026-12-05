@@ -19,6 +19,23 @@ fn configured_value(key: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+fn decision_credential(config: &Path, provider_prefix: Option<&str>) -> Result<ApiKey> {
+    let from_environment = |prefix: &str| {
+        configured_value(&format!("{prefix}API_KEY"))
+            .map(|key| ApiKey::Direct(key, "environment"))
+            .or_else(|| configured_value(&format!("{prefix}API_KEY_PASS")).map(ApiKey::Pass))
+    };
+    let credential = taskix_decision_credential(config)?
+        .or_else(|| from_environment("TASKIX_DECISION_"))
+        .or_else(|| provider_prefix.and_then(from_environment))
+        .context("decision credential required")?;
+    match &credential {
+        ApiKey::Direct(key, _) => agentix_secrets::validate_api_key(key)?,
+        ApiKey::Pass(entry) => agentix_secrets::validate_entry(entry)?,
+    }
+    Ok(credential)
+}
+
 fn decision_http_client(endpoint: &reqwest::Url) -> Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
@@ -145,23 +162,7 @@ impl Decisions {
                 && endpoint.password().is_none(),
             "invalid decision URL"
         );
-        let credential = |prefix: &str| {
-            get(&format!("{prefix}API_KEY"))
-                .map(|key| ApiKey::Direct(key, "environment"))
-                .or_else(|| get(&format!("{prefix}API_KEY_PASS")).map(ApiKey::Pass))
-        };
-        let credential = taskix_decision_credential(config)?
-            .or_else(|| credential("TASKIX_DECISION_"))
-            .or_else(|| {
-                defaults
-                    .and_then(|(_, _, prefix)| prefix)
-                    .and_then(credential)
-            })
-            .context("decision credential required")?;
-        match &credential {
-            ApiKey::Direct(key, _) => agentix_secrets::validate_api_key(key)?,
-            ApiKey::Pass(entry) => agentix_secrets::validate_entry(entry)?,
-        }
+        let credential = decision_credential(config, defaults.and_then(|(_, _, prefix)| prefix))?;
         let client = decision_http_client(&endpoint)?;
         Ok(Some(Self {
             provider,

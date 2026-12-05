@@ -127,8 +127,17 @@ async fn start(command: &mut tokio::process::Command, client: &IpcClient) -> tok
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
+struct DecisionFixture {
+    directory: tempfile::TempDir,
+    config: std::path::PathBuf,
+    calls: std::path::PathBuf,
+    client: IpcClient,
+    server: tokio::process::Child,
+    upstream: tokio::task::JoinHandle<()>,
+}
+
+#[cfg(unix)]
+async fn start_decision_fixture() -> DecisionFixture {
     use std::os::unix::fs::PermissionsExt;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
@@ -141,9 +150,11 @@ async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
     let vault = dir.path().join("vault");
     std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
     agentix_task::Store::open(&database).await.unwrap();
+    let database = toml::Value::try_from(database).unwrap();
+    let vault = toml::Value::try_from(vault).unwrap();
     std::fs::write(
         &config,
-        format!("schema_version=1\n[storage]\npath={database:?}\n[documents]\nroot={vault:?}\ndirectory='Work'\n"),
+        format!("schema_version=1\n[storage]\npath={database}\n[documents]\nroot={vault}\ndirectory='Work'\n"),
     ).unwrap();
     let pass = dir.path().join("pass");
     std::fs::write(&pass, "#!/bin/sh\nprintf 'call\\n' >> \"$TASKIX_TEST_PASS_CALLS\"\n/bin/sleep 0.15\nprintf 'test-key\\n'\n").unwrap();
@@ -154,8 +165,9 @@ async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
     let calls = dir.path().join("calls");
     let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let provider_url = format!("http://{}/evaluate", provider.local_addr().unwrap());
+    let login_shell = toml::Value::try_from(login_shell).unwrap();
     let previous = std::fs::read_to_string(&config).unwrap();
-    std::fs::write(&config, format!("{previous}\n[workflow]\nlanguage='zh-CN'\n[memory]\nenabled=false\n[antigravity]\ndata_dir='~/antigravity-fixture'\n[shell]\nlogin={login_shell:?}\n[decisions]\nenabled=true\nurl={provider_url:?}\napi_key_pass='taskix/decisions'\nmin_confidence=0.8\nmetrics_enabled=true\n[proxy]\nhttp='http://127.0.0.1:1'\nno_proxy='127.0.0.1'\n")).unwrap();
+    std::fs::write(&config, format!("{previous}\n[workflow]\nlanguage='zh-CN'\n[memory]\nenabled=false\n[antigravity]\ndata_dir='~/antigravity-fixture'\n[shell]\nlogin={login_shell}\n[decisions]\nenabled=true\nurl={provider_url:?}\napi_key_pass='taskix/decisions'\nmin_confidence=0.8\nmetrics_enabled=true\n[proxy]\nhttp='http://127.0.0.1:1'\nno_proxy='127.0.0.1'\n")).unwrap();
     let upstream = tokio::spawn(async move {
         for expected in [
             "test-key",
@@ -190,7 +202,28 @@ async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
         .env("TASKIX_TEST_INDIRECT_PASS", "taskix/decisions")
         .kill_on_drop(true);
     let client = IpcClient::new(&config, ServiceConfig::default()).unwrap();
-    let mut server = start(&mut command, &client).await;
+    let server = start(&mut command, &client).await;
+    DecisionFixture {
+        directory: dir,
+        config,
+        calls,
+        client,
+        server,
+        upstream,
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
+    let DecisionFixture {
+        directory: dir,
+        config,
+        calls,
+        client,
+        mut server,
+        upstream,
+    } = start_decision_fixture().await;
     let settings = client.call(json!({"op":"host_settings"})).await.unwrap();
     assert_eq!(settings["task_language"], "zh-CN");
     assert_eq!(settings["memory_enabled"], false);
