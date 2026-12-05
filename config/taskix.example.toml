@@ -11,18 +11,26 @@ directory = "Agent Tasks"
 archive_directory = "Archived Projects"
 
 ## Optional settings shared by taskix serve and its host plugins.
-# [environment.runtime]
+[environment.runtime]
 # language = "zh-CN"
-# memory_enabled = false
+## Set to true after configuring a Memory provider below.
+# memory_enabled = true
 # login_shell = "/opt/homebrew/bin/fish"
+## Identity directory shared by Antigravity hooks and MCP.
+## Use an absolute path or ~/ shorthand. The path below is the default.
 # antigravity_data_dir = "~/.local/share/taskix/antigravity"
-#
-# [environment.runtime.decisions]
-# enabled = true
+
+[environment.runtime.decisions]
+## Choose a provider and credential before enabling Decisions.
+enabled = false
 # provider = "openai"
-## Choose api_key for a direct key or api_key_pass for a pass entry.
-# api_key = "your-decision-key"
+## Uncomment one credential field. Keep this file private if it contains a key.
+# api_key = "<decision-api-key>"
 # api_key_pass = "taskix/decisions"
+## Built-in providers supply protocol, URL, and model defaults.
+# protocol = "openai_decisions"
+# url = "https://api.openai.com/v1/decisions"
+# model = "gpt-6-luna"
 # min_confidence = 0.65
 # metrics_enabled = false
 #
@@ -47,7 +55,7 @@ max_files = 7
 ## Set memory_enabled = true under [environment.runtime] to enable Memory.
 ## Run `taskix serve` separately. See https://github.com/tenfyzhong/agentix/wiki/Taskix-Memory.
 ## On macOS/Linux, serve loads exported variables from your account login shell.
-## Set TASKIX_LOGIN_SHELL to an absolute path to override it; Windows inherits
+## Set [environment.runtime].login_shell to an absolute path to override it. Windows inherits
 ## the launcher's environment. Restart the service after environment changes.
 [memory.storage]
 ## Defaults to memory.sqlite3 beside storage.path; never use the task database.
@@ -58,7 +66,7 @@ path = "~/.local/share/taskix/memory.sqlite3"
 protocol = "openai_responses"
 base_url = "https://api.openai.com/v1"
 ## Choose one of api_key, api_key_env, or api_key_pass.
-# api_key = "your-memory-key"
+# api_key = "<openai-api-key>"
 ## api_key_env also accepts OPENAI_API_KEY_PASS when OPENAI_API_KEY is unset.
 # api_key_env = "OPENAI_API_KEY"
 ## Configure GPG/pinentry for the service user BEFORE enabling pass. On macOS add
@@ -72,12 +80,18 @@ max_in_flight = 8
 # [memory.providers.anthropic]
 # protocol = "anthropic"
 # base_url = "https://api.anthropic.com/v1"
+## Uncomment one credential field for this provider.
+# api_key = "<anthropic-api-key>"
+# api_key_pass = "taskix/anthropic"
 # api_key_env = "ANTHROPIC_API_KEY"
 
 ## Native Gemini Developer API (Agent and embeddings).
 # [memory.providers.google]
 # protocol = "google"
 # base_url = "https://generativelanguage.googleapis.com/v1beta"
+## Uncomment one credential field for this provider.
+# api_key = "<gemini-api-key>"
+# api_key_pass = "taskix/gemini"
 # api_key_env = "GEMINI_API_KEY"
 
 ## Ollama (embeddings only).
