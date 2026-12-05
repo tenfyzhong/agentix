@@ -167,7 +167,7 @@ async fn start_decision_fixture() -> DecisionFixture {
     let provider_url = format!("http://{}/evaluate", provider.local_addr().unwrap());
     let login_shell = toml::Value::try_from(login_shell).unwrap();
     let previous = std::fs::read_to_string(&config).unwrap();
-    std::fs::write(&config, format!("language='zh-CN'\n{previous}\n[memory]\nenabled=false\n[antigravity]\ndata_dir='~/antigravity-fixture'\n[shell]\nlogin={login_shell}\n[decisions]\nenabled=true\nurl={provider_url:?}\napi_key_pass='taskix/decisions'\nmin_confidence=0.8\nmetrics_enabled=true\n[proxy]\nhttp='http://127.0.0.1:1'\nno_proxy='127.0.0.1'\n")).unwrap();
+    std::fs::write(&config, format!("language='zh-CN'\n{previous}\n[memory]\nenabled=false\n[antigravity]\ndata_dir='~/antigravity-fixture'\n[shell]\nlogin={login_shell}\n[decisions]\nenabled=true\nurl={provider_url:?}\napi_key_pass='taskix/decisions'\nmin_confidence=0.8\nmetrics_enabled=true\n")).unwrap();
     let upstream = tokio::spawn(async move {
         for expected in [
             "test-key",
@@ -196,6 +196,8 @@ async fn start_decision_fixture() -> DecisionFixture {
         .env_clear()
         .env("HOME", dir.path())
         .env("PATH", dir.path())
+        .env("http_proxy", "http://127.0.0.1:1")
+        .env("NO_PROXY", "127.0.0.1")
         .env("TASKIX_TEST_PASS_CALLS", &calls)
         .env("TASKIX_TEST_KEY", "toml-env-fixture")
         .env("TASKIX_TEST_KEY_PASS", "unused/pass")
@@ -305,7 +307,7 @@ async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
 }
 
 #[tokio::test]
-async fn decision_requests_use_the_configured_proxy_for_each_destination_scheme() {
+async fn decision_requests_use_the_environment_proxy_for_each_destination_scheme() {
     use tokio::{
         io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
         net::TcpListener,
@@ -323,16 +325,23 @@ async fn decision_requests_use_the_configured_proxy_for_each_destination_scheme(
     let proxy_addr = proxy.local_addr().unwrap();
     let ipc = IpcClient::new(&config, ServiceConfig::default()).unwrap();
 
-    for (scheme, expected) in [
-        ("http", "POST http://decision.invalid/evaluate HTTP/1.1\r\n"),
-        ("https", "CONNECT decision.invalid:443 HTTP/1.1\r\n"),
+    for (scheme, variable, expected) in [
+        (
+            "http",
+            "HTTP_PROXY",
+            "POST http://decision.invalid/evaluate HTTP/1.1\r\n",
+        ),
+        (
+            "https",
+            "https_proxy",
+            "CONNECT decision.invalid:443 HTTP/1.1\r\n",
+        ),
     ] {
         std::fs::write(
             &config,
             format!(
                 "schema_version=1\n[storage]\npath={database}\n[documents]\nroot={vault}\ndirectory='Work'\n\
-                 [decisions]\nenabled=true\napi_key='proxy-test'\nurl='{scheme}://decision.invalid/evaluate'\n\
-                 [proxy]\n{scheme}='http://{proxy_addr}'\n"
+                 [decisions]\nenabled=true\napi_key='proxy-test'\nurl='{scheme}://decision.invalid/evaluate'\n"
             ),
         )
         .unwrap();
@@ -341,6 +350,7 @@ async fn decision_requests_use_the_configured_proxy_for_each_destination_scheme(
             .args(["--config", config.to_str().unwrap(), "serve"])
             .env_clear()
             .env("TASKIX_LOGIN_SHELL", "/nonexistent")
+            .env(variable, format!("http://{proxy_addr}"))
             .kill_on_drop(true);
         let mut server = start(&mut command, &ipc).await;
         let request = ipc.call(json!({

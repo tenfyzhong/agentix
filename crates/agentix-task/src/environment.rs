@@ -198,7 +198,6 @@ struct TaskixSettings {
     shell: Option<ShellSettings>,
     antigravity: Option<AntigravitySettings>,
     decisions: Option<DecisionDefaults>,
-    proxy: Option<ProxyDefaults>,
     memory: Option<MemorySettings>,
 }
 
@@ -228,14 +227,6 @@ struct DecisionDefaults {
     min_confidence: Option<f64>,
     metrics_enabled: Option<bool>,
     metrics_database: Option<String>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct ProxyDefaults {
-    http: Option<String>,
-    https: Option<String>,
-    no_proxy: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -272,7 +263,6 @@ fn taskix_settings_defaults(config: &Path) -> Result<BTreeMap<String, String>> {
         || settings.shell.is_some()
         || settings.antigravity.is_some()
         || settings.decisions.is_some()
-        || settings.proxy.is_some()
         || settings
             .memory
             .is_some_and(|section| section.enabled.is_some());
@@ -284,7 +274,6 @@ fn taskix_settings_defaults(config: &Path) -> Result<BTreeMap<String, String>> {
         );
     }
     let decision = settings.decisions.unwrap_or_default();
-    let proxy = settings.proxy.unwrap_or_default();
     let values = [
         ("TASKIX_TOML_SETTINGS", has_settings.then(|| "1".into())),
         ("TASKIX_LANG", settings.language),
@@ -310,9 +299,6 @@ fn taskix_settings_defaults(config: &Path) -> Result<BTreeMap<String, String>> {
             decision.metrics_enabled.map(|v| v.to_string()),
         ),
         ("TASKIX_DECISION_METRICS_DB", decision.metrics_database),
-        ("http_proxy", proxy.http),
-        ("https_proxy", proxy.https),
-        ("no_proxy", proxy.no_proxy),
     ];
     file_defaults(
         values

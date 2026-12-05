@@ -109,11 +109,10 @@ question. Oversized requests, errors and uncertainty hand decisions back to the
 main Agent. All lifecycle mutations require Taskix revision, lease and state
 guards.
 
-`taskix serve` sends Decision requests through the proxy for the provider URL's
-scheme. Set `proxy.http` or `proxy.https` in `config.toml` and use `proxy.no_proxy`
-to bypass matching destinations. The service also reads `http_proxy`,
-`https_proxy` and `no_proxy`, with uppercase variants, from its environment.
-Restart `taskix serve` after changing these startup settings.
+`taskix serve` uses `http_proxy` or `HTTP_PROXY` for HTTP provider URLs, and
+`https_proxy` or `HTTPS_PROXY` for HTTPS provider URLs. `NO_PROXY` or `no_proxy`
+lets matching destinations connect directly. Set these variables in the service
+environment and restart `taskix serve` after changes.
 
 The adapters handle choice questions. See the upstream
 [OpenAI Decisions API](https://developers.openai.com/api/docs/guides/decisions)

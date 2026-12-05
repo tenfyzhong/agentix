@@ -26,17 +26,11 @@ enabled = true
 provider = "openai"
 api_key_pass = "taskix/decisions"
 metrics_enabled = true
-
-[proxy]
-https = "http://127.0.0.1:7890"
-no_proxy = "127.0.0.1,localhost"
 ```
 
 The `[decisions]` table also accepts `protocol`, `url`, `model`, `min_confidence`
-and `metrics_database`. `[proxy]` supplies defaults for outgoing Decision and Memory HTTP
-requests. Use `http` and `https` for the corresponding destination schemes and
-`no_proxy` to bypass the proxy for matching destinations. Antigravity hooks and their MCP server use
-the same identity directory from the service. The path accepts an absolute
+and `metrics_database`. Antigravity hooks and their MCP server use the same
+identity directory from the service. The path accepts an absolute
 location or `~/`. The service sends host preferences over local IPC without
 credentials or proxy URLs.
 
@@ -45,7 +39,8 @@ which takes priority over the corresponding Taskix TOML settings and then
 the env file. An inherited empty value still overrides file defaults.
 Restart `taskix serve` after changing startup settings. Remove the old env file
 once the new service and plugins are working and all its required settings
-have been migrated. Settings used to select the config file, such as
+have been migrated. Keep any proxy variables required by the service when
+moving settings out of the env file. Settings used to select the config file, such as
 `TASKIX_CONFIG`, still come from the launch environment.
 
 CLIs load defaults at startup before runtime configuration. On Unix they use
@@ -65,6 +60,14 @@ Use `--config PATH` to select a CLI TOML file and its adjacent env file. Taskix
 also honors inherited `TASKIX_CONFIG`. Standalone plugins honor inherited
 `TASKIX_CONFIG` or `AGENTIX_CONFIG` to locate their corresponding files.
 Set these selectors outside the env file; discovery happens before it is read.
+
+## Outbound proxies
+
+Agentix and Taskix use the same environment variables for outgoing HTTP requests.
+Set `http_proxy` or `HTTP_PROXY` for HTTP destinations and `https_proxy` or
+`HTTPS_PROXY` for HTTPS destinations. Use `NO_PROXY` or `no_proxy` for destinations
+that should connect directly. Export the variables where the service starts and
+restart it after changes. See [outbound proxy examples](https://github.com/tenfyzhong/agentix/wiki/Configuration-and-Operations#outbound-proxies-from-the-environment).
 
 ## Taskix credentials
 
