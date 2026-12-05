@@ -313,18 +313,6 @@ async fn decision_requests_use_the_environment_proxy_for_each_destination_scheme
         net::TcpListener,
     };
 
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("config.toml");
-    let database = dir.path().join("tasks.db");
-    let vault = dir.path().join("vault");
-    std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
-    agentix_task::Store::open(&database).await.unwrap();
-    let database = toml::Value::try_from(database).unwrap();
-    let vault = toml::Value::try_from(vault).unwrap();
-    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let proxy_addr = proxy.local_addr().unwrap();
-    let ipc = IpcClient::new(&config, ServiceConfig::default()).unwrap();
-
     for (scheme, variable, expected) in [
         (
             "http",
@@ -337,6 +325,18 @@ async fn decision_requests_use_the_environment_proxy_for_each_destination_scheme
             "CONNECT decision.invalid:443 HTTP/1.1\r\n",
         ),
     ] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        let database = dir.path().join("tasks.db");
+        let vault = dir.path().join("vault");
+        std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        agentix_task::Store::open(&database).await.unwrap();
+        let database = toml::Value::try_from(database).unwrap();
+        let vault = toml::Value::try_from(vault).unwrap();
+        let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_addr = proxy.local_addr().unwrap();
+        let ipc = IpcClient::new(&config, ServiceConfig::default()).unwrap();
+
         std::fs::write(
             &config,
             format!(
