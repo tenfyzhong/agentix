@@ -112,15 +112,15 @@ Without working pinentry, remove `_PASS` and set the actual API key instead.
 Set a pass entry in Taskix `config.toml`:
 
 ```toml
-[environment.runtime.decisions]
+[decisions]
 api_key_pass = "taskix/decision"
 ```
 
-Set `api_key` in the same table for a direct key. Choose one credential field.
-Protect any configuration file containing a direct key so only the service
-user can read it.
+Choose one credential field. The same table accepts `api_key` for a direct key
+or `api_key_env` to name an environment variable, with the same `_PASS` fallback
+as Memory. Keep files containing direct keys private to the service user.
 
-When both fields are omitted, the env file or inherited environment can supply
+When all three fields are omitted, the env file or inherited environment can supply
 the reference:
 
 ```dotenv
@@ -137,11 +137,11 @@ precedence. A selected pass failure stops credential resolution.
 
 - Invoke `pass show -- ENTRY` without a shell; use only the first line.
 - Entries are literal relative store paths, not shell expressions.
-- Limit decryption to 120 seconds and output to 64 KiB.
+- Limit decryption to 120 seconds for Memory and 2 seconds for Decisions, and output to 64 KiB.
 - Reject missing commands, failed/cancelled decryption, invalid/empty output,
   oversized output and timeout without exposing output or child stderr.
-- Cache successful keys per process. Restart services/plugin hosts after rotating
-  a stored key; config reload may reuse the cached key.
+- Cache successful keys in the service. Reload Decisions to refresh its pass
+  key. Restart the service after rotating a Memory key.
 - Keep decrypted keys in memory, without writing them to files, global or child
   environments, or shell exports. Only credential consumers receive them.
 - `taskix doctor` does not decrypt. Pass availability is `null` with a deferred

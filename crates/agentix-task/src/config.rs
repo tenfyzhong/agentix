@@ -83,8 +83,10 @@ impl Config {
             table.remove("logging");
             // Application metrics belong to the resident service.
             table.remove("metrics");
-            // Environment settings are owned by the Taskix process bootstrap.
-            table.remove("environment");
+            // These settings are owned by the Taskix process bootstrap.
+            for section in ["workflow", "shell", "antigravity", "decisions", "proxy"] {
+                table.remove(section);
+            }
         }
         // Older releases stored a template locale and output format here.
         // Tolerate obsolete keys without exposing them; all output is Obsidian.

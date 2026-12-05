@@ -16,13 +16,13 @@ async fn serves_task_transactions_and_resumes_projections_with_memory_disabled()
     agentix_task::Store::open(&database).await.unwrap();
     std::fs::write(
         &config,
-        format!("schema_version=1\n[storage]\npath={database:?}\n[documents]\nroot={vault:?}\ndirectory='Work'\n"),
+        format!("schema_version=1\n[storage]\npath={database:?}\n[documents]\nroot={vault:?}\ndirectory='Work'\n[memory]\nenabled=false\n"),
     )
     .unwrap();
     let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_taskix"));
     command
         .args(["--config", config.to_str().unwrap(), "serve"])
-        .env("TASKIX_MEMORY_ENABLED", "false")
+        .env_remove("TASKIX_MEMORY_ENABLED")
         .env("TASKIX_DECISION_ENABLED", "false")
         .env("TASKIX_LOGIN_SHELL", "/nonexistent")
         .kill_on_drop(true);
@@ -85,6 +85,8 @@ async fn serves_task_transactions_and_resumes_projections_with_memory_disabled()
     let status: Value = client.call(json!({"op":"status"})).await.unwrap();
     assert_eq!(status["tasks"]["online"], true);
     assert_eq!(status["memory"]["enabled"], false);
+    let settings = client.call(json!({"op":"host_settings"})).await.unwrap();
+    assert_eq!(settings["memory_enabled"], false);
     server.kill().await.unwrap();
     output_lock.unlock().unwrap();
     let mut server = start(&mut command, &client).await;
@@ -97,6 +99,11 @@ async fn serves_task_transactions_and_resumes_projections_with_memory_disabled()
     .unwrap();
     let reloaded = client.call(json!({"op":"reload"})).await.unwrap();
     assert_eq!(reloaded["reloaded"], true);
+    let updated = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace("enabled=false", "enabled=true");
+    std::fs::write(&config, updated).unwrap();
+    assert!(client.call(json!({"op":"reload"})).await.is_err());
     server.kill().await.unwrap();
 }
 
@@ -148,9 +155,16 @@ async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
     let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let provider_url = format!("http://{}/evaluate", provider.local_addr().unwrap());
     let previous = std::fs::read_to_string(&config).unwrap();
-    std::fs::write(&config, format!("{previous}\n[environment.runtime]\nlanguage='zh-CN'\nmemory_enabled=false\nantigravity_data_dir='~/antigravity-fixture'\nlogin_shell={login_shell:?}\n[environment.runtime.decisions]\nenabled=true\nurl={provider_url:?}\napi_key_pass='taskix/decisions'\nmin_confidence=0.8\nmetrics_enabled=true\n[environment.runtime.proxy]\nhttp='http://127.0.0.1:1'\nno_proxy='127.0.0.1'\n")).unwrap();
+    std::fs::write(&config, format!("{previous}\n[workflow]\nlanguage='zh-CN'\n[memory]\nenabled=false\n[antigravity]\ndata_dir='~/antigravity-fixture'\n[shell]\nlogin={login_shell:?}\n[decisions]\nenabled=true\nurl={provider_url:?}\napi_key_pass='taskix/decisions'\nmin_confidence=0.8\nmetrics_enabled=true\n[proxy]\nhttp='http://127.0.0.1:1'\nno_proxy='127.0.0.1'\n")).unwrap();
     let upstream = tokio::spawn(async move {
-        for expected in ["test-key", "test-key", "test-key", "toml-decision-fixture"] {
+        for expected in [
+            "test-key",
+            "test-key",
+            "test-key",
+            "toml-decision-fixture",
+            "toml-env-fixture",
+            "test-key",
+        ] {
             let (mut connection, _) = provider.accept().await.unwrap();
             let mut request = Vec::new();
             let mut buffer = [0; 1024];
@@ -171,6 +185,9 @@ async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
         .env("HOME", dir.path())
         .env("PATH", dir.path())
         .env("TASKIX_TEST_PASS_CALLS", &calls)
+        .env("TASKIX_TEST_KEY", "toml-env-fixture")
+        .env("TASKIX_TEST_KEY_PASS", "unused/pass")
+        .env("TASKIX_TEST_INDIRECT_PASS", "taskix/decisions")
         .kill_on_drop(true);
     let client = IpcClient::new(&config, ServiceConfig::default()).unwrap();
     let mut server = start(&mut command, &client).await;
@@ -204,17 +221,52 @@ async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
         "api_key_pass='taskix/decisions'",
         "api_key='toml-decision-fixture'",
     );
-    std::fs::write(&config, direct).unwrap();
+    std::fs::write(&config, &direct).unwrap();
     assert_eq!(
         client.call(json!({"op":"reload"})).await.unwrap()["reloaded"],
         true
     );
-    assert_eq!(client.call(request).await.unwrap()["ok"], true);
+    assert_eq!(client.call(request.clone()).await.unwrap()["ok"], true);
     assert_eq!(std::fs::read_to_string(&calls).unwrap(), "call\ncall\n");
     for op in ["status", "host_settings"] {
         let response = client.call(json!({"op":op})).await.unwrap();
         assert!(!response.to_string().contains("toml-decision-fixture"));
     }
+    for (name, source) in [
+        ("TASKIX_TEST_KEY", "environment"),
+        ("TASKIX_TEST_INDIRECT", "pass"),
+    ] {
+        let contents = direct.replace(
+            "api_key='toml-decision-fixture'",
+            &format!("api_key_env='{name}'"),
+        );
+        std::fs::write(&config, &contents).unwrap();
+        assert_eq!(
+            client.call(json!({"op":"reload"})).await.unwrap()["reloaded"],
+            true
+        );
+        let status = client.call(json!({"op":"status"})).await.unwrap();
+        assert_eq!(status["decisions"]["credential_source"], source);
+        assert_eq!(client.call(request.clone()).await.unwrap()["ok"], true);
+        assert!(!status.to_string().contains(name));
+    }
+    assert_eq!(
+        std::fs::read_to_string(&calls).unwrap(),
+        "call\ncall\ncall\n"
+    );
+    std::fs::write(
+        &config,
+        direct.replace(
+            "api_key='toml-decision-fixture'",
+            "api_key='toml-decision-fixture'\napi_key_env='TASKIX_TEST_KEY'",
+        ),
+    )
+    .unwrap();
+    assert!(client.call(json!({"op":"reload"})).await.is_err());
+    assert_eq!(
+        client.call(json!({"op":"status"})).await.unwrap()["decisions"]["credential_source"],
+        "pass"
+    );
     upstream.await.unwrap();
     server.kill().await.unwrap();
 }

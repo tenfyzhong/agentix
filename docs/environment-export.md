@@ -10,25 +10,31 @@ Start with [`config/taskix.example.toml`](../config/taskix.example.toml) for a n
 installation. Upgrade Taskix and Taskix Manager before moving existing settings.
 
 ```toml
-[environment.runtime]
+[workflow]
 language = "zh-CN"
-memory_enabled = false
-antigravity_data_dir = "~/.local/share/taskix/antigravity"
 
-[environment.runtime.decisions]
+[shell]
+login = "/opt/homebrew/bin/fish"
+
+[antigravity]
+data_dir = "~/.local/share/taskix/antigravity"
+
+[memory]
+enabled = false
+
+[decisions]
 enabled = true
 provider = "openai"
 api_key_pass = "taskix/decisions"
 metrics_enabled = true
 
-[environment.runtime.proxy]
+[proxy]
 https = "http://127.0.0.1:7890"
 no_proxy = "127.0.0.1,localhost"
 ```
 
-Also available are `environment.runtime.login_shell`, `environment.runtime.decisions.protocol`,
-`url`, `model`, `min_confidence`, `metrics_database`, and
-`environment.runtime.proxy.http`. Antigravity hooks and their MCP server use
+The `[decisions]` table also accepts `protocol`, `url`, `model`, `min_confidence`
+and `metrics_database`. Use `proxy.http` for HTTP connections. Antigravity hooks and their MCP server use
 the same identity directory from the service. The path accepts an absolute
 location or `~/`. The service sends host preferences over local IPC without
 credentials or proxy URLs.
@@ -36,7 +42,7 @@ credentials or proxy URLs.
 Explicit command options take priority over inherited process environment,
 which takes priority over the corresponding Taskix TOML settings and then
 the env file. An inherited empty value still overrides file defaults.
-Restart `taskix serve` after changing `[environment.runtime]`. Remove the old env file
+Restart `taskix serve` after changing startup settings. Remove the old env file
 once the new service and plugins are working and all its required settings
 have been migrated. Settings used to select the config file, such as
 `TASKIX_CONFIG`, still come from the launch environment.
@@ -61,17 +67,22 @@ Set these selectors outside the env file; discovery happens before it is read.
 
 ## Taskix credentials
 
-Set `api_key` under `[environment.runtime.decisions]` for Decisions or under
-`[memory.providers.<name>]` for the selected Memory provider. Use
-`api_key_pass` in the same table for a pass entry. For Memory, an alternative is
-`api_key_env`, which names a variable such as `OPENAI_API_KEY`.
-Choose one credential field per table. Decisions uses environment credentials
-only when its TOML table leaves both credential fields unset.
+Choose one field in `[decisions]` or in each `[memory.providers.<name>]` table.
+
+| Field | Value |
+| --- | --- |
+| `api_key` | The API key itself. |
+| `api_key_env` | The name of an environment variable, such as `OPENAI_API_KEY`. |
+| `api_key_pass` | A relative pass entry, such as `taskix/openai`. |
+
+If the variable named by `api_key_env` is unset, Taskix checks the corresponding
+`_PASS` variable for a pass entry. A present but invalid value fails validation.
+Decisions can use provider environment defaults when all three fields are omitted.
 
 Keep a `config.toml` containing direct keys private to the service user.
 On Unix, use permissions `0600`. Rotate a direct key by updating the file and
 running `taskix reload`. Restart `taskix serve` after changing
-`antigravity_data_dir`.
+`antigravity.data_dir`.
 
 ## Dotenv format
 

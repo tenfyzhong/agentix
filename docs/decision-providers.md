@@ -7,7 +7,7 @@ Provider identity, protocol and model are independent: Typesafe is a provider,
 
 ## Configuration
 
-Set `[environment.runtime.decisions]` in `config.toml` and restart `taskix serve`.
+Set `[decisions]` in `config.toml` and restart `taskix serve`.
 Matching host plugins query the service for the protocol, provider, model and
 confidence threshold. See [Local environment files](environment-export.md)
 for a TOML example and upgrade steps. The environment variables below also
@@ -25,9 +25,10 @@ support deployments that use `taskix.env` or inherited defaults.
 | `TASKIX_DECISION_METRICS_ENABLED` | Opt-in persistence of decision observations; default off. Does not enable decisions or the HTTP metrics endpoint. |
 | `TASKIX_DECISION_METRICS_DB` | Independent metrics SQLite path shared by writers and reports. |
 
-Set `api_key` or `api_key_pass` in `[environment.runtime.decisions]`. When
-both fields are unset, Taskix can use the credential environment variables
-above. Keep configuration files that contain direct keys private.
+Choose one of `api_key`, `api_key_env`, or `api_key_pass` in `[decisions]`.
+`api_key_env` names a variable. If it is unset, Taskix checks the corresponding
+`_PASS` variable for a pass entry. When all three fields are unset, Taskix can
+use the credential environment variables above. Keep files with direct keys private.
 
 Third parties must supply protocol, endpoint, key and model explicitly. An
 explicit protocol overrides a built-in default; mismatched provider/protocol

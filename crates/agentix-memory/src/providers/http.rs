@@ -45,30 +45,15 @@ impl HttpProvider {
             (1..=64).contains(&config.max_in_flight),
             "invalid: provider concurrency"
         );
-        config.validate_credentials()?;
-        let key = if let Some(key) = config.api_key {
-            Some(key)
-        } else if let Some(entry) = &config.api_key_pass {
-            Some(super::pass::key(entry)?)
-        } else if let Some(name) = config.api_key_env {
-            let key = match std::env::var(&name) {
-                Ok(value) => value,
-                Err(std::env::VarError::NotPresent) => {
-                    let entry = std::env::var(format!("{name}_PASS")).with_context(|| {
-                        format!("provider key environment variable {name} is unavailable")
-                    })?;
-                    super::pass::key(&entry)?
-                }
-                Err(_) => anyhow::bail!("provider key environment variable is invalid"),
-            };
-            ensure!(
-                !key.trim().is_empty(),
-                "provider key environment variable is empty"
-            );
-            Some(key)
-        } else {
-            None
-        };
+        let key = config
+            .credential_source()?
+            .map(agentix_secrets::ApiKeySource::resolve)
+            .transpose()?
+            .map(|key| match key {
+                agentix_secrets::ApiKey::Direct(key, _) => Ok(key),
+                agentix_secrets::ApiKey::Pass(entry) => agentix_secrets::key(&entry),
+            })
+            .transpose()?;
         let authorization = key
             .map(|key| -> Result<_> {
                 let value = match config.protocol {
@@ -80,11 +65,13 @@ impl HttpProvider {
                 Ok(header)
             })
             .transpose()?;
+        let mut base_url = config.base_url;
+        base_url.truncate(base_url.trim_end_matches('/').len());
         Ok(Self {
             client: reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .build()?,
-            base_url: config.base_url.trim_end_matches('/').into(),
+            base_url,
             authorization,
             protocol: config.protocol,
             limits,

@@ -93,13 +93,14 @@ fn source_storage_configuration_is_independent_of_documents_and_models() {
 }
 
 #[test]
-fn environment_export_table_does_not_change_board_loading() {
+fn service_settings_do_not_change_board_loading() {
     let dir = TempDir::new().unwrap();
     std::fs::create_dir(dir.path().join(".obsidian")).unwrap();
     let path = config_file(&dir, "");
     let mut contents = std::fs::read_to_string(&path).unwrap();
-    contents.push_str("\n[environment]\nTASKIX_ENV_TEST='literal'\nENABLED=true\n");
+    contents.push_str(
+        "\n[workflow]\nlanguage='zh-CN'\n[shell]\nlogin='/bin/sh'\n[antigravity]\ndata_dir='/antigravity'\n[proxy]\nhttp='http://proxy:8080'\n[decisions]\nenabled=true\napi_key_env='SERVICE_TEST_KEY'\n[memory]\nenabled=true\n",
+    );
     std::fs::write(&path, contents).unwrap();
     assert!(Config::load(&path).is_ok());
-    assert!(std::env::var_os("TASKIX_ENV_TEST").is_none());
 }

@@ -192,14 +192,32 @@ pub fn load(path: &Path) -> Result<BTreeMap<String, String>> {
 }
 
 #[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct Runtime {
+#[serde(default)]
+struct TaskixSettings {
+    workflow: Option<WorkflowSettings>,
+    shell: Option<ShellSettings>,
+    antigravity: Option<AntigravitySettings>,
+    decisions: Option<DecisionDefaults>,
+    proxy: Option<ProxyDefaults>,
+    memory: Option<MemorySettings>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkflowSettings {
     language: Option<String>,
-    login_shell: Option<String>,
-    antigravity_data_dir: Option<String>,
-    memory_enabled: Option<bool>,
-    decisions: DecisionDefaults,
-    proxy: ProxyDefaults,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShellSettings {
+    login: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AntigravitySettings {
+    data_dir: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -211,6 +229,7 @@ struct DecisionDefaults {
     url: Option<String>,
     model: Option<String>,
     api_key: Option<String>,
+    api_key_env: Option<String>,
     api_key_pass: Option<String>,
     min_confidence: Option<f64>,
     metrics_enabled: Option<bool>,
@@ -225,65 +244,64 @@ struct ProxyDefaults {
     no_proxy: Option<String>,
 }
 
-fn load_taskix_runtime(config: &Path) -> Result<Option<Runtime>> {
-    #[derive(Deserialize)]
-    struct Document {
-        #[serde(default)]
-        environment: Environment,
-    }
-    #[derive(Default, Deserialize)]
-    struct Environment {
-        runtime: Option<Runtime>,
-    }
-    let source = match std::fs::read_to_string(crate::expand_home(config)?) {
-        Ok(source) => source,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error).context("read Taskix runtime configuration"),
-    };
-    let Document { environment } = toml::from_str(&source)
-        .map_err(|_| anyhow::anyhow!("invalid Taskix TOML configuration"))?;
-    Ok(environment.runtime)
+#[derive(Deserialize)]
+struct MemorySettings {
+    enabled: Option<bool>,
 }
 
-pub enum TaskixDecisionCredential {
-    Key(String),
-    Pass(String),
+fn load_taskix_settings(config: &Path) -> Result<TaskixSettings> {
+    let source = match std::fs::read_to_string(crate::expand_home(config)?) {
+        Ok(source) => source,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(TaskixSettings::default());
+        }
+        Err(error) => return Err(error).context("read Taskix configuration"),
+    };
+    toml::from_str(&source).map_err(|_| anyhow::anyhow!("invalid Taskix TOML configuration"))
 }
 
 /// Read credentials from TOML without exporting them to the process environment.
-pub fn taskix_decision_credential(config: &Path) -> Result<Option<TaskixDecisionCredential>> {
-    let Some(runtime) = load_taskix_runtime(config)? else {
-        return Ok(None);
-    };
-    match (runtime.decisions.api_key, runtime.decisions.api_key_pass) {
-        (Some(_), Some(_)) => bail!("decision api_key and api_key_pass are mutually exclusive"),
-        (Some(key), None) => Ok(Some(TaskixDecisionCredential::Key(key))),
-        (None, Some(entry)) => Ok(Some(TaskixDecisionCredential::Pass(entry))),
-        (None, None) => Ok(None),
-    }
+pub fn taskix_decision_credential(config: &Path) -> Result<Option<agentix_secrets::ApiKey>> {
+    let settings = load_taskix_settings(config)?.decisions.unwrap_or_default();
+    agentix_secrets::ApiKeySource::select(
+        settings.api_key.as_deref(),
+        settings.api_key_env.as_deref(),
+        settings.api_key_pass.as_deref(),
+    )?
+    .map(agentix_secrets::ApiKeySource::resolve)
+    .transpose()
 }
 
-fn taskix_runtime_defaults(config: &Path) -> Result<BTreeMap<String, String>> {
-    let Some(runtime) = load_taskix_runtime(config)? else {
-        return Ok(BTreeMap::new());
-    };
-    if let Some(path) = &runtime.antigravity_data_dir {
+fn taskix_settings_defaults(config: &Path) -> Result<BTreeMap<String, String>> {
+    let settings = load_taskix_settings(config)?;
+    let has_settings = settings.workflow.is_some()
+        || settings.shell.is_some()
+        || settings.antigravity.is_some()
+        || settings.decisions.is_some()
+        || settings.proxy.is_some()
+        || settings
+            .memory
+            .is_some_and(|section| section.enabled.is_some());
+    let antigravity_data_dir = settings.antigravity.and_then(|section| section.data_dir);
+    if let Some(path) = &antigravity_data_dir {
         anyhow::ensure!(
             crate::expand_home(Path::new(path))?.is_absolute(),
-            "antigravity_data_dir must be absolute or start with ~/"
+            "antigravity.data_dir must be absolute or start with ~/"
         );
     }
-    let decision = runtime.decisions;
-    let proxy = runtime.proxy;
+    let decision = settings.decisions.unwrap_or_default();
+    let proxy = settings.proxy.unwrap_or_default();
     let values = [
-        ("TASKIX_TOML_RUNTIME", Some("1".into())),
-        ("TASKIX_LANG", runtime.language),
-        ("TASKIX_LOGIN_SHELL", runtime.login_shell),
-        ("TASKIX_ANTIGRAVITY_DATA_DIR", runtime.antigravity_data_dir),
+        ("TASKIX_TOML_SETTINGS", has_settings.then(|| "1".into())),
         (
-            "TASKIX_MEMORY_ENABLED",
-            runtime.memory_enabled.map(|v| v.to_string()),
+            "TASKIX_LANG",
+            settings.workflow.and_then(|section| section.language),
         ),
+        (
+            "TASKIX_LOGIN_SHELL",
+            settings.shell.and_then(|section| section.login),
+        ),
+        ("TASKIX_ANTIGRAVITY_DATA_DIR", antigravity_data_dir),
         (
             "TASKIX_DECISION_ENABLED",
             decision.enabled.map(|v| v.to_string()),
@@ -335,7 +353,7 @@ pub fn bootstrap(config: &Path, app: &str) -> Result<()> {
     }
     let mut values = load(&path(config, app)?)?;
     if app == "taskix" {
-        values.extend(taskix_runtime_defaults(config)?);
+        values.extend(taskix_settings_defaults(config)?);
     }
     let defaults: BTreeMap<_, _> = values
         .into_iter()

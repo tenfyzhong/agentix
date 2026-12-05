@@ -1,4 +1,5 @@
-use agentix_task::environment::{TaskixDecisionCredential, taskix_decision_credential};
+use agentix_secrets::ApiKey;
+use agentix_task::environment::taskix_decision_credential;
 use anyhow::{Context, Result, anyhow, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -46,15 +47,10 @@ pub(super) struct Decisions {
     model: String,
     min_confidence: f64,
     endpoint: reqwest::Url,
-    credential: Credential,
+    credential: ApiKey,
     client: reqwest::Client,
     requests: Semaphore,
     pass: Mutex<PassState>,
-}
-
-enum Credential {
-    Direct(String, &'static str),
-    Pass(String),
 }
 
 #[derive(Default)]
@@ -151,14 +147,10 @@ impl Decisions {
         );
         let credential = |prefix: &str| {
             get(&format!("{prefix}API_KEY"))
-                .map(|key| Credential::Direct(key, "environment"))
-                .or_else(|| get(&format!("{prefix}API_KEY_PASS")).map(Credential::Pass))
+                .map(|key| ApiKey::Direct(key, "environment"))
+                .or_else(|| get(&format!("{prefix}API_KEY_PASS")).map(ApiKey::Pass))
         };
         let credential = taskix_decision_credential(config)?
-            .map(|credential| match credential {
-                TaskixDecisionCredential::Key(key) => Credential::Direct(key, "config"),
-                TaskixDecisionCredential::Pass(entry) => Credential::Pass(entry),
-            })
             .or_else(|| credential("TASKIX_DECISION_"))
             .or_else(|| {
                 defaults
@@ -167,11 +159,8 @@ impl Decisions {
             })
             .context("decision credential required")?;
         match &credential {
-            Credential::Direct(key, _) => ensure!(
-                !key.trim().is_empty() && key.bytes().all(|byte| (0x20..=0x7e).contains(&byte)),
-                "invalid decision credential"
-            ),
-            Credential::Pass(entry) => agentix_secrets::validate_entry(entry)?,
+            ApiKey::Direct(key, _) => agentix_secrets::validate_api_key(key)?,
+            ApiKey::Pass(entry) => agentix_secrets::validate_entry(entry)?,
         }
         let client = decision_http_client(&endpoint)?;
         Ok(Some(Self {
@@ -189,8 +178,8 @@ impl Decisions {
 
     pub(super) fn status(&self) -> Value {
         let credential = match &self.credential {
-            Credential::Direct(_, source) => *source,
-            Credential::Pass(_) => "pass",
+            ApiKey::Direct(_, source) => *source,
+            ApiKey::Pass(_) => "pass",
         };
         let cache = self
             .pass
@@ -212,8 +201,8 @@ impl Decisions {
 
     async fn key(&self) -> Result<String> {
         let entry = match &self.credential {
-            Credential::Direct(key, _) => return Ok(key.clone()),
-            Credential::Pass(entry) => entry,
+            ApiKey::Direct(key, _) => return Ok(key.clone()),
+            ApiKey::Pass(entry) => entry,
         };
         let mut pass = self.pass.lock().await;
         match &*pass {

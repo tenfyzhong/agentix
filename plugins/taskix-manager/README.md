@@ -153,15 +153,16 @@ Upgrade Taskix, Agentix, and host plugins together, then restart hosts and Agent
 
 ## Local environment defaults
 
-For Taskix configurations with `[environment.runtime]`, Taskix Manager reads the public settings from `taskix serve` over local IPC. Restart the service after editing that table. Existing configurations without `[environment.runtime]` continue loading local plugin defaults from `taskix.env`, with inherited environment overrides. See [local environment files](https://github.com/tenfyzhong/agentix/wiki/Environment-Export) for syntax and migration.
+Taskix Manager reads configured workflow, Antigravity, Decision and Memory settings from `taskix serve` over local IPC. Restart the service after changing startup settings. Deployments using local environment defaults can still load `taskix.env` with inherited environment overrides. See [local environment files](https://github.com/tenfyzhong/agentix/wiki/Environment-Export) for syntax and migration.
 
 The loader uses Node built-in `util.parseEnv` (Node 20.12.0 / 21.7.0 or newer;
 current LTS recommended). Bun hosts must support `node:util.parseEnv`.
 
 ## Optional pass credentials
 
-Memory accepts `api_key_pass` directly, or `api_key_env` with a matching `_PASS`
-entry in `taskix.env`. The Decision service accepts `environment.runtime.decisions.api_key_pass` in TOML or `TASKIX_DECISION_API_KEY_PASS` in the environment and caches a successful lookup until reload or restart. Configure
+Decisions and Memory providers accept `api_key`, `api_key_env`, or `api_key_pass`.
+Choose one credential per TOML table. The Decision service caches a successful
+pass lookup until reload or restart. Configure
 GPG/pinentry for the service user first; otherwise use a direct API key.
 The service decrypts on demand, when a Decision request needs a credential.
 See [pass setup and precedence](https://github.com/tenfyzhong/agentix/wiki/Pass-Secrets).

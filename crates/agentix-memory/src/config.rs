@@ -52,29 +52,12 @@ pub struct ProviderConfig {
     pub max_in_flight: usize,
 }
 impl ProviderConfig {
-    pub fn validate_credentials(&self) -> Result<()> {
-        ensure!(
-            [
-                self.api_key.as_ref(),
-                self.api_key_env.as_ref(),
-                self.api_key_pass.as_ref()
-            ]
-            .into_iter()
-            .flatten()
-            .count()
-                <= 1,
-            "api_key, api_key_env, and api_key_pass are mutually exclusive"
-        );
-        if let Some(key) = &self.api_key {
-            ensure!(
-                !key.trim().is_empty() && key.bytes().all(|byte| (0x20..=0x7e).contains(&byte)),
-                "invalid provider api_key"
-            );
-        }
-        if let Some(entry) = &self.api_key_pass {
-            crate::providers::pass::validate_entry(entry)?;
-        }
-        Ok(())
+    pub fn credential_source(&self) -> Result<Option<agentix_secrets::ApiKeySource<'_>>> {
+        agentix_secrets::ApiKeySource::select(
+            self.api_key.as_deref(),
+            self.api_key_env.as_deref(),
+            self.api_key_pass.as_deref(),
+        )
     }
 }
 impl fmt::Debug for ProviderConfig {
@@ -275,16 +258,14 @@ impl MemoryLocation {
 
     /// Load using the environment supplied by the caller.
     pub fn load_with_env(path: &Path, get: impl Fn(&str) -> Option<String>) -> Result<Self> {
-        Self::from_value(
-            &document(path)?,
-            memory_enabled(get("TASKIX_MEMORY_ENABLED").as_deref()),
-        )
+        Self::from_value(&document(path)?, get("TASKIX_MEMORY_ENABLED").as_deref())
     }
 
-    fn from_value(value: &toml::Value, enabled: bool) -> Result<Self> {
+    fn from_value(value: &toml::Value, enabled_override: Option<&str>) -> Result<Self> {
         #[derive(Default, Deserialize)]
         #[serde(default)]
         struct MemorySection {
+            enabled: bool,
             storage: MemoryStorage,
             service: ServiceConfig,
             retrieval: RetrievalConfig,
@@ -331,7 +312,7 @@ impl MemoryLocation {
             "invalid: retrieval budgets"
         );
         Ok(Self {
-            enabled,
+            enabled: enabled_override.map_or(memory.enabled, |value| memory_enabled(Some(value))),
             path,
             task_path,
             service: memory.service,
@@ -348,10 +329,7 @@ impl MemoryConfig {
     /// Load using the environment supplied by the caller.
     pub fn load_with_env(path: &Path, get: impl Fn(&str) -> Option<String>) -> Result<Self> {
         let value = document(path)?;
-        let location = MemoryLocation::from_value(
-            &value,
-            memory_enabled(get("TASKIX_MEMORY_ENABLED").as_deref()),
-        )?;
+        let location = MemoryLocation::from_value(&value, get("TASKIX_MEMORY_ENABLED").as_deref())?;
         let mut config: Self = value
             .get("memory")
             .cloned()
@@ -369,7 +347,7 @@ impl MemoryConfig {
             return Ok(());
         }
         for provider in self.providers.values() {
-            provider.validate_credentials()?;
+            provider.credential_source()?;
             let url = reqwest::Url::parse(&provider.base_url)?;
             ensure!(
                 matches!(url.scheme(), "http" | "https")

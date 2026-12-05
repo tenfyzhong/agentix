@@ -216,7 +216,7 @@ impl Application {
                 "decisions": self.decision_status().await,
             })),
             Some("host_settings") => {
-                if std::env::var("TASKIX_TOML_RUNTIME").as_deref() != Ok("1") {
+                if std::env::var("TASKIX_TOML_SETTINGS").as_deref() != Ok("1") {
                     return Ok(Value::Null);
                 }
                 let decisions = self.decisions.read().await;

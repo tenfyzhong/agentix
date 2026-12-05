@@ -9,6 +9,81 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// One configured API credential, before resolving environment references.
+pub enum ApiKeySource<'a> {
+    Config(&'a str),
+    Environment(&'a str),
+    Pass(&'a str),
+}
+
+/// A usable credential or a validated pass entry. This type is never logged.
+pub enum ApiKey {
+    Direct(String, &'static str),
+    Pass(String),
+}
+
+impl<'a> ApiKeySource<'a> {
+    pub fn select(
+        key: Option<&'a str>,
+        env: Option<&'a str>,
+        pass: Option<&'a str>,
+    ) -> Result<Option<Self>> {
+        Ok(match (key, env, pass) {
+            (None, None, None) => None,
+            (Some(key), None, None) => {
+                validate_api_key(key)?;
+                Some(Self::Config(key))
+            }
+            (None, Some(name), None) => {
+                let mut bytes = name.bytes();
+                ensure!(
+                    bytes
+                        .next()
+                        .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+                        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'),
+                    "invalid api_key_env variable name"
+                );
+                Some(Self::Environment(name))
+            }
+            (None, None, Some(entry)) => {
+                validate_entry(entry)?;
+                Some(Self::Pass(entry))
+            }
+            _ => bail!("api_key, api_key_env, and api_key_pass are mutually exclusive"),
+        })
+    }
+
+    /// Resolve a reference without invoking pass. A present environment value
+    /// takes precedence even if invalid.
+    pub fn resolve(self) -> Result<ApiKey> {
+        match self {
+            Self::Config(key) => Ok(ApiKey::Direct(key.to_owned(), "config")),
+            Self::Pass(entry) => Ok(ApiKey::Pass(entry.to_owned())),
+            Self::Environment(name) => match std::env::var(name) {
+                Ok(key) => {
+                    validate_api_key(&key)?;
+                    Ok(ApiKey::Direct(key, "environment"))
+                }
+                Err(std::env::VarError::NotPresent) => {
+                    let entry = std::env::var(format!("{name}_PASS"))
+                        .map_err(|_| anyhow::anyhow!("api_key_env credential is unavailable"))?;
+                    validate_entry(&entry)?;
+                    Ok(ApiKey::Pass(entry))
+                }
+                Err(_) => bail!("api_key_env credential is invalid"),
+            },
+        }
+    }
+}
+
+pub fn validate_api_key(key: &str) -> Result<()> {
+    ensure!(
+        !key.trim().is_empty() && key.bytes().all(|byte| (0x20..=0x7e).contains(&byte)),
+        "invalid api_key"
+    );
+    Ok(())
+}
+
 pub fn validate_entry(entry: &str) -> Result<()> {
     ensure!(
         !entry.trim().is_empty()
