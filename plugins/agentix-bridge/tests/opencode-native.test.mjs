@@ -10,12 +10,12 @@ import {
     realpathSync,
     readFileSync,
     readdirSync,
-    chmodSync,
     existsSync,
     rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
+import { taskService } from "../../taskix-manager/tests/support/task-service.mjs";
 
 const enabled = process.env.AGENTIX_TEST_OPENCODE_NATIVE === "1";
 const executable = (name) => {
@@ -523,7 +523,6 @@ test(
         );
         const env = {
             PATH: [
-                join(root, "bin"),
                 dirname(process.execPath),
                 dirname(tmux),
                 dirname(opencode),
@@ -560,21 +559,16 @@ test(
             if (process.env[key]) env[key] = process.env[key];
         if (process.env.AGENTIX_TEST_NPM_CACHE)
             env.npm_config_cache = process.env.AGENTIX_TEST_NPM_CACHE;
-        mkdirSync(join(root, "bin"));
-        const taskixLog = join(root, "taskix.jsonl");
-        writeFileSync(
-            join(root, "bin", "taskix"),
-            `#!/usr/bin/env node
-const fs=require('node:fs');
-const args=process.argv.slice(2);
-const file=args.indexOf('--file');
-const capture=file<0?undefined:JSON.parse(fs.readFileSync(args[file+1],'utf8'));
-fs.appendFileSync(process.env.AGENTIX_TEST_TASKIX_LOG,JSON.stringify({args,capture})+'\\n');
-process.stdout.write(JSON.stringify({schema_version:1,ok:true,result:{}})+'\\n');
-`,
-        );
-        chmodSync(join(root, "bin", "taskix"), 0o700);
-        env.AGENTIX_TEST_TASKIX_LOG = taskixLog;
+        const taskixRequests = [];
+        const { config: taskixConfig } = await taskService(t, ({ args }) => {
+            const file = args.indexOf("--file");
+            const capture = file === -1
+                ? undefined
+                : JSON.parse(readFileSync(args[file + 1], "utf8"));
+            taskixRequests.push({ args, capture });
+            return { schema_version: 1, ok: true, result: {} };
+        });
+        env.TASKIX_CONFIG = taskixConfig;
         serviceEnvironment = { ...env };
         execFileSync(
             process.execPath,
@@ -584,14 +578,6 @@ process.stdout.write(JSON.stringify({schema_version:1,ok:true,result:{}})+'\\n')
                 stdio: "pipe",
             },
         );
-        const taskixCalls = () =>
-            existsSync(taskixLog)
-                ? readFileSync(taskixLog, "utf8")
-                      .trim()
-                      .split("\n")
-                      .filter(Boolean)
-                      .map((line) => JSON.parse(line))
-                : [];
         // Deliberately remove bridge variables: the production launcher must restore them.
         const launchEnv = Object.fromEntries(
             Object.entries(env).filter(
@@ -768,7 +754,7 @@ process.stdout.write(JSON.stringify({schema_version:1,ok:true,result:{}})+'\\n')
         assert.equal(history.turns.at(-1).agent_text, "Native fixture answer");
         await until(
             () =>
-                taskixCalls().some((c) =>
+                taskixRequests.some((c) =>
                     c.capture?.messages.some(
                         (m) =>
                             m.id ===
@@ -778,10 +764,10 @@ process.stdout.write(JSON.stringify({schema_version:1,ok:true,result:{}})+'\\n')
             "Taskix native capture",
         ).catch((error) => {
             throw new Error(
-                error.message + "\n" + JSON.stringify(taskixCalls()),
+                error.message + "\n" + JSON.stringify(taskixRequests),
             );
         });
-        const captured = taskixCalls().flatMap(
+        const captured = taskixRequests.flatMap(
             (c) => c.capture?.messages ?? [],
         );
         assert.ok(
@@ -1068,10 +1054,10 @@ process.stdout.write(JSON.stringify({schema_version:1,ok:true,result:{}})+'\\n')
             () => completions.some((c) => c.turn_id === taskixTurn.turn_id),
             "Taskix tool completion",
         );
-        const write = taskixCalls().find((c) =>
+        const write = taskixRequests.find((c) =>
             c.args.includes("Native fixture"),
         );
-        assert.ok(write, "Native Taskix tool reached the fake CLI");
+        assert.ok(write, "Native Taskix tool reached the fixture service");
         assert.equal(write.args[write.args.indexOf("--session") + 1], initial);
         assert.equal(
             write.args[write.args.indexOf("--executor") + 1],
@@ -1081,12 +1067,12 @@ process.stdout.write(JSON.stringify({schema_version:1,ok:true,result:{}})+'\\n')
             write.args[write.args.indexOf("--idempotency-key") + 1],
             new RegExp("^opencode:" + initial + ":"),
         );
-        const secondWrite = taskixCalls().find((c) =>
+        const secondWrite = taskixRequests.find((c) =>
             c.args.includes("Native fixture second"),
         );
         assert.ok(
             secondWrite,
-            "Second Taskix call in the same native turn reached the CLI",
+            "Second Taskix call in the same native turn reached the service",
         );
         assert.notEqual(
             write.args[write.args.indexOf("--idempotency-key") + 1],
@@ -1166,7 +1152,7 @@ process.stdout.write(JSON.stringify({schema_version:1,ok:true,result:{}})+'\\n')
         assert.equal((await rpc("history")).turns.at(-1).id, overflow.turn_id);
         await until(
             () =>
-                taskixCalls().some((c) =>
+                taskixRequests.some((c) =>
                     c.capture?.messages.some(
                         (m) =>
                             m.id ===
@@ -1175,7 +1161,7 @@ process.stdout.write(JSON.stringify({schema_version:1,ok:true,result:{}})+'\\n')
                 ),
             "Taskix recovered capture",
         );
-        const recovered = taskixCalls()
+        const recovered = taskixRequests
             .flatMap((c) => c.capture?.messages ?? [])
             .find(
                 (m) =>

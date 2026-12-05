@@ -363,8 +363,9 @@ OPENCODE_PERF_TASKIX=/absolute/path/to/taskix OPENCODE_PERF_TASKIX_ONLY=1 AGENTI
 The historical OpenCode 1.19.3 paired measurement below predates the 2.x migration.
 It is not a before/after comparison for OpenCode 2.0.32.
 
-The optional actual-CLI scenario uses a fresh HOME, config, document vault and
-SQLite database, with Jev and memory disabled. The recorded binary was a debug
+The optional actual-CLI scenario starts a temporary Taskix service with a fresh
+HOME, config, document vault and SQLite database, with Jev and memory disabled.
+The recorded binary was a debug
 `taskix 0.0.0-dev+3add9529a43c.dirty`; its 40 native tool callbacks run without
 Jobs or owned leases. Three alternating before/after samples on macOS arm64 with
 Node 26.9.0 give these medians. [Raw samples](benchmarks/opencode-audit.json)
