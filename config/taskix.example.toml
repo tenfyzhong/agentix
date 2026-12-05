@@ -10,6 +10,23 @@ directory = "Agent Tasks"
 ## Relative to documents.root; resolved to an absolute path on archive/sync.
 archive_directory = "Archived Projects"
 
+## Optional settings shared by taskix serve and its host plugins.
+# [environment.runtime]
+# language = "zh-CN"
+# memory_enabled = false
+# login_shell = "/opt/homebrew/bin/fish"
+#
+# [environment.runtime.decisions]
+# enabled = true
+# provider = "openai"
+# api_key_pass = "taskix/decisions"
+# min_confidence = 0.65
+# metrics_enabled = false
+#
+# [environment.runtime.proxy]
+# https = "http://127.0.0.1:7890"
+# no_proxy = "127.0.0.1,localhost"
+
 ## Service logging uses the same options as Agentix and the configured level.
 ## Ordinary CLI commands do not initialize logging. Changes require a restart.
 [logging]

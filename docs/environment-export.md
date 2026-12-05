@@ -7,21 +7,38 @@ Copy `config/agentix.env.example` or `config/taskix.env.example` and uncomment t
 settings you need. No shell export or third-party dotenv/TOML parser is required
 for host plugins.
 
-For example, `~/.config/taskix/taskix.env`:
+Taskix can read its operating settings from `~/.config/taskix/config.toml`.
+Upgrade Taskix and Taskix Manager before moving the existing settings.
 
-```dotenv
-TASKIX_LANG=zh-CN
-TASKIX_MEMORY_ENABLED=true
-TASKIX_DECISION_ENABLED=true
-TASKIX_DECISION_PROVIDER=typesafe
-TASKIX_DECISION_URL=https://api.typesafe.ai/v1/systemone
-TASKIX_DECISION_API_KEY=replace-with-your-key
+```toml
+[environment.runtime]
+language = "zh-CN"
+memory_enabled = false
+
+[environment.runtime.decisions]
+enabled = true
+provider = "openai"
+api_key_pass = "taskix/decisions"
+metrics_enabled = true
+
+[environment.runtime.proxy]
+https = "http://127.0.0.1:7890"
+no_proxy = "127.0.0.1,localhost"
 ```
 
+Also available are `environment.runtime.login_shell`, `environment.runtime.decisions.protocol`,
+`url`, `model`, `min_confidence`, `metrics_database`, and
+`environment.runtime.proxy.http`. Keep credentials in `pass` or an inherited secret
+variable. The service sends host preferences over local IPC without credentials
+or proxy URLs.
+
 Explicit command options take priority over inherited process environment,
-which takes priority over file defaults. An inherited empty value still overrides
-the file. TOML retains structured application configuration and provider
-`api_key_env` references; put the referenced credential in the env file.
+which takes priority over the corresponding Taskix TOML settings and then
+the env file. An inherited empty value still overrides file defaults.
+Restart `taskix serve` after changing `[environment.runtime]`. Remove the old env file
+once the new service and plugins are working and all its required settings
+have been migrated. Settings used to select the config file, such as
+`TASKIX_CONFIG`, still come from the launch environment.
 
 CLIs load defaults at startup before runtime configuration. On Unix they use
 `exec` when defaults must be added, preserving PID and signals without unsafe

@@ -3,6 +3,7 @@
 use std::{collections::BTreeMap, path::Path};
 
 use anyhow::{Context, Result, bail};
+use serde::Deserialize;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 #[derive(Clone, Copy)]
@@ -190,6 +191,98 @@ pub fn load(path: &Path) -> Result<BTreeMap<String, String>> {
     }
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Runtime {
+    language: Option<String>,
+    login_shell: Option<String>,
+    memory_enabled: Option<bool>,
+    decisions: DecisionDefaults,
+    proxy: ProxyDefaults,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct DecisionDefaults {
+    enabled: Option<bool>,
+    provider: Option<String>,
+    protocol: Option<String>,
+    url: Option<String>,
+    model: Option<String>,
+    api_key_pass: Option<String>,
+    min_confidence: Option<f64>,
+    metrics_enabled: Option<bool>,
+    metrics_database: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ProxyDefaults {
+    http: Option<String>,
+    https: Option<String>,
+    no_proxy: Option<String>,
+}
+
+fn taskix_runtime_defaults(config: &Path) -> Result<BTreeMap<String, String>> {
+    #[derive(Deserialize)]
+    struct Document {
+        #[serde(default)]
+        environment: Environment,
+    }
+    #[derive(Default, Deserialize)]
+    struct Environment {
+        runtime: Option<Runtime>,
+    }
+    let source = match std::fs::read_to_string(crate::expand_home(config)?) {
+        Ok(source) => source,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(error) => return Err(error).context("read Taskix runtime configuration"),
+    };
+    let Document { environment } = toml::from_str(&source)
+        .map_err(|_| anyhow::anyhow!("invalid Taskix TOML configuration"))?;
+    let Some(runtime) = environment.runtime else {
+        return Ok(BTreeMap::new());
+    };
+    let decision = runtime.decisions;
+    let proxy = runtime.proxy;
+    let values = [
+        ("TASKIX_TOML_RUNTIME", Some("1".into())),
+        ("TASKIX_LANG", runtime.language),
+        ("TASKIX_LOGIN_SHELL", runtime.login_shell),
+        (
+            "TASKIX_MEMORY_ENABLED",
+            runtime.memory_enabled.map(|v| v.to_string()),
+        ),
+        (
+            "TASKIX_DECISION_ENABLED",
+            decision.enabled.map(|v| v.to_string()),
+        ),
+        ("TASKIX_DECISION_PROVIDER", decision.provider),
+        ("TASKIX_DECISION_PROTOCOL", decision.protocol),
+        ("TASKIX_DECISION_URL", decision.url),
+        ("TASKIX_DECISION_MODEL", decision.model),
+        ("TASKIX_DECISION_API_KEY_PASS", decision.api_key_pass),
+        (
+            "TASKIX_DECISION_MIN_CONFIDENCE",
+            decision.min_confidence.map(|v| v.to_string()),
+        ),
+        (
+            "TASKIX_DECISION_METRICS_ENABLED",
+            decision.metrics_enabled.map(|v| v.to_string()),
+        ),
+        ("TASKIX_DECISION_METRICS_DB", decision.metrics_database),
+        ("http_proxy", proxy.http),
+        ("https_proxy", proxy.https),
+        ("no_proxy", proxy.no_proxy),
+    ];
+    file_defaults(
+        values
+            .into_iter()
+            .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value)))
+            .collect(),
+    )
+}
+
 /// Read a dedicated env file and return a complete script, never partial output.
 pub fn export(path: &Path, shell: Option<&str>) -> Result<String> {
     let path = crate::expand_home(path)?;
@@ -210,7 +303,10 @@ pub fn bootstrap(config: &Path, app: &str) -> Result<()> {
     if std::env::var(&marker).ok().as_deref() == Some(&std::process::id().to_string()) {
         return Ok(());
     }
-    let values = load(&path(config, app)?)?;
+    let mut values = load(&path(config, app)?)?;
+    if app == "taskix" {
+        values.extend(taskix_runtime_defaults(config)?);
+    }
     let defaults: BTreeMap<_, _> = values
         .into_iter()
         .filter(|(key, _)| std::env::var_os(key).is_none())

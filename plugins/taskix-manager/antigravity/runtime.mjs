@@ -5,6 +5,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { runHook, registerExtension, trackingEnabled } from '../runtime.mjs';
+import { hostEnvironment } from '../decision-provider.mjs';
 import { runTaskix, buildArgs } from '../taskix-cli.mjs';
 import { transcriptConversation } from '../conversation.mjs';
 
@@ -59,7 +60,6 @@ export function createAntigravityHooks(options = {}) {
         if (!names.includes(value.hookEventName)) throw new Error('Unsupported Antigravity hook event');
         const event = { session_id: value.conversationId, cwd: value.workspacePaths[0], transcript_path: value.transcriptPath };
         const scopedRunner = (args, scoped) => runner(args, { ...scoped, executor: `agent:antigravity:${scoped.session}` });
-        const invoke = (name, extra = {}) => hookRunner({ ...event, hook_event_name: name, ...extra }, scopedRunner, options.routing);
         const previous = await identity();
         const same = previous?.session_id === event.session_id;
         const state = { ...(same ? previous : {}), ...event, ready: false };
@@ -76,6 +76,10 @@ export function createAntigravityHooks(options = {}) {
         // Allow delegates to native permission policy; it does not auto-approve tools.
         let decision = value.hookEventName === 'PreToolUse' ? { decision: 'allow' } : undefined;
         if (!event.cwd) return decision ?? {};
+        const routing = hookRunner === runHook && runner === runTaskix && !options.routing?.env
+            ? { ...options.routing, env: await hostEnvironment({ cwd: event.cwd }) }
+            : options.routing;
+        const invoke = (name, extra = {}) => hookRunner({ ...event, hook_event_name: name, ...extra }, scopedRunner, routing);
         const collect = result => {
             const content = result?.hookSpecificOutput?.additionalContext;
             if (content) contexts.push(content);

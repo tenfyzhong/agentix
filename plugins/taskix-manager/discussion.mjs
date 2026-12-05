@@ -1,4 +1,5 @@
-import { decisionConfig } from "./decision-provider.mjs";
+import { decisionConfig, hostEnvironment } from "./decision-provider.mjs";
+import { runTaskix } from "./taskix-cli.mjs";
 import { withDeadline } from "./jev-io.mjs";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, rename, rm, realpath } from "node:fs/promises";
@@ -41,6 +42,9 @@ export async function stageTranscript(event, runner, options, directory = join(t
 }
 
 export async function selectDiscussion(input, options, runner, settings = {}) {
+    if (!settings.env && runner === runTaskix) {
+        settings = { ...settings, env: await hostEnvironment(options) };
+    }
     return withDecisionMetrics("discussion", settings.env, options, settings.telemetry,
         telemetry => selectDiscussionMeasured(input, options, runner, {...settings, telemetry}));
 }

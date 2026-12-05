@@ -215,6 +215,21 @@ impl Application {
                 "memory":{"enabled":self.location.enabled},
                 "decisions": self.decision_status().await,
             })),
+            Some("host_settings") => {
+                if std::env::var("TASKIX_TOML_RUNTIME").as_deref() != Ok("1") {
+                    return Ok(Value::Null);
+                }
+                let decisions = self.decisions.read().await;
+                Ok(json!({
+                    "task_language": std::env::var("TASKIX_LANG").ok(),
+                    "memory_enabled": self.location.enabled,
+                    "decisions": decisions.as_ref().as_ref().ok().and_then(Option::as_ref)
+                        .map(decisions::Decisions::host_settings),
+                    "decision_metrics_enabled": std::env::var("TASKIX_DECISION_METRICS_ENABLED")
+                        .is_ok_and(|value| matches!(value.to_ascii_lowercase().as_str(), "true" | "1")),
+                    "decision_metrics_database": std::env::var("TASKIX_DECISION_METRICS_DB").ok(),
+                }))
+            }
             Some("decision") => {
                 let config = self.decisions.read().await.clone();
                 let decisions = config

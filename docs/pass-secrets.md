@@ -109,7 +109,14 @@ Without working pinentry, remove `_PASS` and set the actual API key instead.
 
 ## Plugin decisions
 
-Plugins read `taskix.env` without parsing TOML:
+Set a pass entry in Taskix `config.toml`:
+
+```toml
+[environment.runtime.decisions]
+api_key_pass = "taskix/decision"
+```
+
+The env file or inherited environment also supports the same reference:
 
 ```dotenv
 TASKIX_DECISION_API_KEY_PASS=taskix/decision

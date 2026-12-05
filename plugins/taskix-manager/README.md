@@ -26,7 +26,7 @@ Typesafe (Jev), OpenAI Decisions, Google Gemini and third-party services share t
 | `decision-provider.mjs` | Provider identity, protocol selection, configuration and wire adapters |
 | `jev.mjs` | Shared confidence checks and semantic routing advice; legacy module name |
 | `routing-context.mjs` | Pure, bounded rendering of fallback hints; no I/O or task writes |
-| `runtime.mjs` | Shared Codex/Claude/Pi/OMP/OpenCode orchestration, deadlines, receipts and heartbeats |
+| `environment.runtime.mjs` | Shared Codex/Claude/Pi/OMP/OpenCode orchestration, deadlines, receipts and heartbeats |
 | `taskix-cli.mjs` | Local service requests with host identity and revision guards |
 | `obsidian/taskix-sync/service-client.cjs` | Shared IPC transport for agent hosts and Taskix Sync |
 | `discussion.mjs` | Discussion selection and its standalone command-line entrypoint |
@@ -153,7 +153,7 @@ Upgrade Taskix, Agentix, and host plugins together, then restart hosts and Agent
 
 ## Local environment defaults
 
-Taskix Manager reads `~/.config/taskix/taskix.env` (or beside inherited `TASKIX_CONFIG`). File values are cached once per process and overridden by inherited environment values. The plugin does not mutate the host environment. Restart resident hosts after edits; new hooks load the latest file. See [local environment files](https://github.com/tenfyzhong/agentix/wiki/Environment-Export) for syntax and migration.
+For Taskix configurations with `[environment.runtime]`, Taskix Manager reads the public settings from `taskix serve` over local IPC. Restart the service after editing that table. Existing configurations without `[environment.runtime]` continue loading local plugin defaults from `taskix.env`, with inherited environment overrides. See [local environment files](https://github.com/tenfyzhong/agentix/wiki/Environment-Export) for syntax and migration.
 
 The loader uses Node built-in `util.parseEnv` (Node 20.12.0 / 21.7.0 or newer;
 current LTS recommended). Bun hosts must support `node:util.parseEnv`.
@@ -161,9 +161,7 @@ current LTS recommended). Bun hosts must support `node:util.parseEnv`.
 ## Optional pass credentials
 
 Memory accepts `api_key_pass` directly, or `api_key_env` with a matching `_PASS`
-entry in `taskix.env`. The Decision service accepts `TASKIX_DECISION_API_KEY_PASS` and caches a successful lookup until reload or restart. Configure
+entry in `taskix.env`. The Decision service accepts `environment.runtime.decisions.api_key_pass` in TOML or `TASKIX_DECISION_API_KEY_PASS` in the environment and caches a successful lookup until reload or restart. Configure
 GPG/pinentry for the service user first; otherwise use a direct API key.
-The plugin checks decision settings without decrypting credentials during
-maintenance hooks. On Unix, it terminates the `pass` process group when
-decryption times out or the caller exits.
+The service decrypts on demand, when a Decision request needs a credential.
 See [pass setup and precedence](https://github.com/tenfyzhong/agentix/wiki/Pass-Secrets).

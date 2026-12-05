@@ -83,7 +83,7 @@ impl Config {
             table.remove("logging");
             // Application metrics belong to the resident service.
             table.remove("metrics");
-            // Tolerate the obsolete export table; defaults now live in taskix.env.
+            // Environment settings are owned by the Taskix process bootstrap.
             table.remove("environment");
         }
         // Older releases stored a template locale and output format here.

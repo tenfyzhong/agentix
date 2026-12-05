@@ -141,9 +141,14 @@ async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
     let pass = dir.path().join("pass");
     std::fs::write(&pass, "#!/bin/sh\nprintf 'call\\n' >> \"$TASKIX_TEST_PASS_CALLS\"\n/bin/sleep 0.15\nprintf 'test-key\\n'\n").unwrap();
     std::fs::set_permissions(&pass, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let login_shell = dir.path().join("login-shell");
+    std::fs::write(&login_shell, "#!/bin/sh\nexec /bin/sh -c \"$2\"\n").unwrap();
+    std::fs::set_permissions(&login_shell, std::fs::Permissions::from_mode(0o700)).unwrap();
     let calls = dir.path().join("calls");
     let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let provider_url = format!("http://{}/evaluate", provider.local_addr().unwrap());
+    let previous = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("{previous}\n[environment.runtime]\nlanguage='zh-CN'\nmemory_enabled=false\nlogin_shell={login_shell:?}\n[environment.runtime.decisions]\nenabled=true\nurl={provider_url:?}\napi_key_pass='taskix/decisions'\nmin_confidence=0.8\nmetrics_enabled=true\n[environment.runtime.proxy]\nhttp='http://127.0.0.1:1'\nno_proxy='127.0.0.1'\n")).unwrap();
     let upstream = tokio::spawn(async move {
         for _ in 0..3 {
             let (mut connection, _) = provider.accept().await.unwrap();
@@ -166,13 +171,16 @@ async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
         .env("HOME", dir.path())
         .env("PATH", dir.path())
         .env("TASKIX_TEST_PASS_CALLS", &calls)
-        .env("TASKIX_LOGIN_SHELL", "/nonexistent")
-        .env("TASKIX_DECISION_ENABLED", "true")
-        .env("TASKIX_DECISION_URL", &provider_url)
-        .env("TASKIX_DECISION_API_KEY_PASS", "taskix/decisions")
         .kill_on_drop(true);
     let client = IpcClient::new(&config, ServiceConfig::default()).unwrap();
     let mut server = start(&mut command, &client).await;
+    let settings = client.call(json!({"op":"host_settings"})).await.unwrap();
+    assert_eq!(settings["task_language"], "zh-CN");
+    assert_eq!(settings["memory_enabled"], false);
+    assert_eq!(settings["decisions"]["model"], "jev-latest");
+    assert_eq!(settings["decisions"]["min_confidence"], 0.8);
+    assert_eq!(settings["decision_metrics_enabled"], true);
+    assert!(!settings.to_string().contains("taskix/decisions"));
     assert!(
         !calls.exists(),
         "startup and status do not decrypt credentials"

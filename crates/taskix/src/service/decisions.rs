@@ -40,6 +40,7 @@ pub(super) struct Decisions {
     provider: String,
     protocol: String,
     model: String,
+    min_confidence: f64,
     endpoint: reqwest::Url,
     credential: Credential,
     client: reqwest::Client,
@@ -110,6 +111,13 @@ impl Decisions {
         let model = get("TASKIX_DECISION_MODEL")
             .or_else(|| defaults.map(|(model, _, _)| model.into()))
             .context("decision model required")?;
+        let min_confidence = get("TASKIX_DECISION_MIN_CONFIDENCE").map_or(Ok(0.65), |value| {
+            value.parse::<f64>().context("invalid decision confidence")
+        })?;
+        ensure!(
+            (0.5..=1.0).contains(&min_confidence),
+            "invalid decision confidence"
+        );
         let endpoint = if let Some(endpoint) = get("TASKIX_DECISION_URL") {
             endpoint
         } else if let Some((_, endpoint, _)) = defaults {
@@ -161,6 +169,7 @@ impl Decisions {
             provider,
             protocol,
             model,
+            min_confidence,
             endpoint,
             credential,
             client,
@@ -185,6 +194,11 @@ impl Decisions {
         json!({"enabled":true,"configured":true,"provider":self.provider,
             "protocol":self.protocol,"model":self.model,"credential_source":credential,
             "credential_cache":if credential == "pass" { Some(cache) } else { None }})
+    }
+
+    pub(super) fn host_settings(&self) -> Value {
+        json!({"provider":self.provider,"protocol":self.protocol,"model":self.model,
+            "min_confidence":self.min_confidence})
     }
 
     async fn key(&self) -> Result<String> {

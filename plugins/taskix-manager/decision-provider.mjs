@@ -1,4 +1,28 @@
 import { taskEnvironment } from "./environment.mjs";
+import { requestTaskix } from "./obsidian/taskix-sync/service-client.cjs";
+
+const residentDecision = Symbol("resident decision");
+
+export async function hostEnvironment({ config = process.env.TASKIX_CONFIG, cwd, signal } = {}) {
+    const settings = await requestTaskix({ op: "host_settings" }, { config, cwd, signal, timeout: 500 })
+        .catch(() => null);
+    if (!settings) return taskEnvironment(process.env, config);
+    const decision = settings.decisions;
+    return {
+        ...process.env,
+        TASKIX_CONFIG: config,
+        TASKIX_LANG: settings.task_language,
+        TASKIX_MEMORY_ENABLED: String(settings.memory_enabled),
+        TASKIX_DECISION_METRICS_ENABLED: String(settings.decision_metrics_enabled),
+        TASKIX_DECISION_METRICS_DB: settings.decision_metrics_database,
+        [residentDecision]: decision && {
+            provider: decision.provider,
+            protocol: decision.protocol,
+            model: decision.model,
+            threshold: decision.min_confidence,
+        },
+    };
+}
 // Provider identity is independent of the wire protocol. No lifecycle writes here.
 const enabled = value => /^(true|1)$/i.test(value?.trim() || "");
 const text = value => value?.trim() || undefined;
@@ -46,9 +70,10 @@ function geminiEndpoint(model) {
     return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 }
 export function decisionConfigured(env = taskEnvironment()) {
-    return !!decisionSettings(env);
+    return !!decisionConfig(env);
 }
 export function decisionConfig(env = taskEnvironment()) {
+    if (residentDecision in env) return env[residentDecision] || undefined;
     const settings = decisionSettings(env);
     if (!settings) return;
     const { source, ...config } = settings;

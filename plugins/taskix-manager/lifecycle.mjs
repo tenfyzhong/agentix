@@ -1,4 +1,5 @@
-import { decisionConfig } from "./decision-provider.mjs";
+import { decisionConfig, hostEnvironment } from "./decision-provider.mjs";
+import { runTaskix } from "./taskix-cli.mjs";
 import { withDeadline } from "./jev-io.mjs";
 import { realpath } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -10,6 +11,9 @@ export function lifecycleNotice() {
 
 // Read-only: the caller retains lease, Plan, dependency and authorization duties.
 export async function assessLifecycle(input, options, runner, settings = {}) {
+    if (!settings.env && runner === runTaskix) {
+        settings = { ...settings, env: await hostEnvironment(options) };
+    }
     return withDecisionMetrics(input?.kind, settings.env, options, settings.telemetry,
         telemetry => assessLifecycleMeasured(input, options, runner, {...settings, telemetry}));
 }
