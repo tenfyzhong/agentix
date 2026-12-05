@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Server, StdioServerTransport, ListToolsRequestSchema, CallToolRequestSchema } from './vendor/sdk.mjs';
 import { createAntigravityHooks, createAntigravityTool } from './runtime.mjs';
 import { runHook } from '../runtime.mjs';
-import { runTaskix } from '../taskix-cli.mjs';
+import { runTaskix, HOOK_IPC_TIMEOUT_MS } from '../taskix-cli.mjs';
 
 const hooks = createAntigravityHooks(), tool = createAntigravityTool(), instance = randomUUID();
 const mcp = new Server({ name: 'taskix-manager', version: '0.2.2' }, { capabilities: { tools: {} } });
@@ -32,7 +32,7 @@ const timer = setInterval(() => {
         const identity = await hooks.identity();
         if (!identity?.ready || identity.interrupted || closing) return;
         await runTaskix(['hook', 'heartbeat'], { cwd: identity.cwd, session: identity.session_id,
-            executor: `agent:antigravity:${identity.session_id}`, signal: controller.signal });
+            executor: `agent:antigravity:${identity.session_id}`, signal: controller.signal, timeout: HOOK_IPC_TIMEOUT_MS });
     })().catch(error => { if (!closing) report(error); }).finally(() => { heartbeat = undefined; });
 }, 60000);
 timer.unref();
@@ -44,7 +44,7 @@ async function close() {
     try {
         const identity = await hooks.identity();
         if (identity) await runHook({ ...identity, hook_event_name: 'SessionEnd' }, (args, options) =>
-            runTaskix(args, { ...options, executor: `agent:antigravity:${identity.session_id}` }));
+            runTaskix(args, { ...options, executor: `agent:antigravity:${identity.session_id}`, timeout: HOOK_IPC_TIMEOUT_MS }));
     } catch (error) { report(error); }
     await mcp.close();
 }

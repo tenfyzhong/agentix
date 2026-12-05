@@ -232,10 +232,14 @@ export async function setupOpenCode(input, options = {}) {
             { prompt: text, turnId: id },
             state.ctx,
         );
+        state.excluded = !state.handlers.get('tracking_enabled')({}, state.ctx);
+        if (state.excluded) return;
         const previous = { current: state.current, context: state.context };
         state.current = id;
         state.turns.set(id, text);
-        state.context = `Task session: ${state.ctx.sessionManager.getSessionId()}. Use the taskix-manager skill for tracked work.\n${result.message.content}`;
+        state.context = result?.message?.content
+            ? `Task session: ${state.ctx.sessionManager.getSessionId()}. Use the taskix-manager skill for tracked work.\n${result.message.content}`
+            : undefined;
         try {
             await save(state);
         } catch (error) {

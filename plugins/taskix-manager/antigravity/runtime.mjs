@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { runHook, registerExtension, trackingEnabled } from '../runtime.mjs';
 import { hostEnvironment } from '../decision-provider.mjs';
-import { runTaskix, buildArgs } from '../taskix-cli.mjs';
+import { runTaskix, buildArgs, HOOK_IPC_TIMEOUT_MS } from '../taskix-cli.mjs';
 import { transcriptConversation } from '../conversation.mjs';
 
 export function hostKey(pid = process.ppid) {
@@ -61,7 +61,8 @@ export function createAntigravityHooks(options = {}) {
         const names = ['SessionStart', 'PreInvocation', 'PostInvocation', 'PreToolUse', 'PostToolUse', 'Stop'];
         if (!names.includes(value.hookEventName)) throw new Error('Unsupported Antigravity hook event');
         const event = { session_id: value.conversationId, cwd: value.workspacePaths[0], transcript_path: value.transcriptPath };
-        const scopedRunner = (args, scoped) => runner(args, { ...scoped, executor: `agent:antigravity:${scoped.session}` });
+        const scopedRunner = (args, scoped) => runner(args, { ...scoped,
+            executor: `agent:antigravity:${scoped.session}`, timeout: HOOK_IPC_TIMEOUT_MS });
         const env = event.cwd && hookRunner === runHook && runner === runTaskix && !options.routing?.env
             ? await loadEnvironment(event.cwd) : undefined;
         const root = await resolveRoot(env);

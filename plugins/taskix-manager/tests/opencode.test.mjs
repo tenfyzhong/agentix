@@ -140,6 +140,27 @@ function fixture(options = {}) {
     };
 }
 
+test('native context can proceed offline and resumes injection on a later prompt', async t => {
+    let online = false;
+    const f = fixture({ runner: async () => {
+        if (!online) throw Object.assign(new Error('Taskix service unavailable'), { code: 'ECONNREFUSED' });
+        return { result: {} };
+    } });
+    t.after(await f.start());
+    const sessionID = 'ses_offline';
+    const context = async () => {
+        const event = { sessionID, system: [], options: {}, messages: [] };
+        await f.hooks.get('context')(event);
+        return event.system;
+    };
+    await f.prompt(sessionID, 'msg_offline');
+    assert.deepEqual(await context(), []);
+    online = true;
+    await f.prompt(sessionID, 'msg_recovered');
+    assert.ok((await context()).some(part => part.text.includes('Task session: ses_offline')));
+    assert.deepEqual(f.errors, []);
+});
+
 test('opencode2 registers prompt context and native JSON schema tool with scoped identity', async () => {
     const f = fixture(),
         cleanup = await f.start();

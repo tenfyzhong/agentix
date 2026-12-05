@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -80,12 +81,27 @@ test("successful_hook_does_not_create_error_log", async t => {
     await assert.rejects(readFile(f.log), { code: "ENOENT" });
 });
 
-test("missing_taskix_service_reports_connection_failure_without_full_arguments", async t => {
+test("missing_taskix_service_skips_the_hook_and_logs_the_failure", async t => {
     const f = await fixture(t);
     const result = await run(f, { hook_event_name: "PostToolUse", session_id: "test-session", cwd: f.dir });
-    assert.equal(result.status, 1);
+    assert.equal(result.status, 0);
+    assert.deepEqual(JSON.parse(result.stdout), {});
     const entry = JSON.parse(await readFile(f.log, "utf8"));
     assert.equal(entry.code, "ENOENT");
     assert.match(entry.message, /taskix project check.*service unavailable/);
     assert.doesNotMatch(entry.message, /--session|--json/);
+});
+
+test("a stalled Taskix service cannot hold a prompt hook until its host deadline", { skip: process.platform === "win32" }, async t => {
+    const f = await fixture(t);
+    const { config } = await taskService(t, async () => {
+        await delay(4000);
+        return { schema_version: 1, ok: true, result: { tracking: { enabled: false } } };
+    });
+    const started = Date.now();
+    const result = await run(f, { hook_event_name: "UserPromptSubmit", session_id: "test-session", cwd: f.dir }, { TASKIX_CONFIG: config });
+    assert.equal(result.status, 0);
+    assert.deepEqual(JSON.parse(result.stdout), {});
+    assert.ok(Date.now() - started < 3500, "the hook must return before the server replies");
+    assert.match(result.stderr, /timed out/i);
 });

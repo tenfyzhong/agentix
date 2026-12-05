@@ -32,6 +32,27 @@ function fixture(host, runner = async () => ({ result: {} })) {
     return { emit, interrupt, aborted, timers, calls, ctx };
 }
 
+for (const host of ["pi", "omp", "opencode"]) {
+    test(`${host} continues while Taskix is offline and initializes when it returns`, async () => {
+        let online = false;
+        let starts = 0;
+        const f = fixture(host, async (args) => {
+            if (!online) throw Object.assign(new Error("Taskix service unavailable"), { code: "ECONNREFUSED" });
+            if (args[1] === "session-start") starts++;
+            return { result: {} };
+        });
+        await f.emit("session_start");
+        assert.equal(await f.emit("before_agent_start", { prompt: "Offline prompt" }), undefined);
+        online = true;
+        const next = await f.emit("before_agent_start");
+        assert.equal(next.message.customType, "taskix-context");
+        assert.equal(starts, 1);
+        online = false;
+        await f.emit("session_shutdown");
+        assert.equal(f.timers.size, 0);
+    });
+}
+
 for (const host of ["pi", "omp"]) {
     test(`${host} interruption stops renewal and resumes only on new work`, async () => {
         const f = fixture(host);

@@ -23,8 +23,8 @@ async function fixture(t) {
         toolCall: { name: 'view_file', args: { AbsolutePath: join(root, 'README.md') } }, fullyIdle: true };
     const env = { ...process.env, TASKIX_CONFIG: config, TASKIX_ANTIGRAVITY_DATA_DIR: join(root, 'identity'),
         XDG_STATE_HOME: join(root, 'state'), TASKIX_DECISION_ENABLED: 'false' };
-    async function run(command, input = payload) {
-        const child = spawn(command, { cwd: plugin, env, shell: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    async function run(command, input = payload, overrides = {}) {
+        const child = spawn(command, { cwd: plugin, env: { ...env, ...overrides }, shell: true, stdio: ['pipe', 'pipe', 'pipe'] });
         let stdout = '', stderr = '';
         child.stdout.on('data', data => stdout += data);
         child.stderr.on('data', data => stderr += data);
@@ -77,4 +77,12 @@ test('native_entrypoint_logs_explicit_event_on_invalid_identity', { skip: proces
     assert.match(result.stderr, /Invalid Antigravity hook identity/);
     const log = JSON.parse((await readFile(join(f.root, 'state/taskix/hooks.jsonl'), 'utf8')).trim());
     assert.equal(log.event, 'PreToolUse');
+});
+
+test('native hook delegates to host permissions when Taskix is offline', { skip: process.platform === 'win32' }, async t => {
+    const f = await fixture(t);
+    const result = await f.run('node antigravity/hook.mjs PreToolUse', f.payload, { TASKIX_CONFIG: join(f.root, 'offline.toml') });
+    assert.equal(result.code, 0);
+    assert.deepEqual(JSON.parse(result.stdout), { decision: 'allow' });
+    assert.match(result.stderr, /service unavailable/i);
 });
