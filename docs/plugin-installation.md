@@ -264,6 +264,9 @@ created PRs. Otherwise the workflow uses `GITHUB_TOKEN`; approve its PR workflow
 runs as required by GitHub. See [GitHub token behavior](https://docs.github.com/en/actions/concepts/security/github_token).
 
 The Taskix release archive includes taskix-manager and its Obsidian manifest.
+Use `taskix obsidian setup` to update the desktop plugin and install its local
+IPC client beside the plugin entry point. Start `taskix serve` with the same
+configuration that Taskix Sync uses.
 CLI and plugin installations remain separate operations. Protocol/schema
 versions and third-party dependencies remain independent. Caches without Git
 metadata cannot prove their source commit from the manifest alone.

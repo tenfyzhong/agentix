@@ -1,4 +1,5 @@
 import { startTaskix } from "./support/task-service.mjs";
+import { requestTaskix } from "../obsidian/taskix-sync/service-client.cjs";
 import { choiceAnswers } from "./support/jev.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -98,7 +99,7 @@ test("Obsidian bridge uses real CLI revisions, lease guards and manual Job revie
     const f = await fixture(t);
     const task = await f.run(["task", "add", "--job", f.job.id, "--title", "Bridge"]);
     const { SyncEngine, runService } = loadPlugin();
-    const execute = (args) => runService({ configPath: process.env.TASKIX_CONFIG, vaultPath: f.root }, args);
+    const execute = (args) => runService(requestTaskix, { configPath: process.env.TASKIX_CONFIG, vaultPath: f.root }, args);
     const lookup = async (id) => (await execute(["obsidian", "show", id])).result;
     const files = new Map();
     const notices = [];
@@ -171,7 +172,7 @@ test("Issue bridge preserves Markdown, waits for every Job and requires separate
     assert.equal((await f.run(["job", "show", f.job.id])).status, "PENDING_REVIEW");
     assert.equal((await f.run(["issue", "show", issue.id])).issue.status, "ACTIVE");
     const {SyncEngine,runService} = loadPlugin();
-    const execute = args => runService({configPath:process.env.TASKIX_CONFIG,vaultPath:f.root},args);
+    const execute = args => runService(requestTaskix,{configPath:process.env.TASKIX_CONFIG,vaultPath:f.root},args);
     const lookup = async id => (await execute(["obsidian", "show", id])).result;
     const note = await lookup(issue.id), path=join(f.root,note.path), notices=[];
     const read = async () => {

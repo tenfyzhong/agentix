@@ -2,6 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fixture, loadPlugin, copy, connectionFixture } from "./support/obsidian-plugin.mjs";
 
+test("Obsidian loads the plugin from the application's module context", async (t) => {
+    assert.equal(typeof loadPlugin(), "function");
+    const fixture = await connectionFixture();
+    t.after(() => fixture.plugin.onunload());
+    const connecting = fixture.plugin.connect();
+    assert.deepEqual(copy(fixture.requests[0].args.slice(-2)), ["obsidian", "connection"]);
+    fixture.reply();
+    assert.equal((await connecting).ready, true);
+});
+
 test("Obsidian project folder rename triggers sync and invalidates descendant caches", async (t) => {
     const f = await connectionFixture(); t.after(() => f.plugin.onunload());
     const connecting = f.plugin.connect(); f.reply(); await connecting;
@@ -327,22 +337,21 @@ test("Obsidian deletion during preflight prevents a state write", async (t) => {
 test("Obsidian sends guarded arguments and surfaces structured service errors", async () => {
     let reply = { ok: true, schema_version: 1, result: { status: "ACTIVE" } };
     const invocations = [];
-    const { runService } = loadPlugin({}, {}, { "./service-client.cjs": {
-        async requestTaskix(request, options) {
-            invocations.push({ ...request, options });
-            return reply;
-        },
-    } });
+    const { runService } = loadPlugin();
+    const requestTaskix = async (request, options) => {
+        invocations.push({ ...request, options });
+        return reply;
+    };
     const settings = { configPath: "/config/$(literal).toml", vaultPath: "/vault" };
-    await runService(settings, ["job", "reject", "job_one", "--reason", "$(literal); text"]);
+    await runService(requestTaskix, settings, ["job", "reject", "job_one", "--reason", "$(literal); text"]);
     assert.equal(invocations[0].options.config, settings.configPath);
     assert.equal(invocations[0].cwd, settings.vaultPath);
     assert.ok(invocations[0].args.includes("user:obsidian"));
     assert.ok(invocations[0].args.includes("$(literal); text"));
     reply = { ok: false, schema_version: 1, error: { message: "active lease" } };
-    await assert.rejects(runService(settings, ["task", "cancel", "task_one"]), /active lease/);
+    await assert.rejects(runService(requestTaskix, settings, ["task", "cancel", "task_one"]), /active lease/);
     reply = "malformed response";
-    await assert.rejects(runService(settings, ["obsidian", "snapshot"]));
+    await assert.rejects(runService(requestTaskix, settings, ["obsidian", "snapshot"]));
 });
 
 test("Obsidian ignores a delayed projection echo after the write acknowledgement", async (t) => {

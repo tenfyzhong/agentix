@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { resolve } from "node:path";
 import vm from "node:vm";
 
 export function loadPlugin(obsidian = {}, globals = {}, modules = {}) {
     const module = { exports: {} };
     const filename = new URL("../../obsidian/taskix-sync/main.js", import.meta.url);
-    const require = createRequire(filename);
+    // Obsidian evaluates plugin source with the app's module loader.
+    const require = createRequire(import.meta.url);
     vm.runInNewContext(readFileSync(filename, "utf8"), {
         module, exports: module.exports, console, process, AbortController, setTimeout, clearTimeout,
         require: (id) => id === "obsidian" ? {
@@ -72,6 +74,7 @@ export async function connectionFixture(directory = "11-Agents", globals = {}, {
     const vaultEvents = new Map(), metadataEvents = new Map(), workspaceEvents = new Map();
     class TFile {}
     const file = new TFile();
+    const manifestDir = ".custom-config/plugins/taskix-sync";
     let settingsTab;
     const Plugin = loadPlugin({
         TFile,
@@ -99,13 +102,14 @@ export async function connectionFixture(directory = "11-Agents", globals = {}, {
         },
     }, globals, {
         "node:fs": { realpathSync: (path) => path },
-        "./service-client.cjs": {
+        [resolve("/vault", manifestDir, "service-client.cjs")]: {
             requestTaskix(request, options) {
                 return new Promise((resolve, reject) => requests.push({ ...request, options, resolve, reject }));
             },
         },
     });
     const plugin = new Plugin();
+    plugin.manifest = { dir: manifestDir };
     plugin.app = {
         loadLocalStorage: key => storage.has(key) ? copy(storage.get(key)) : null,
         saveLocalStorage: (key, value) => storage.set(key, copy(value)),

@@ -1,6 +1,6 @@
 # Task, Job and Issue state machines
 
-SQLite enforces these transitions. The desktop Taskix Sync plugin submits saved Obsidian `status` edits through the same CLI; a rejected edit is restored and produces a notification. See [Obsidian setup and supported edits](https://github.com/tenfyzhong/agentix/wiki/Obsidian#status-edits).
+SQLite enforces these transitions. The desktop Taskix Sync plugin submits saved Obsidian `status` edits to `taskix serve` over local IPC. A rejected edit is restored and produces a notification. See [Obsidian setup and supported edits](https://github.com/tenfyzhong/agentix/wiki/Obsidian#status-edits).
 
 ## Task
 

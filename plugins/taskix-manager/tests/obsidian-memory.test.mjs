@@ -4,18 +4,15 @@ import { connectionFixture, loadPlugin } from "./support/obsidian-plugin.mjs";
 
 test("memory document uses the vault service without changing the host environment", async () => {
     const env = { TASKIX_CONFIG: "/config.toml", TASKIX_MEMORY_ENABLED: "false" };
-    const { runService } = loadPlugin({}, { process: { env } }, {
-        "./service-client.cjs": {
-            async requestTaskix({ args, cwd }, { config }) {
-                assert.equal(config, env.TASKIX_CONFIG);
-                assert.equal(cwd, "/vault");
-                assert.deepEqual(Array.from(args.slice(-3)),
-                    ["memory", "document", "11-Agents/Projects/demo/Memory/mem_a.md"]);
-                return { schema_version: 1, ok: true, result: { text: "Canonical database memory" } };
-            },
-        },
-    });
-    const result = await runService({ vaultPath: "/vault" }, ["memory", "document", "11-Agents/Projects/demo/Memory/mem_a.md"]);
+    const { runService } = loadPlugin({}, { process: { env } });
+    const requestTaskix = async ({ args, cwd }, { config }) => {
+        assert.equal(config, env.TASKIX_CONFIG);
+        assert.equal(cwd, "/vault");
+        assert.deepEqual(Array.from(args.slice(-3)),
+            ["memory", "document", "11-Agents/Projects/demo/Memory/mem_a.md"]);
+        return { schema_version: 1, ok: true, result: { text: "Canonical database memory" } };
+    };
+    const result = await runService(requestTaskix, { vaultPath: "/vault" }, ["memory", "document", "11-Agents/Projects/demo/Memory/mem_a.md"]);
     assert.equal(result.result.text, "Canonical database memory");
     assert.equal(env.TASKIX_MEMORY_ENABLED, "false");
 });

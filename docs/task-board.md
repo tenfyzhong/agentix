@@ -2,7 +2,7 @@
 
 ## Human completion in Obsidian
 
-Taskix Sync submits saved status edits through the CLI as `user:obsidian`, with
+Taskix Sync submits saved status edits over local IPC as `user:obsidian`, with
 the displayed revision. Moving a Job note to `COMPLETED` is human acceptance of
 the entire Job: one transaction marks its unfinished Tasks `DONE`, clears their
 phases and blocking reasons, releases their leases, and completes the Job. Existing
