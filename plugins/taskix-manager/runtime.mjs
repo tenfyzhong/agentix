@@ -8,7 +8,7 @@ import { stageTranscript, discussionNotice, selectDiscussion } from "./discussio
 import { visibleMessage, transcriptConversation, recordMessages } from "./conversation.mjs";
 import { routePrompt, withJevMetrics } from "./jev.mjs";
 import { routingReceipt } from "./routing-state.mjs";
-import { runTaskix } from "./taskix-cli.mjs";
+import { runTaskix, HOOK_IPC_TIMEOUT_MS, isTaskixUnavailable } from "./taskix-cli.mjs";
 import { agentFallback } from "./routing-context.mjs";
 export { buildArgs, runTaskix } from "./taskix-cli.mjs";
 
@@ -96,7 +96,8 @@ async function prepareMeasuredPrompt(prompt, options, runner, routing, history =
             return promptContext(prompt, context, scoped, checkedRunner, routing, history);
         });
         return { content, context, ready };
-    } catch {
+    } catch (error) {
+        if (isTaskixUnavailable(error)) throw error;
         return { content: deferPrompt(context, { decision: { reason: "preparation_unavailable" } }, routing), context, ready };
     }
 }
@@ -111,7 +112,8 @@ export async function runHook(event, runner = runTaskix, routing = {}) {
     if (!event.session_id) throw new Error("Hook requires session_id");
     if (event.hook_event_name === "PostToolUseFailure" && event.is_interrupt !== true)
         return {};
-    const options = { cwd: event.cwd, session: event.session_id };
+    const options = { cwd: event.cwd, session: event.session_id,
+        ...(runner === runTaskix ? { timeout: HOOK_IPC_TIMEOUT_MS } : {}) };
     if (event.hook_event_name === "PreCompact") {
         if (await trackingEnabled(options, runner)) {
             try {
@@ -203,7 +205,7 @@ export async function runHook(event, runner = runTaskix, routing = {}) {
 export function registerExtension(
     api,
     host,
-    runner = runTaskix,
+    commandRunner = runTaskix,
     timers = globalThis,
     parameters = {
         type: "object",
@@ -213,6 +215,18 @@ export function registerExtension(
     routing = {},
 ) {
     let active;
+    const runner = (args, options) => commandRunner(args, commandRunner === runTaskix
+        ? { ...options, timeout: HOOK_IPC_TIMEOUT_MS } : options);
+    const allowUnavailable = async (ctx, operation) => {
+        try {
+            return await operation();
+        } catch (error) {
+            if (!isTaskixUnavailable(error)) throw error;
+            ctx.ui?.notify?.("Taskix hook skipped because the service is unavailable", "warning");
+        }
+    };
+    const onHook = (name, handler) => api.on(name, (event, ctx) =>
+        allowUnavailable(ctx, () => handler(event, ctx)));
     // Same-process bridge integration shares native turn IDs without an IPC dependency.
     const turnRegistry = routing.turnRegistry ?? (globalThis[Symbol.for("agentix.discussion.turns")] ??= new Map());
     // Retries of one host call must retain the original authorization input,
@@ -289,18 +303,23 @@ export function registerExtension(
             if (state.cleanup === cleanup) state.cleanup = undefined;
         }
     };
-    api.on("session_start", async (_event, ctx) => {
-        const options = optionsFor(ctx);
-        if (active) {
-            pause(active);
-            if (active.options.session !== options.session)
-                await release(active, "session-end");
-            else if (active.cleanup) await active.cleanup;
-        }
-        const state = { options, tracking: await trackingEnabled(options, runner) };
-        active = state;
+    const startSession = async (state, ctx) => {
+        state.tracking = await trackingEnabled(state.options, runner);
         await runner(["hook", "session-start"], state.options);
+        state.started = true;
         if (active === state && (host !== "opencode" || !state.tracking)) renew(state, ctx);
+    };
+    onHook("session_start", async (_event, ctx) => {
+        const options = optionsFor(ctx);
+        const previous = active;
+        if (previous) {
+            pause(previous);
+            await allowUnavailable(ctx, () => previous.options.session !== options.session
+                ? release(previous, "session-end") : previous.cleanup);
+        }
+        const state = { options };
+        active = state;
+        await startSession(state, ctx);
     });
     api.on("session_before_compact", async (_event, ctx) => {
         const state = stateFor(ctx);
@@ -319,10 +338,10 @@ export function registerExtension(
         if (active === state) active = undefined;
         turnRegistry.delete(state.options.session);
     });
-    api.on("session_shutdown", async (_event, ctx) => {
+    onHook("session_shutdown", async (_event, ctx) => {
         const state = stateFor(ctx);
         if (!state) return;
-        await release(state, "session-end");
+        await allowUnavailable(ctx, () => release(state, "session-end"));
         if (active === state) active = undefined;
         turnRegistry.delete(state.options.session);
     });
@@ -333,10 +352,10 @@ export function registerExtension(
             state.idle = false;
         }
     });
-    api.on("agent_end", async (event, ctx) => {
+    onHook("agent_end", async (event, ctx) => {
         const completedAt = Date.now();
         const state = stateFor(ctx);
-        if (!state) return;
+        if (!state?.started) return;
         if (state.tracking === false) {
             state.aborted = event.messages?.findLast(message => message.role === "assistant")?.stopReason === "aborted" && event.willContinue !== true;
             if (["omp", "opencode"].includes(host) && state.aborted) await release(state, "interrupt");
@@ -376,7 +395,7 @@ export function registerExtension(
     });
     if (host === "opencode") {
         api.on("tracking_enabled", (_event, ctx) => stateFor(ctx)?.tracking !== false);
-        api.on("agent_restored", async (event, ctx) => {
+        onHook("agent_restored", async (event, ctx) => {
             const state = stateFor(ctx);
             if (!state || state.tracking === false || !event.turnId) return;
             state.turn = event.turnId;
@@ -392,9 +411,9 @@ export function registerExtension(
             return state.ownedLease;
         });
         api.on("lease_owned", (_event, ctx) => Boolean(stateFor(ctx)?.ownedLease));
-        api.on("agent_settled", async (_event, ctx) => {
+        onHook("agent_settled", async (_event, ctx) => {
             const state = stateFor(ctx);
-            if (!state || state.tracking === false) return false;
+            if (!state?.started || state.tracking === false) return false;
             state.idle = true;
             // Heartbeat returns changed tasks only, so an empty heartbeat is not
             // evidence that a session owns no lease. Read scoped context once.
@@ -408,14 +427,15 @@ export function registerExtension(
     if (host === "pi") {
         // agent_end can precede auto-retry/compaction/follow-ups. Only release
         // when Pi reports a terminal settle, never during those continuations.
-        api.on("agent_settled", async (_event, ctx) => {
+        onHook("agent_settled", async (_event, ctx) => {
             const state = stateFor(ctx);
             if (state?.aborted && ctx.isIdle()) await release(state, "interrupt");
         });
     }
-    api.on("before_agent_start", async (event, ctx) => {
+    onHook("before_agent_start", async (event, ctx) => {
         const submittedAt = Date.now();
         const state = stateFor(ctx);
+        if (state && !state.started) await startSession(state, ctx);
         if (state ? !state.tracking : !await trackingEnabled(optionsFor(ctx), runner)) return;
         if (state) {
             if (state.cleanup) await state.cleanup;
@@ -434,7 +454,7 @@ export function registerExtension(
             if (state.prompt) await recordMessages([state.prompt], runner, state.options, undefined, {turn_id:state.turn,source:host});
         }
         const options = optionsFor(ctx);
-        const settings = runner === runTaskix && !routing.env
+        const settings = commandRunner === runTaskix && !routing.env
             ? { ...routing, env: await hostEnvironment(options) } : routing;
         const memory = memoryContext(event.prompt, state?.turn || event.turnId || event.turn_id, options, runner, { ...settings, requireEnabled: true });
         let content;
@@ -465,15 +485,15 @@ export function registerExtension(
         async execute(toolCallId, params, signal, _onUpdate, ctx) {
             const options = { ...optionsFor(ctx), signal };
             if (params.args[0] === "lifecycle" && params.args[1] === "classify") {
-                const result = await assessLifecycle(JSON.parse(params.args[2]), options, runner, routing);
+                const result = await assessLifecycle(JSON.parse(params.args[2]), options, commandRunner, routing);
                 return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
             }
             if (params.args[0] === "conversation" && params.args[1] === "classify") {
                 const target = JSON.parse(params.args[2]);
-                const result = await selectDiscussion({target,current_turn:stateFor(ctx)?.turn ?? ctx.turnId},options,runner,routing);
+                const result = await selectDiscussion({target,current_turn:stateFor(ctx)?.turn ?? ctx.turnId},options,commandRunner,routing);
                 return {content:[{type:"text",text:JSON.stringify(result)}],details:result};
             }
-            const context = await runner(["context"], options);
+            const context = await commandRunner(["context"], options);
             const currentToken = async () => {
                 const [kind, command, identifier] = params.args;
                 const current = context.result.task_id;
@@ -485,7 +505,7 @@ export function registerExtension(
                 )
                     return undefined;
                 if (identifier !== current) {
-                    const resolved = await runner(["task", "show", identifier], options);
+                    const resolved = await commandRunner(["task", "show", identifier], options);
                     if (resolved.result.id !== current) return undefined;
                 }
                 return context.result.lease?.token;
@@ -549,7 +569,7 @@ export function registerExtension(
                         requestTokens.delete(requestTokens.keys().next().value);
                 }
             }
-            const result = await runner(params.args, options);
+            const result = await commandRunner(params.args, options);
             return {
                 content: [{ type: "text", text: JSON.stringify(result) }],
                 details: result,

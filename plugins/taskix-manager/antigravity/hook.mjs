@@ -1,5 +1,6 @@
 import { createAntigravityHooks } from './runtime.mjs';
 import { reportHookError } from '../hooks/error-log.mjs';
+import { isTaskixUnavailable } from '../taskix-cli.mjs';
 
 let event;
 try {
@@ -18,6 +19,11 @@ try {
     event.hookEventName = configuredEvent ?? event.hookEventName;
     process.stdout.write(JSON.stringify(await createAntigravityHooks().handle(event)) + '\n');
 } catch (error) {
-    process.exitCode = 1;
+    if (isTaskixUnavailable(error)) {
+        const result = event?.hookEventName === 'PreToolUse' ? { decision: 'allow' } : {};
+        process.stdout.write(JSON.stringify(result) + '\n');
+    } else {
+        process.exitCode = 1;
+    }
     await reportHookError(error, event && { hook_event_name: event.hookEventName, session_id: event.conversationId });
 }

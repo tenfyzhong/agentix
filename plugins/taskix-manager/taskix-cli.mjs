@@ -2,6 +2,16 @@ import { taskEnvironment } from "./environment.mjs";
 import { resolve } from "node:path";
 import { requestTaskix } from "./obsidian/taskix-sync/service-client.cjs";
 
+export const HOOK_IPC_TIMEOUT_MS = 1500;
+const unavailableCodes = new Set(["ENOENT", "ECONNREFUSED", "ECONNRESET", "EPIPE", "ETIMEDOUT"]);
+
+export function isTaskixUnavailable(error) {
+    return unavailableCodes.has(error?.code) || error?.name === "TimeoutError"
+        || error?.cause?.name === "TimeoutError"
+        || error?.cause?.message === "Taskix service is busy or shutting down"
+        || error?.cause?.message === "Taskix service stopped";
+}
+
 const reserved = new Set([
     "--session",
     "--executor",
@@ -35,14 +45,15 @@ export async function runTaskix(args, options = {}) {
     const { config, commandArgs } = connectionOptions(buildArgs(args, options), cwd);
     try {
         const response = await requestTaskix({ op: "command", cwd, args: commandArgs },
-            { cwd, config, signal: options.signal });
+            { cwd, config, signal: options.signal, timeout: options.timeout });
         if (response.schema_version !== 1 || !response.ok)
             throw new Error(response.error?.message || "Unsupported Taskix response");
         return response;
     } catch (error) {
-        const message = ["ENOENT", "ECONNREFUSED"].includes(error.code)
-            ? "Taskix service unavailable. Start taskix serve with the selected configuration."
-            : error.message;
+        let message = error.message;
+        if (error.name === "TimeoutError") message = "Taskix service request timed out.";
+        else if (isTaskixUnavailable(error))
+            message = "Taskix service unavailable. Start taskix serve with the selected configuration.";
         const command = `taskix ${commandArgs.slice(1, 3).filter(arg => /^[a-z][a-z-]*$/.test(arg)).join(" ")}`.trim();
         const failure = new Error(`${command}: ${message}`, { cause: error });
         failure.command = command;

@@ -49,7 +49,8 @@ async function requestTaskix(request, { config, cwd = process.cwd(), env = proce
         signal.addEventListener("abort", abort, { once: true });
         socket.once("close", () => {
             signal.removeEventListener("abort", abort);
-            reject(new Error("Taskix service closed the connection before replying"));
+            reject(Object.assign(new Error("Taskix service closed the connection before replying"),
+                { code: "ECONNRESET" }));
         });
         socket.once("error", reject);
         if (signal.aborted) abort();
