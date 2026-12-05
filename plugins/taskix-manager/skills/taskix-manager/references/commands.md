@@ -271,17 +271,13 @@ completed-scope metadata also causes a safe main-agent fallback.
 
 ## Service diagnostics
 
-```sh
-taskix status --project PROJECT_ID --json
-taskix doctor --json
-```
-
-These top-level commands inspect Memory and metrics, including metrics-only
-services. `memory_enabled` and `memory_online` describe Memory; `metrics.online`
-describes the configured metrics endpoint. Overall `online` means either is
-reachable. Doctor also retains task Plan/document consistency checks (`healthy`)
-and does not initialize missing databases. The old `memory status` and
-`memory doctor` subcommands are no longer accepted.
+Run `taskix serve` with the same configuration used by the host.
+`taskix status --json` reports `online` and the `tasks`, `memory`,
+`decisions`, and `metrics` components. `taskix doctor --json` also checks
+task database and Plan/document consistency. `taskix reload` refreshes the
+running configuration and clears the Decision credential cache. Normal CLI
+and plugin operations use the service. For explicit local recovery with the
+service stopped, use `taskix --offline sync --pending`.
 
 ## Project memory (optional, macOS/Linux)
 

@@ -38,7 +38,7 @@ fn memory_cli_uses_the_environment_switch_without_a_memory_config_section() {
         );
         let response: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(
-            response["result"]["enabled"],
+            response["result"]["memory"]["enabled"],
             matches!(value, Some("true" | "1")),
             "value {value:?}"
         );
@@ -126,7 +126,7 @@ async fn memory_offline_cli_reads_sourced_memories_without_upgrading_schema_27()
 
 #[allow(clippy::too_many_lines)]
 #[test]
-fn memory_daemon_cli_and_offline_fallback_do_not_require_a_vault_or_model_credentials() {
+fn memory_daemon_and_offline_fallback_survive_a_vault_outage_without_model_credentials() {
     let cli = Cli::with_memory();
     let help = cli.run(&["memory", "--help"]);
     assert!(
@@ -159,7 +159,6 @@ fn memory_daemon_cli_and_offline_fallback_do_not_require_a_vault_or_model_creden
         capture.to_str().unwrap(),
     ]);
     cli.ok(&["hook", "session-end", "--session", "discussion"]);
-    std::fs::remove_dir_all(cli.dir.path().join("vault")).unwrap();
     let log = std::fs::File::create(cli.dir.path().join("daemon.log")).unwrap();
     let mut daemon = Daemon(
         cli.command(&["serve"])
@@ -173,8 +172,8 @@ fn memory_daemon_cli_and_offline_fallback_do_not_require_a_vault_or_model_creden
         let output = cli.run(&["status", "--project", project]);
         if output.status.success() {
             let status: Value = serde_json::from_slice(&output.stdout).unwrap();
-            if status["result"]["online"] == true
-                && status["result"]["sources"].as_i64().unwrap_or(0) > 0
+            if status["result"]["memory"]["online"] == true
+                && status["result"]["memory"]["sources"].as_i64().unwrap_or(0) > 0
             {
                 break;
             }
@@ -190,6 +189,7 @@ fn memory_daemon_cli_and_offline_fallback_do_not_require_a_vault_or_model_creden
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+    std::fs::remove_dir_all(cli.dir.path().join("vault")).unwrap();
     let input = cli.dir.path().join("memory.json");
     std::fs::write(&input,json!({"title":"离线约束","conclusion":"离线可用","rationale":"用户要求","scope":"project","tags":[],"kind":"user_decision","evidence":[]}).to_string()).unwrap();
     let created = cli.ok(&[
@@ -279,7 +279,7 @@ fn memory_reload_rejects_ipc_limits_without_changing_the_running_configuration()
     );
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        if cli.ok(&["status"])["online"] == true {
+        if cli.ok(&["status"])["memory"]["online"] == true {
             break;
         }
         assert!(
@@ -296,22 +296,22 @@ fn memory_reload_rejects_ipc_limits_without_changing_the_running_configuration()
     .unwrap();
     let result = cli.run(&["reload"]);
     assert!(!result.status.success(), "IPC bounds require a restart");
-    assert_eq!(cli.ok(&["status"])["model"], "gpt-6-astra");
-    assert_eq!(cli.ok(&["status"])["memory_enabled"], true);
-    assert_eq!(cli.ok(&["status"])["enabled"], true);
+    assert_eq!(cli.ok(&["status"])["memory"]["model"], "gpt-6-astra");
+    assert_eq!(cli.ok(&["status"])["memory"]["enabled"], true);
+    assert_eq!(cli.ok(&["status"])["online"], true);
     std::fs::write(&path, config.replace("gpt-6-astra", "gpt-6-sol")).unwrap();
     assert_eq!(cli.ok(&["reload"])["reloaded"], true);
-    assert_eq!(cli.ok(&["status"])["model"], "gpt-6-sol");
+    assert_eq!(cli.ok(&["status"])["memory"]["model"], "gpt-6-sol");
     std::fs::write(&path, format!("{config}reasoning_effort='low'\n")).unwrap();
     assert_eq!(cli.ok(&["reload"])["reloaded"], true);
-    assert_eq!(cli.ok(&["status"])["reasoning_effort"], "low");
+    assert_eq!(cli.ok(&["status"])["memory"]["reasoning_effort"], "low");
     assert_eq!(
-        cli.ok(&["doctor"])["configuration"]["reasoning_effort"],
+        cli.ok(&["doctor"])["memory"]["configuration"]["reasoning_effort"],
         "low"
     );
     std::fs::write(&path, format!("{config}reasoning_effort='loow'\n")).unwrap();
     assert!(!cli.run(&["reload"]).status.success());
-    assert_eq!(cli.ok(&["status"])["reasoning_effort"], "low");
+    assert_eq!(cli.ok(&["status"])["memory"]["reasoning_effort"], "low");
 }
 
 #[allow(clippy::too_many_lines)]
@@ -342,7 +342,7 @@ fn memory_service_restores_read_only_notes_through_the_real_cli() {
             .unwrap(),
     );
     let deadline = Instant::now() + Duration::from_secs(10);
-    while cli.ok(&["status"])["online"] != true {
+    while cli.ok(&["status"])["memory"]["online"] != true {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -443,7 +443,7 @@ fn memory_service_restores_read_only_notes_through_the_real_cli() {
             .unwrap(),
     );
     let deadline = Instant::now() + Duration::from_secs(10);
-    while cli.ok(&["status"])["online"] != true {
+    while cli.ok(&["status"])["memory"]["online"] != true {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -468,7 +468,9 @@ fn start_memory(cli: &Cli, expected_sources: i64) -> Daemon {
         let status = cli.run(&["status"]);
         if status.status.success() {
             let value: Value = serde_json::from_slice(&status.stdout).unwrap();
-            if value["result"]["online"] == true && value["result"]["sources"] == expected_sources {
+            if value["result"]["memory"]["online"] == true
+                && value["result"]["memory"]["sources"] == expected_sources
+            {
                 return daemon;
             }
         }
@@ -540,7 +542,7 @@ fn memory_replay_retries_a_failed_acknowledged_receipt_after_later_receipts_succ
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let status = cli.ok(&["status"]);
-        if status["background_errors"]
+        if status["memory"]["background_errors"]
             .to_string()
             .contains("injected transient replay failure")
         {
@@ -589,7 +591,9 @@ fn memory_replay_retries_a_failed_acknowledged_receipt_after_later_receipts_succ
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut count;
     loop {
-        count = cli.ok(&["status"])["sources"].as_i64().unwrap_or(0);
+        count = cli.ok(&["status"])["memory"]["sources"]
+            .as_i64()
+            .unwrap_or(0);
         if count == 3 || Instant::now() >= deadline {
             break;
         }
@@ -747,16 +751,33 @@ fn memory_restore_replays_acknowledged_sources_and_rejects_a_forked_task_history
             .unwrap();
         pool.close().await;
     });
-    let rejected = cli.run(&["serve"]);
-    assert!(!rejected.status.success());
-    assert!(
-        format!(
-            "{}{}",
-            String::from_utf8_lossy(&rejected.stdout),
-            String::from_utf8_lossy(&rejected.stderr)
-        )
-        .contains("histories differ")
+    let log = cli.dir.path().join("forked.log");
+    let mut daemon = Daemon(
+        cli.command(&["serve"])
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(&log).unwrap())
+            .spawn()
+            .unwrap(),
     );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let status = cli.ok(&["status"]);
+        if status["tasks"]["online"] == true
+            && std::fs::read_to_string(&log)
+                .unwrap()
+                .contains("histories differ")
+        {
+            assert_eq!(status["memory"]["online"], false);
+            break;
+        }
+        assert!(daemon.0.try_wait().unwrap().is_none());
+        assert!(
+            Instant::now() < deadline,
+            "{}",
+            std::fs::read_to_string(&log).unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
@@ -776,9 +797,9 @@ fn memory_diagnostics_handle_a_missing_database_directory_without_creating_it() 
     .unwrap();
     let doctor = cli.ok(&["doctor"]);
     assert_eq!(doctor["online"], false);
-    assert_eq!(doctor["database"]["exists"], false);
+    assert_eq!(doctor["memory"]["database"]["exists"], false);
     let status = cli.ok(&["status"]);
-    assert_eq!(status["initialized"], false);
+    assert_eq!(status["memory"]["initialized"], false);
     assert_eq!(status["online"], false);
     assert!(!directory.exists());
 }
@@ -794,8 +815,8 @@ fn memory_doctor_reports_invalid_model_configuration_without_a_provider_request(
     )
     .unwrap();
     let result = cli.ok(&["doctor"]);
-    assert_eq!(result["configuration"]["valid"], false);
-    assert_eq!(result["database"]["exists"], false);
+    assert_eq!(result["memory"]["configuration"]["valid"], false);
+    assert_eq!(result["memory"]["database"]["exists"], false);
     assert!(!cli.dir.path().join("memory.sqlite3").exists());
 }
 
@@ -956,7 +977,7 @@ async fn memory_extracts_compact_and_exit_sources_without_calling_decisions() {
             .unwrap(),
     );
     let deadline = Instant::now() + Duration::from_secs(10);
-    while cli.ok(&["status"])["online"] != true {
+    while cli.ok(&["status"])["memory"]["online"] != true {
         assert!(Instant::now() < deadline, "Memory service did not start");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
@@ -1230,7 +1251,7 @@ fn service_diagnostics_report_metrics_without_memory() {
         let result = cli.ok(&["status"]);
         if result["metrics"]["online"] == true {
             assert_eq!(result["online"], true);
-            assert_eq!(result["memory_enabled"], false);
+            assert_eq!(result["memory"]["enabled"], false);
             break;
         }
         assert!(daemon.0.try_wait().unwrap().is_none());
@@ -1239,7 +1260,7 @@ fn service_diagnostics_report_metrics_without_memory() {
     }
     let doctor = cli.ok(&["doctor"]);
     assert_eq!(doctor["metrics"]["online"], true);
-    assert!(doctor["missing_plans"].is_array());
+    assert!(doctor["tasks"]["missing_plans"].is_array());
     assert!(!cli.dir.path().join("memory.sqlite3").exists());
     for command in ["status", "doctor"] {
         assert_eq!(cli.run(&["memory", command]).status.code(), Some(2));
@@ -1269,7 +1290,7 @@ fn service_doctor_does_not_initialize_a_missing_task_database() {
     let cli = Cli::new();
     std::fs::remove_file(cli.dir.path().join("state.sqlite3")).unwrap();
     let result = cli.ok(&["doctor"]);
-    assert_eq!(result["task_database_exists"], false);
-    assert_eq!(result["healthy"], false);
+    assert_eq!(result["tasks"]["database_exists"], false);
+    assert_eq!(result["tasks"]["healthy"], false);
     assert!(!cli.dir.path().join("state.sqlite3").exists());
 }

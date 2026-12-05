@@ -54,7 +54,7 @@ test("folder menu restores an archived project and reports a pending move", asyn
     f.reply(null, undefined, { id: "prj_demo", key: "Demo", document_directory: "Archived Projects/Demo", revision: 7, archived_at: 1 });
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(Array.from(f.requests.at(-1).args.slice(-7, -1)), ["project", "unarchive", "prj_demo", "--expect-revision", "7", "--idempotency-key"]);
-    f.requests.at(-1).callback(null, JSON.stringify({ schema_version: 1, ok: true, result: {}, projection_pending: "destination exists" }), "");
+    f.requests.at(-1).resolve({ schema_version: 1, ok: true, result: {}, projection_pending: "destination exists" });
     await action;
     assert.match(f.notices.at(-1).message, /document move is pending/);
 });

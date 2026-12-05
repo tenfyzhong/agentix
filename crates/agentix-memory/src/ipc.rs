@@ -92,7 +92,7 @@ impl IpcClient {
     pub async fn call_with_timeout(&self, request: Value, timeout: Duration) -> Result<Value> {
         tokio::time::timeout(timeout, self.call_inner(request))
             .await
-            .context("memory service request timeout")?
+            .context("Taskix service request timeout")?
     }
     async fn call_inner(&self, request: Value) -> Result<Value> {
         let mut stream = transport::connect(&self.path).await?;
@@ -103,13 +103,13 @@ impl IpcClient {
         )
         .await?;
         let reply = read_frame(&mut stream, self.config.max_response_bytes).await?;
-        ensure!(reply["version"] == 1, "unsupported memory service protocol");
+        ensure!(reply["version"] == 1, "unsupported Taskix service protocol");
         ensure!(
             reply["ok"] == true,
             "{}",
             reply["error"]
                 .as_str()
-                .unwrap_or("memory service request failed")
+                .unwrap_or("Taskix service request failed")
         );
         Ok(reply["result"].clone())
     }
@@ -127,14 +127,14 @@ async fn handle_connection(
     let result = if request["version"] == 1 {
         handler.handle(request["request"].clone()).await
     } else {
-        Err(anyhow::anyhow!("unsupported memory service protocol"))
+        Err(anyhow::anyhow!("unsupported Taskix service protocol"))
     };
     let mut reply = match result {
         Ok(result) => json!({"version":1,"ok":true,"result":result}),
         Err(error) => json!({"version":1,"ok":false,"error":error.to_string()}),
     };
     if serde_json::to_vec(&reply)?.len() > config.max_response_bytes {
-        reply = json!({"version":1,"ok":false,"error":"memory response exceeds budget; use a smaller page"});
+        reply = json!({"version":1,"ok":false,"error":"Taskix response exceeds budget; use a smaller page"});
     }
     tokio::time::timeout(
         Duration::from_secs(5),
@@ -147,7 +147,7 @@ async fn read_frame(stream: &mut (impl AsyncRead + Unpin), limit: usize) -> Resu
     let length = usize::try_from(stream.read_u32().await?)?;
     ensure!(
         length > 0 && length <= limit,
-        "memory request or response exceeds budget"
+        "Taskix request or response exceeds budget"
     );
     let mut bytes = vec![0; length];
     stream.read_exact(&mut bytes).await?;
@@ -161,7 +161,7 @@ async fn write_frame(
     let bytes = serde_json::to_vec(value)?;
     ensure!(
         bytes.len() <= limit,
-        "memory request or response exceeds budget"
+        "Taskix request or response exceeds budget"
     );
     stream.write_u32(u32::try_from(bytes.len())?).await?;
     stream.write_all(&bytes).await?;

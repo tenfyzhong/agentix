@@ -38,11 +38,17 @@ pub fn key(entry: &str) -> Result<String> {
     if let Some(key) = cache.get(&identity) {
         return Ok(key.clone());
     }
-    let mut command = Command::new("pass");
-    command.args(["show", "--", entry]);
-    let key = read_key(command, Duration::from_mins(2))?;
+    let key = decrypt(entry, Duration::from_mins(2))?;
     cache.insert(identity, key.clone());
     Ok(key)
+}
+
+/// Resolve one entry with a caller-owned timeout and cache.
+pub fn decrypt(entry: &str, timeout: Duration) -> Result<String> {
+    validate_entry(entry)?;
+    let mut command = Command::new("pass");
+    command.args(["show", "--", entry]);
+    read_key(command, timeout)
 }
 
 fn read_key(mut command: Command, timeout: Duration) -> Result<String> {

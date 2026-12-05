@@ -30,10 +30,10 @@ impl Listener {
             .open(path.with_extension("lock"))?;
         ensure!(
             lock.metadata()?.uid() == uid(),
-            "foreign memory service lock"
+            "foreign Taskix service lock"
         );
         lock.try_lock()
-            .context("conflict: memory service already running")?;
+            .context("conflict: Taskix service already running")?;
         if path.exists() {
             check_private(&path, false)?;
             ensure!(
@@ -72,10 +72,10 @@ pub(super) async fn connect(path: &Path) -> Result<UnixStream> {
     check_private(path, false)?;
     let stream = UnixStream::connect(path)
         .await
-        .context("memory service unavailable")?;
+        .context("Taskix service unavailable")?;
     ensure!(
         stream.peer_cred()?.uid() == uid(),
-        "foreign memory service peer"
+        "foreign Taskix service peer"
     );
     Ok(stream)
 }
@@ -93,7 +93,7 @@ pub(super) fn socket_path(database: &Path) -> Result<PathBuf> {
             .join(database.file_name().context("missing database filename")?)
     };
     let key = crate::retrieval::digest(&canonical.to_string_lossy());
-    Ok(PathBuf::from(format!("/tmp/taskix-memory-{}", uid())).join(format!("{}.sock", &key[..24])))
+    Ok(PathBuf::from(format!("/tmp/taskix-ipc-{}", uid())).join(format!("{}.sock", &key[..24])))
 }
 fn check_private(path: &Path, directory: bool) -> Result<()> {
     let meta = std::fs::symlink_metadata(path)?;
@@ -102,7 +102,7 @@ fn check_private(path: &Path, directory: bool) -> Result<()> {
             && !meta.file_type().is_symlink()
             && (!directory || meta.is_dir())
             && meta.permissions().mode().trailing_zeros() >= 6,
-        "memory IPC path must be private and owned by the current user"
+        "Taskix IPC path must be private and owned by the current user"
     );
     Ok(())
 }

@@ -324,27 +324,25 @@ test("Obsidian deletion during preflight prevents a state write", async (t) => {
     assert.equal(f.calls.length, 0);
 });
 
-test("Obsidian subprocess uses argument arrays and surfaces structured CLI errors", async () => {
+test("Obsidian sends guarded arguments and surfaces structured service errors", async () => {
     let reply = { ok: true, schema_version: 1, result: { status: "ACTIVE" } };
     const invocations = [];
-    const { runCli } = loadPlugin({}, {}, { "node:child_process": {
-        execFile(binary, args, options, callback) {
-            invocations.push({ binary, args, options });
-            const child = { kill() {} };
-            queueMicrotask(() => callback(reply.ok ? null : new Error("exit 1"), typeof reply === "string" ? reply : JSON.stringify(reply), ""));
-            return child;
+    const { runService } = loadPlugin({}, {}, { "./service-client.cjs": {
+        async requestTaskix(request, options) {
+            invocations.push({ ...request, options });
+            return reply;
         },
     } });
-    const settings = { cliPath: "/bin/task cli", configPath: "/config/$(literal).toml", vaultPath: "/vault" };
-    await runCli(settings, ["job", "reject", "job_one", "--reason", "$(literal); text"]);
-    assert.equal(invocations[0].binary, settings.cliPath);
-    assert.ok(invocations[0].args.includes(settings.configPath));
+    const settings = { configPath: "/config/$(literal).toml", vaultPath: "/vault" };
+    await runService(settings, ["job", "reject", "job_one", "--reason", "$(literal); text"]);
+    assert.equal(invocations[0].options.config, settings.configPath);
+    assert.equal(invocations[0].cwd, settings.vaultPath);
+    assert.ok(invocations[0].args.includes("user:obsidian"));
     assert.ok(invocations[0].args.includes("$(literal); text"));
-    assert.equal(invocations[0].options.shell, undefined);
     reply = { ok: false, schema_version: 1, error: { message: "active lease" } };
-    await assert.rejects(runCli(settings, ["task", "cancel", "task_one"]), /active lease/);
+    await assert.rejects(runService(settings, ["task", "cancel", "task_one"]), /active lease/);
     reply = "malformed response";
-    await assert.rejects(runCli(settings, ["obsidian", "snapshot"]));
+    await assert.rejects(runService(settings, ["obsidian", "snapshot"]));
 });
 
 test("Obsidian ignores a delayed projection echo after the write acknowledgement", async (t) => {

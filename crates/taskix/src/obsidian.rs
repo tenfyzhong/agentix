@@ -210,6 +210,10 @@ fn sync_plugin(root: &Path, config_path: &Path, changes: &mut Vec<Change>) -> Re
             include_str!("../../../plugins/taskix-manager/obsidian/taskix-sync/manifest.json"),
         ),
         (
+            "service-client.cjs",
+            include_str!("../../../plugins/taskix-manager/obsidian/taskix-sync/service-client.cjs"),
+        ),
+        (
             "styles.css",
             include_str!("../../../plugins/taskix-manager/obsidian/taskix-sync/styles.css"),
         ),
@@ -225,9 +229,7 @@ fn sync_plugin(root: &Path, config_path: &Path, changes: &mut Vec<Change>) -> Re
     let object = settings
         .as_object_mut()
         .context("Taskix Sync settings must be a JSON object")?;
-    object
-        .entry("cliPath")
-        .or_insert(json!(std::env::current_exe()?.canonicalize()?));
+    object.remove("cliPath");
     object
         .entry("configPath")
         .or_insert(json!(config_path.canonicalize()?));

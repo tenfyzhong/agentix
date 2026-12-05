@@ -262,8 +262,8 @@ for (const protocol of ["typesafe", "openai_decisions", "gemini"]) {
         const env = { ...custom(protocol), TASKIX_DECISION_URL: url, http_proxy: proxy.url };
         const args = { prompt: "Continue", context: { project_id: "p" }, options, runner };
         const globalFetch = globalThis.fetch;
-        assert.equal((await routePrompt({ ...args, env })).decision.action, "resume");
-        assert.equal((await routePrompt({ ...args, env: { ...env, NO_PROXY: "127.0.0.1" } })).decision.action, "resume");
+        assert.equal((await routePrompt({ ...args, env, fetch: globalThis.fetch })).decision.action, "resume");
+        assert.equal((await routePrompt({ ...args, env: { ...env, NO_PROXY: "127.0.0.1" }, fetch: globalThis.fetch })).decision.action, "resume");
         assert.equal(globalThis.fetch, globalFetch);
         assert.deepEqual(requests, [
             { via: "proxy", url, auth: expectedAuth },
@@ -279,7 +279,7 @@ for (const protocol of ["typesafe", "openai_decisions", "gemini"]) {
             socket.end("HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n");
         });
         const env = { ...custom(protocol), TASKIX_DECISION_URL: "https://decisions.example.invalid/evaluate", HTTPS_PROXY: proxy.url };
-        const result = await routePrompt({ prompt: "Continue", context: { project_id: "p" }, options, runner, env });
+        const result = await routePrompt({ prompt: "Continue", context: { project_id: "p" }, options, runner, env, fetch: globalThis.fetch });
         assert.equal(result.decision.action, "agent");
         assert.deepEqual(connects, [{ url: "decisions.example.invalid:443", auth: [undefined, undefined] }]);
     });

@@ -259,5 +259,5 @@ fn directory_registration_recovers_pending_projection_without_duplicate_projects
     std::fs::remove_file(projects).unwrap();
     assert_eq!(cli.ok(&["context"])["project_id"], project["id"]);
     assert_eq!(cli.ok(&["project", "list"]).as_array().unwrap().len(), 1);
-    assert_eq!(cli.ok(&["doctor"])["healthy"], true);
+    assert_eq!(cli.ok(&["doctor"])["tasks"]["healthy"], true);
 }

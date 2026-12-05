@@ -128,7 +128,7 @@ fn legacy_dashboard_migration_preserves_conflicts_and_recovers_in_a_new_process(
         properties(&root.join("Projects/Demo/Board.md"))["updated_at"],
         updated
     );
-    assert_eq!(cli.ok(&["doctor"])["healthy"], true);
+    assert_eq!(cli.ok(&["doctor"])["tasks"]["healthy"], true);
 }
 
 #[test]
@@ -153,7 +153,7 @@ fn real_backup_relative_paths_survive_two_vault_moves() {
         toml::Value::String(documents["archive_directory"].as_str().unwrap().to_owned());
     fs::write(&config_path, toml::to_string(&config).unwrap()).unwrap();
     cli.ok(&["sync"]);
-    assert_eq!(cli.ok(&["doctor"])["healthy"], true);
+    assert_eq!(cli.ok(&["doctor"])["tasks"]["healthy"], true);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let snapshot = || {
         runtime.block_on(async {
@@ -171,7 +171,7 @@ fn real_backup_relative_paths_survive_two_vault_moves() {
         config["documents"]["root"] = toml::Value::String(root.to_str().unwrap().to_owned());
         fs::write(&config_path, toml::to_string(&config).unwrap()).unwrap();
         cli.ok(&["sync"]);
-        assert_eq!(cli.ok(&["doctor"])["healthy"], true);
+        assert_eq!(cli.ok(&["doctor"])["tasks"]["healthy"], true);
         let after = snapshot();
         for kind in ["projects", "jobs", "plans"] {
             let field = match kind {
@@ -229,7 +229,7 @@ fn cli_doctor_resolves_relative_archived_plans_after_two_vault_moves() {
         .to_owned();
     cli.ok(&["project", "archive", &project]);
     cli.ok(&["sync"]);
-    assert_eq!(cli.ok(&["doctor"])["healthy"], true);
+    assert_eq!(cli.ok(&["doctor"])["tasks"]["healthy"], true);
     let config_path = cli.dir.path().join("config.toml");
     let mut config: toml::Value =
         toml::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
@@ -240,7 +240,7 @@ fn cli_doctor_resolves_relative_archived_plans_after_two_vault_moves() {
         config["documents"]["root"] = toml::Value::String(root.to_str().unwrap().to_owned());
         fs::write(&config_path, toml::to_string(&config).unwrap()).unwrap();
         cli.ok(&["sync"]);
-        assert_eq!(cli.ok(&["doctor"])["healthy"], true);
+        assert_eq!(cli.ok(&["doctor"])["tasks"]["healthy"], true);
         let plan = cli.ok(&["plan", "show", &task]);
         assert!(
             plan["path"]
@@ -317,7 +317,7 @@ fn cli_project_archive_restores_dashboard_and_task_visibility_in_obsidian() {
         "# Keep authored text"
     );
     assert_eq!(cli.ok(&["project", "list"]).as_array().unwrap().len(), 1);
-    assert_eq!(cli.ok(&["doctor"])["healthy"], true);
+    assert_eq!(cli.ok(&["doctor"])["tasks"]["healthy"], true);
 }
 
 #[test]
@@ -379,7 +379,7 @@ fn cli_dependency_graph_and_task_notes_follow_cross_job_changes() {
     let text = fs::read_to_string(&path).unwrap();
     assert!(!text.contains(&format!("{a} --> {c}")));
     assert!(text.contains(&format!("{a} --> {b}")));
-    assert_eq!(cli.ok(&["doctor"])["healthy"], true);
+    assert_eq!(cli.ok(&["doctor"])["tasks"]["healthy"], true);
 }
 
 #[test]

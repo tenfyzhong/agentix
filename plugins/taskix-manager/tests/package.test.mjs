@@ -271,6 +271,7 @@ test("npm package contains all host manifests, hooks and resources but no tests"
         "skills/taskix-manager/references/commands.md",
         "obsidian/taskix-sync/manifest.json",
         "obsidian/taskix-sync/main.js",
+        "obsidian/taskix-sync/service-client.cjs",
         "obsidian/taskix-sync/styles.css",
         "README.md",
     ])

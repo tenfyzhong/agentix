@@ -1,3 +1,4 @@
+import { startTaskix } from "./support/task-service.mjs";
 import { choiceAnswers } from "./support/jev.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -56,17 +57,24 @@ async function fixture(t, session) {
     });
     const root = join(dir, "vault");
     await mkdir(join(root, ".obsidian"), { recursive: true });
-    const run = async (args, options = {}) =>
-        (await runTaskix(args, { cwd: dir, ...options })).result;
-    await run([
-        "init",
-        "--root",
-        root,
-        "--directory",
-        "Tasks \u{2603}",
-        "--database",
-        join(dir, "tasks.sqlite3"),
-    ]);
+    const run = async (args, options = {}) => {
+        if (args[0] === "doctor") await runTaskix(["sync", "--pending"], { cwd: dir });
+        if (["status", "doctor", "reload"].includes(args[0])) {
+            return JSON.parse(execFileSync("taskix", ["--json", ...args], { cwd: dir, encoding: "utf8" })).result;
+        }
+        return (await runTaskix(args, { cwd: dir, ...options })).result;
+    };
+    const config = process.env.TASKIX_CONFIG;
+    execFileSync("taskix", ["--config", config, "init", "--root", root,
+        "--directory", "Tasks ☃", "--database", join(dir, "tasks.sqlite3")], { cwd: dir });
+    let stop;
+    const restart = async (env = {}) => {
+        if (stop) await stop();
+        stop = await startTaskix("taskix", config, dir, { ...process.env,
+            TASKIX_MEMORY_ENABLED: "false", TASKIX_DECISION_ENABLED: "false", ...env });
+    };
+    cleanup.push(async () => { if (stop) await stop(); });
+    await restart();
     const project = await run([
         "project",
         "register",
@@ -83,14 +91,14 @@ async function fixture(t, session) {
         "--title",
         "Integration",
     ], { session });
-    return { dir, root, project, job, run, cleanup };
+    return { dir, root, project, job, run, cleanup, restart };
 }
 
 test("Obsidian bridge uses real CLI revisions, lease guards and manual Job review", async (t) => {
     const f = await fixture(t);
     const task = await f.run(["task", "add", "--job", f.job.id, "--title", "Bridge"]);
-    const { SyncEngine, runCli } = loadPlugin();
-    const execute = (args) => runCli({ cliPath: "taskix", configPath: process.env.TASKIX_CONFIG, vaultPath: f.root }, args);
+    const { SyncEngine, runService } = loadPlugin();
+    const execute = (args) => runService({ configPath: process.env.TASKIX_CONFIG, vaultPath: f.root }, args);
     const lookup = async (id) => (await execute(["obsidian", "show", id])).result;
     const files = new Map();
     const notices = [];
@@ -142,6 +150,7 @@ test("Obsidian bridge uses real CLI revisions, lease guards and manual Job revie
     assert.equal(Object.hasOwn(approved, "completedDate"), false);
     const job = await f.run(["job", "show", f.job.id]);
     assert.ok(job.completed_at);
+    await f.run(["sync", "--pending"]);
     assert.match(await readFile(join(f.root, "Tasks \u{2603}", job.document_path), "utf8"), /status: "COMPLETED"/);
     assert.equal(notices.length, 1);
 });
@@ -161,8 +170,8 @@ test("Issue bridge preserves Markdown, waits for every Job and requires separate
     await f.run(["task", "done", task.id], owner);
     assert.equal((await f.run(["job", "show", f.job.id])).status, "PENDING_REVIEW");
     assert.equal((await f.run(["issue", "show", issue.id])).issue.status, "ACTIVE");
-    const {SyncEngine,runCli} = loadPlugin();
-    const execute = args => runCli({cliPath:"taskix",configPath:process.env.TASKIX_CONFIG,vaultPath:f.root},args);
+    const {SyncEngine,runService} = loadPlugin();
+    const execute = args => runService({configPath:process.env.TASKIX_CONFIG,vaultPath:f.root},args);
     const lookup = async id => (await execute(["obsidian", "show", id])).result;
     const note = await lookup(issue.id), path=join(f.root,note.path), notices=[];
     const read = async () => {
@@ -305,6 +314,7 @@ for (const host of ["pi", "omp"]) {
         const job = await f.run(["job", "show", f.job.id]);
         assert.equal(job.status, "PENDING_REVIEW");
         await f.run(["job", "approve", job.id]);
+        await f.run(["sync", "--pending"]);
         const body = await readFile(
             join(f.root, "Tasks \u{2603}", job.document_path),
             "utf8",
@@ -317,7 +327,7 @@ for (const host of ["pi", "omp"]) {
         assert.ok(note.path.includes("/Tasks/"));
         assert.ok(body.includes(`project_id: ${JSON.stringify(job.project_id)}`));
         assert.doesNotMatch(body, /^projects:/m);
-        assert.equal((await f.run(["doctor"])).healthy, true);
+        assert.equal((await f.run(["doctor"])).tasks.healthy, true);
     });
 }
 
@@ -430,7 +440,7 @@ for (const host of ["pi", "omp"]) {
             assert.deepEqual(await f.run(["event", "list"]), events);
             await assert.rejects(x.invoke([entity, "delete", "missing"], "delete-once"), /idempotency|different/);
             await assert.rejects(f.run(["task", "show", task.id]), /not_found/);
-            assert.equal((await f.run(["doctor"])).healthy, true);
+            assert.equal((await f.run(["doctor"])).tasks.healthy, true);
         });
     }
 }
@@ -472,7 +482,7 @@ for (const host of ["codex", "claude"]) {
             const f = await fixture(t);
             const root = join(f.dir, "installed plugin \u{2603}");
             await mkdir(root);
-            for (const path of ["hooks", "runtime.mjs", "environment.mjs", "memory.mjs", "taskix-cli.mjs", "routing-context.mjs", "conversation.mjs", "discussion.mjs", "lifecycle.mjs", "jev.mjs", "decision-provider.mjs", "pass.mjs", "jev-io.mjs", "routing-state.mjs", "jev-metrics.mjs", "jev-metrics-worker.mjs", "metrics-schema.sql", `.${host}-plugin`]) {
+            for (const path of ["hooks", "runtime.mjs", "environment.mjs", "memory.mjs", "taskix-cli.mjs", "obsidian", "routing-context.mjs", "conversation.mjs", "discussion.mjs", "lifecycle.mjs", "jev.mjs", "decision-provider.mjs", "jev-io.mjs", "routing-state.mjs", "jev-metrics.mjs", "jev-metrics-worker.mjs", "metrics-schema.sql", `.${host}-plugin`]) {
                 await cp(resolve(path), join(root, path), { recursive: true });
             }
             const task = await f.run([
@@ -726,6 +736,7 @@ test("Codex plan discussions attach explicitly through the real CLI", async (t) 
         "Plan the feature", "Which scope?\n\n- Local: This project", "Which scope?\nLocal",
         "<proposed_plan>\n# Feature\nUse local scope\n</proposed_plan>", "Implement the plan.", "Implemented",
     ]);
+    await f.run(["sync", "--pending"]);
     const doc = await readFile(join(f.root, "Tasks \u{2603}", first.document_path), "utf8");
     assert.ok(doc.includes("    Plan the feature"));
     assert.ok(doc.includes("> # Feature"));
@@ -775,6 +786,7 @@ for (const host of ["codex", "claude"]) test(`${host} Jev prompt and tool hooks 
     t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
     const config = JSON.parse(await readFile(resolve("hooks/hooks.json"), "utf8"));
     const env = { TASKIX_DECISION_ENABLED: "true", TASKIX_DECISION_URL: `http://127.0.0.1:${server.address().port}/v1/systemone`, TASKIX_DECISION_API_KEY: "integration-key" };
+    await f.restart(env);
     const event = { session_id: "jev-process", cwd: f.dir, ...(host === "codex" ? { turn_id: "turn_1" } : {}) };
     const hook = (name, extra = {}) => hookProcess({ ...event, hook_event_name: name, ...extra }, config.hooks[name][0].hooks[0].command, host, resolve("."), "/bin/sh", env);
     const prompt = await hook("UserPromptSubmit", { prompt: "Asia" });
@@ -858,6 +870,7 @@ for (const host of ["codex", "claude", "pi", "omp"]) for (const changed of [fals
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
     const env = { TASKIX_DECISION_ENABLED: "true", TASKIX_DECISION_URL: `http://127.0.0.1:${server.address().port}`, TASKIX_DECISION_API_KEY: "fixture-key", TASKIX_DECISION_METRICS_ENABLED: "false" };
+    await f.restart(env);
     let content;
     if (["pi", "omp"].includes(host)) {
         const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
@@ -986,6 +999,7 @@ for (const host of ["codex","claude","pi","omp"]) for (const mode of ["create","
     const draft=(await runTaskix(['conversation','list','--full'],options)).result;
     assert.equal(draft.turns.length,1);
     assert.equal(draft.turns[0].messages[0].text,'Unrelated topic');
+    await f.run(["sync", "--pending"]);
     const note=await readFile(join(f.root,'Tasks ☃',job.document_path),'utf8');
     assert.ok(note.includes('Why are messages truncated?'));
     assert.ok(note.includes('Keep short messages in one card'));
@@ -1008,6 +1022,7 @@ test("packaged_discussion_cli_returns_guarded_arguments_and_attaches_the_origina
     const packaged = join(f.dir, "packaged plugin");
     await mkdir(packaged);
     const pkg = JSON.parse(await readFile("package.json", "utf8"));
+    await cp(resolve("obsidian"), join(packaged, "obsidian"), { recursive: true });
     for (const file of ["package.json", ...pkg.files.filter(file => file.endsWith(".mjs"))]) {
         await cp(resolve(file), join(packaged, file));
     }
@@ -1052,6 +1067,7 @@ for (const host of ["codex", "claude", "pi", "omp"]) test(`${host} lifecycle ass
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
     const env = { TASKIX_DECISION_ENABLED: "true", TASKIX_DECISION_URL: `http://127.0.0.1:${server.address().port}`, TASKIX_DECISION_API_KEY: "test" };
+    await f.restart(env);
     let tool;
     if (["pi", "omp"].includes(host)) registerExtension({ on() {}, registerTool: registered => { tool = registered; } }, host, runTaskix, globalThis, undefined, { env });
     const classify = async kind => {
@@ -1264,6 +1280,7 @@ for (const host of ['codex','claude','pi','omp','opencode','antigravity']) test(
     const config = process.env.TASKIX_CONFIG;
     const original = await readFile(config,'utf8');
     await writeFile(config,original.replace('exclude_paths = []',`exclude_paths = [${JSON.stringify(excluded)}]`));
+    await f.run(["reload"]);
     const options = {cwd:nested,session:`excluded-${host}`};
     let requests = 0;
     const routing = {env:{TASKIX_DECISION_ENABLED:'true',TASKIX_DECISION_URL:'https://fixture.invalid',TASKIX_DECISION_API_KEY:'fixture'},fetch:async()=>{requests++;throw new Error('Excluded decision');}};
@@ -1285,6 +1302,7 @@ for (const host of ['codex','claude','pi','omp','opencode','antigravity']) test(
     assert.deepEqual(await f.run(['project','list']),before);
     assert.deepEqual((await f.run(['conversation','list'],options)).turns,[]);
     await writeFile(config,original);
+    await f.run(["reload"]);
     const recovered=await runTaskix(['context'],options);
     assert.ok(recovered.result.project_id);
     assert.deepEqual((await f.run(['conversation','list'],options)).turns,[]);
@@ -1331,6 +1349,7 @@ for (const decisionEnabled of [true, false]) {
         assert.ok(context.includes(project.id), "the first prompt receives project context");
         if (decisionEnabled) assert.match(context, /Taskix route: discussion/);
         assert.equal((await f.run(["job", "list", "--project", project.id])).length, 0);
+        await f.run(["sync", "--pending"]);
         assert.match(
             await readFile(join(f.root, "Tasks \u{2603}", "Projects", "new-repo", "Board.md"), "utf8"),
             new RegExp(project.id),
@@ -1363,6 +1382,7 @@ test('antigravity_resumed_steps_keep_job_outputs_and_elapsed_times_in_separate_t
     const job = await f.run(['job', 'show', f.job.id]);
     assert.deepEqual(job.conversation.map(m => m.text), ['Request 0', 'Answer 0', 'Request 1', 'Answer 1']);
     assert.deepEqual(job.conversation.map(m => m.completed_at_ms), times.flatMap(start => [start, start + 10000]));
+    await f.run(["sync", "--pending"]);
     const note = await readFile(join(f.root, 'Tasks ☃', job.document_path), 'utf8');
     assert.equal((note.match(/Elapsed: 10\.000 s/g) ?? []).length, 2);
 });

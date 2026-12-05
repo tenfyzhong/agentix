@@ -422,6 +422,7 @@ fn project_merge_rejects_directional_source_flag() {
 
 fn assert_human_merge_output(cli: &Cli, args: &[&str], merged: &Value) {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_taskix"))
+        .arg("--offline")
         .arg("--config")
         .arg(cli.dir.path().join("config.toml"))
         .args(args)

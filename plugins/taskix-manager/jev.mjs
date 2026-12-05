@@ -2,6 +2,7 @@ import { taskEnvironment } from "./environment.mjs";
 import { withDeadline, requestDecisionJson } from "./jev-io.mjs";
 // Host-side routing only. All lifecycle writes remain guarded by taskix.
 import { decisionConfig, encodeDecision, decodeDecision, metricsEnabled } from "./decision-provider.mjs";
+import { requestTaskix } from "./obsidian/taskix-sync/service-client.cjs";
 // Compatibility export for existing integrations; all callers use the common config.
 export { decisionConfig as jevConfig };
 
@@ -135,6 +136,12 @@ function confident(answer, criteria, threshold) {
 
 async function evaluate(config, body, signal, fetch, env) {
     signal.throwIfAborted();
+    if (!fetch) {
+        const data = await requestTaskix({ op: "decision", model: config.model,
+            protocol: config.protocol, body: JSON.parse(body) },
+        { config: env.TASKIX_CONFIG || process.env.TASKIX_CONFIG, env, signal });
+        return decodeDecision(config, data);
+    }
     const credential = config.protocol === "gemini"
         ? { "x-goog-api-key": config.key }
         : { Authorization: `Bearer ${config.key}` };
@@ -212,7 +219,7 @@ export async function routePrompt(args) {
     return args.telemetry ? run(args.telemetry) : withJevMetrics(args.env, args.options, run);
 }
 
-async function classifyPrompt({ prompt, context, options, runner, history = [], env = taskEnvironment(), fetch = globalThis.fetch, telemetry, assessment }) {
+async function classifyPrompt({ prompt, context, options, runner, history = [], env = taskEnvironment(), fetch, telemetry, assessment }) {
     const config = decisionConfig(env);
     if (!config) return;
     let candidates = [];
@@ -417,7 +424,7 @@ export async function classifyDiscussionTurns(args) {
         telemetry => classifyDiscussionMeasured({...args, telemetry}));
 }
 
-async function classifyDiscussionMeasured({ target, pending, currentTurn, env = taskEnvironment(), fetch = globalThis.fetch, signal, telemetry }) {
+async function classifyDiscussionMeasured({ target, pending, currentTurn, env = taskEnvironment(), fetch, signal, telemetry }) {
     const fallback = reason => ({ status: "agent", reason });
     if (!pending || pending.complete !== true || !Number.isSafeInteger(pending.revision) ||
         !Array.isArray(pending.turns) || !target?.prompt?.trim() || !target?.title?.trim()) return fallback("incomplete_context");

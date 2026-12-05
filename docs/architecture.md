@@ -460,6 +460,17 @@ Conversation merging indexes existing message identities, computes insertion anc
 
 The bounded Jev request contains original messages rather than summaries. Exceeding its context budget triggers explicit agent fallback; it never silently truncates evidence to obtain a selection. See [integration coverage](integration-coverage.md#discussion-attachment-and-scaling) for reproducible checks and measurement boundaries.
 
+## Taskix service
+
+`taskix serve` holds the task store open and accepts bounded local requests scoped
+to a configuration file. The CLI and plugins send command arguments, working
+directory and ownership guards without changing the service process directory.
+Write responses contain the committed result and sequence. A maintenance loop
+publishes durable pending document generations and runs lease and event work.
+Explicit recovery can access local storage via the CLI's `--offline` mode.
+Decision evaluation is bounded separately and owns its credentials inside the
+service. Launch the binary and plugins from the same build.
+
 ## Project memory service
 
 `agentix-task` captures immutable conversation revisions and an outbox alongside

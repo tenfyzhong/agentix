@@ -1,4 +1,3 @@
-import { passKey } from "./pass.mjs";
 import { taskEnvironment } from "./environment.mjs";
 // Provider identity is independent of the wire protocol. No lifecycle writes here.
 const enabled = value => /^(true|1)$/i.test(value?.trim() || "");
@@ -53,7 +52,7 @@ export function decisionConfig(env = taskEnvironment()) {
     const settings = decisionSettings(env);
     if (!settings) return;
     const { source, ...config } = settings;
-    return { ...config, key: source.key ?? passKey(source.entry, env) };
+    return { ...config, key: source.key };
 }
 
 const geminiInstructions = [

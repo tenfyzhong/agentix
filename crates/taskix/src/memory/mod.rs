@@ -11,6 +11,9 @@ pub(crate) mod project_merge;
 pub async fn run(cli: &Cli, action: &MemoryCommand) -> Result<Value> {
     let path = cli.config_path()?;
     let location = MemoryLocation::load(&path)?;
+    if let MemoryCommand::Document { path: note_path } = action {
+        return memory_document(&path, &location, note_path).await;
+    }
     if !location.enabled {
         return match action {
             MemoryCommand::Context { .. } => Ok(json!({"enabled":false,"text":"","items":[]})),
@@ -19,9 +22,6 @@ pub async fn run(cli: &Cli, action: &MemoryCommand) -> Result<Value> {
             }
             _ => bail!("memory is disabled; set TASKIX_MEMORY_ENABLED=true or 1"),
         };
-    }
-    if let MemoryCommand::Document { path: note_path } = action {
-        return memory_document(&path, &location, note_path).await;
     }
     if matches!(action, MemoryCommand::Doctor) {
         return doctor(&path, &location).await;
@@ -191,7 +191,7 @@ async fn resolve_project(
     let project = if let Some(id) = &cli.project {
         store.project_result(id).await?
     } else {
-        let directory = agentix_task::ProjectDirectory::discover(&std::env::current_dir()?)?;
+        let directory = agentix_task::ProjectDirectory::discover(&cli.cwd()?)?;
         store
             .project_by_root(&directory.root().to_string_lossy())
             .await?
@@ -238,10 +238,10 @@ fn make_request(cli: &Cli, action: &MemoryCommand, project: Option<&str>) -> Res
             json!({"op":"source","project":project,"receipt_id":receipt_id,"message_id":message,"offset":offset})
         }
         MemoryCommand::Create { file } => {
-            json!({"op":"create","project":project,"content":read_content(file)?,"actor":actor})
+            json!({"op":"create","project":project,"content":read_content(&cli.resolve_path(file)?)?,"actor":actor})
         }
         MemoryCommand::Update { id, revision, file } => {
-            json!({"op":"update","project":project,"id":id,"revision":revision,"content":read_content(file)?,"actor":actor})
+            json!({"op":"update","project":project,"id":id,"revision":revision,"content":read_content(&cli.resolve_path(file)?)?,"actor":actor})
         }
         MemoryCommand::Forget {
             id,

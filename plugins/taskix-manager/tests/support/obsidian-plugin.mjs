@@ -4,10 +4,10 @@ import vm from "node:vm";
 
 export function loadPlugin(obsidian = {}, globals = {}, modules = {}) {
     const module = { exports: {} };
-    const require = createRequire(import.meta.url);
     const filename = new URL("../../obsidian/taskix-sync/main.js", import.meta.url);
+    const require = createRequire(filename);
     vm.runInNewContext(readFileSync(filename, "utf8"), {
-        module, exports: module.exports, console, process, setTimeout, clearTimeout,
+        module, exports: module.exports, console, process, AbortController, setTimeout, clearTimeout,
         require: (id) => id === "obsidian" ? {
             Plugin: class {}, PluginSettingTab: class {}, ...obsidian,
         } : modules[id] || require(id),
@@ -99,10 +99,9 @@ export async function connectionFixture(directory = "11-Agents", globals = {}, {
         },
     }, globals, {
         "node:fs": { realpathSync: (path) => path },
-        "node:child_process": {
-            execFile(binary, args, options, callback) {
-                requests.push({ binary, args, callback });
-                return { kill() {} };
+        "./service-client.cjs": {
+            requestTaskix(request, options) {
+                return new Promise((resolve, reject) => requests.push({ ...request, options, resolve, reject }));
             },
         },
     });
@@ -114,7 +113,7 @@ export async function connectionFixture(directory = "11-Agents", globals = {}, {
         metadataCache: { on: (name, handler) => metadataEvents.set(name, handler) },
         workspace: { iterateAllLeaves: callback => leaves.forEach(callback), onLayoutReady() {}, on: (name, handler) => workspaceEvents.set(name, handler), getLeavesOfType() { return []; } },
     };
-    plugin.loadData = async () => ({ cliPath: "/bin/taskix", configPath: "/config.toml" });
+    plugin.loadData = async () => ({ configPath: "/config.toml" });
     plugin.addSettingTab = (tab) => { settingsTab = tab; };
     plugin.addCommand = (command) => commands.push(command);
     plugin.registerEvent = () => {};
@@ -125,9 +124,8 @@ export async function connectionFixture(directory = "11-Agents", globals = {}, {
         plugin, file, storage, notices, requests, commands, views, vaultEvents, metadataEvents, workspaceEvents, button: buttons[0],
         reply(error, index = requests.length - 1, result) {
             result ??= requests[index].args.includes("show") ? null : { protocol_version: 1, documents: { root: "/vault", directory } };
-            requests[index].callback(error ? new Error(error) : null, JSON.stringify(error
-                ? { schema_version: 1, ok: false, error: { message: error } }
-                : { schema_version: 1, ok: true, result }), "");
+            if (error) requests[index].reject(new Error(error));
+            else requests[index].resolve({ schema_version: 1, ok: true, result });
         },
     };
 }

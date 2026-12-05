@@ -1,6 +1,6 @@
 # Print an optspec for argparse to handle cmd's options that are independent of any subcommand.
 function __fish_taskix_global_optspecs
-    string join \n config= json project= actor= executor= session= delegated-by= lease-token= expect-revision= idempotency-key= h/help V/version
+    string join \n config= json offline project= actor= executor= session= delegated-by= lease-token= expect-revision= idempotency-key= h/help V/version
 end
 
 function __fish_taskix_needs_command
@@ -34,6 +34,7 @@ complete -c taskix -n "__fish_taskix_needs_command" -l lease-token -r
 complete -c taskix -n "__fish_taskix_needs_command" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_needs_command" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_needs_command" -l json
+complete -c taskix -n "__fish_taskix_needs_command" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_needs_command" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_needs_command" -s V -l version -d 'Print version'
 complete -c taskix -n "__fish_taskix_needs_command" -f -a "env" -d 'Print configured environment exports for the calling shell'
@@ -47,7 +48,7 @@ complete -c taskix -n "__fish_taskix_needs_command" -f -a "completions" -d 'Prin
 complete -c taskix -n "__fish_taskix_needs_command" -f -a "init" -d 'Create configuration, initialize `SQLite` storage, and generate task documents'
 complete -c taskix -n "__fish_taskix_needs_command" -f -a "obsidian" -d 'Install and configure Obsidian task views in the configured vault'
 complete -c taskix -n "__fish_taskix_needs_command" -f -a "doctor" -d 'Check service configuration, availability, Plan files and document synchronization'
-complete -c taskix -n "__fish_taskix_needs_command" -f -a "status" -d 'Inspect Memory and metrics service availability'
+complete -c taskix -n "__fish_taskix_needs_command" -f -a "status" -d 'Inspect task management, Memory, Decisions and metrics availability'
 complete -c taskix -n "__fish_taskix_needs_command" -f -a "sync" -d 'Regenerate task documents from the current database state'
 complete -c taskix -n "__fish_taskix_needs_command" -f -a "project" -d 'Register, inspect, archive, or delete Projects shared across worktrees'
 complete -c taskix -n "__fish_taskix_needs_command" -f -a "job" -d 'Manage Jobs that group Tasks for an independently deliverable requirement'
@@ -74,6 +75,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand env" -l lease-token -r
 complete -c taskix -n "__fish_taskix_using_subcommand env" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand env" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand env" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand env" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand env" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and not __fish_seen_subcommand_from create update list show start submit approve reject cancel reopen archive unarchive help" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and not __fish_seen_subcommand_from create update list show start submit approve reject cancel reopen archive unarchive help" -l project -r
@@ -85,6 +87,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand issue; and not __fish_seen
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and not __fish_seen_subcommand_from create update list show start submit approve reject cancel reopen archive unarchive help" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and not __fish_seen_subcommand_from create update list show start submit approve reject cancel reopen archive unarchive help" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and not __fish_seen_subcommand_from create update list show start submit approve reject cancel reopen archive unarchive help" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand issue; and not __fish_seen_subcommand_from create update list show start submit approve reject cancel reopen archive unarchive help" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and not __fish_seen_subcommand_from create update list show start submit approve reject cancel reopen archive unarchive help" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and not __fish_seen_subcommand_from create update list show start submit approve reject cancel reopen archive unarchive help" -f -a "create" -d 'Create a project deliverable using the shared Issue document template'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and not __fish_seen_subcommand_from create update list show start submit approve reject cancel reopen archive unarchive help" -f -a "update" -d 'Edit requirement, acceptance criteria, notes, or Milestone association'
@@ -123,6 +126,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_sub
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from create" -l clear-type
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from create" -l unlink-milestone
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from create" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from create" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from create" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from update" -l type -d 'Classification label for this Issue' -r -f -a "feature\t''
 bug\t''
@@ -148,6 +152,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_sub
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from update" -l clear-type
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from update" -l unlink-milestone
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from update" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from update" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from update" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from list" -l status -r -f -a "TODO\t''
 ACTIVE\t''
@@ -169,6 +174,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_sub
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from list" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from list" -l archived
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from list" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from list" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from list" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from show" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from show" -l project -r
@@ -180,6 +186,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_sub
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from show" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from show" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from show" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from show" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from show" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from start" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from start" -l project -r
@@ -191,6 +198,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_sub
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from start" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from start" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from start" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from start" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from start" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from submit" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from submit" -l project -r
@@ -202,6 +210,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_sub
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from submit" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from submit" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from submit" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from submit" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from submit" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from approve" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from approve" -l project -r
@@ -213,6 +222,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_sub
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from approve" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from approve" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from approve" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from approve" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from approve" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from reject" -l reason -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from reject" -l config -r -F
@@ -225,6 +235,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_sub
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from reject" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from reject" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from reject" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from reject" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from reject" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from cancel" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from cancel" -l project -r
@@ -236,6 +247,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_sub
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from cancel" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from cancel" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from cancel" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from cancel" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from cancel" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from reopen" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from reopen" -l project -r
@@ -247,6 +259,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_sub
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from reopen" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from reopen" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from reopen" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from reopen" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from reopen" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from archive" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from archive" -l project -r
@@ -258,6 +271,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_sub
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from archive" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from archive" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from archive" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from archive" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from archive" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from unarchive" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from unarchive" -l project -r
@@ -269,6 +283,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_sub
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from unarchive" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from unarchive" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from unarchive" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from unarchive" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from unarchive" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from help" -f -a "create" -d 'Create a project deliverable using the shared Issue document template'
 complete -c taskix -n "__fish_taskix_using_subcommand issue; and __fish_seen_subcommand_from help" -f -a "update" -d 'Edit requirement, acceptance criteria, notes, or Milestone association'
@@ -293,6 +308,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand milestone; and not __fish_
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and not __fish_seen_subcommand_from create update list show start complete cancel reopen archive unarchive delete help" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and not __fish_seen_subcommand_from create update list show start complete cancel reopen archive unarchive delete help" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and not __fish_seen_subcommand_from create update list show start complete cancel reopen archive unarchive delete help" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand milestone; and not __fish_seen_subcommand_from create update list show start complete cancel reopen archive unarchive delete help" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and not __fish_seen_subcommand_from create update list show start complete cancel reopen archive unarchive delete help" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and not __fish_seen_subcommand_from create update list show start complete cancel reopen archive unarchive delete help" -f -a "create" -d 'Create a basic Project Milestone'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and not __fish_seen_subcommand_from create update list show start complete cancel reopen archive unarchive delete help" -f -a "update" -d 'Edit a Milestone\'s title, goal, order, or optional due date'
@@ -322,6 +338,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from create" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from create" -l clear-due-date
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from create" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from create" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from create" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from update" -l title -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from update" -l name -r
@@ -339,6 +356,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from update" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from update" -l clear-due-date
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from update" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from update" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from update" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from list" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from list" -l project -r
@@ -350,6 +368,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from list" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from list" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from list" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from list" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from list" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from show" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from show" -l project -r
@@ -361,6 +380,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from show" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from show" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from show" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from show" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from show" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from start" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from start" -l project -r
@@ -372,6 +392,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from start" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from start" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from start" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from start" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from start" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from complete" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from complete" -l project -r
@@ -383,6 +404,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from complete" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from complete" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from complete" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from complete" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from complete" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from cancel" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from cancel" -l project -r
@@ -394,6 +416,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from cancel" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from cancel" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from cancel" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from cancel" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from cancel" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from reopen" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from reopen" -l project -r
@@ -405,6 +428,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from reopen" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from reopen" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from reopen" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from reopen" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from reopen" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from archive" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from archive" -l project -r
@@ -416,6 +440,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from archive" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from archive" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from archive" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from archive" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from archive" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from unarchive" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from unarchive" -l project -r
@@ -427,6 +452,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from unarchive" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from unarchive" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from unarchive" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from unarchive" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from unarchive" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from delete" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from delete" -l project -r
@@ -438,6 +464,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from delete" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from delete" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from delete" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from delete" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from delete" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from help" -f -a "create" -d 'Create a basic Project Milestone'
 complete -c taskix -n "__fish_taskix_using_subcommand milestone; and __fish_seen_subcommand_from help" -f -a "update" -d 'Edit a Milestone\'s title, goal, order, or optional due date'
@@ -461,6 +488,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand serve" -l lease-token -r
 complete -c taskix -n "__fish_taskix_using_subcommand serve" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand serve" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand serve" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand serve" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand serve" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand reload" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand reload" -l project -r
@@ -472,6 +500,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand reload" -l lease-token -r
 complete -c taskix -n "__fish_taskix_using_subcommand reload" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand reload" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand reload" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand reload" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand reload" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and not __fish_seen_subcommand_from sync document projection-status search show list context source create update forget set-status reindex compact work retry receipt backfill ask help" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and not __fish_seen_subcommand_from sync document projection-status search show list context source create update forget set-status reindex compact work retry receipt backfill ask help" -l project -r
@@ -483,6 +512,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and not __fish_see
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and not __fish_seen_subcommand_from sync document projection-status search show list context source create update forget set-status reindex compact work retry receipt backfill ask help" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and not __fish_seen_subcommand_from sync document projection-status search show list context source create update forget set-status reindex compact work retry receipt backfill ask help" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and not __fish_seen_subcommand_from sync document projection-status search show list context source create update forget set-status reindex compact work retry receipt backfill ask help" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and not __fish_seen_subcommand_from sync document projection-status search show list context source create update forget set-status reindex compact work retry receipt backfill ask help" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and not __fish_seen_subcommand_from sync document projection-status search show list context source create update forget set-status reindex compact work retry receipt backfill ask help" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and not __fish_seen_subcommand_from sync document projection-status search show list context source create update forget set-status reindex compact work retry receipt backfill ask help" -f -a "sync" -d 'Restore one page of read-only project memory notes from the database'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and not __fish_seen_subcommand_from sync document projection-status search show list context source create update forget set-status reindex compact work retry receipt backfill ask help" -f -a "document" -d 'Read the authoritative Markdown for a managed vault-relative memory path'
@@ -516,6 +546,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from sync" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from sync" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from sync" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from sync" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from sync" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from document" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from document" -l project -r
@@ -527,6 +558,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from document" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from document" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from document" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from document" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from document" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from projection-status" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from projection-status" -l project -r
@@ -538,6 +570,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from projection-status" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from projection-status" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from projection-status" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from projection-status" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from projection-status" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from search" -l limit -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from search" -l config -r -F
@@ -550,6 +583,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from search" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from search" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from search" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from search" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from search" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from show" -l revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from show" -l config -r -F
@@ -562,6 +596,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from show" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from show" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from show" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from show" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from show" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from list" -l after -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from list" -l limit -r
@@ -576,6 +611,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from list" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from list" -l all
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from list" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from list" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from list" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from context" -l turn -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from context" -l budget -r
@@ -589,6 +625,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from context" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from context" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from context" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from context" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from context" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from source" -l message -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from source" -l offset -r
@@ -602,6 +639,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from source" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from source" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from source" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from source" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from source" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from create" -l file -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from create" -l config -r -F
@@ -614,6 +652,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from create" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from create" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from create" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from create" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from create" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from update" -l revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from update" -l file -r -F
@@ -627,6 +666,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from update" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from update" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from update" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from update" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from update" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from forget" -l revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from forget" -l reason -r
@@ -640,6 +680,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from forget" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from forget" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from forget" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from forget" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from forget" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from set-status" -l revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from set-status" -l reason -r
@@ -653,6 +694,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from set-status" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from set-status" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from set-status" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from set-status" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from set-status" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from reindex" -l after -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from reindex" -l limit -r
@@ -666,6 +708,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from reindex" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from reindex" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from reindex" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from reindex" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from reindex" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from compact" -l after -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from compact" -l limit -r
@@ -679,6 +722,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from compact" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from compact" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from compact" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from compact" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from compact" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from work" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from work" -l project -r
@@ -690,6 +734,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from work" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from work" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from work" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from work" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from work" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from retry" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from retry" -l project -r
@@ -701,6 +746,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from retry" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from retry" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from retry" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from retry" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from retry" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from receipt" -l wait-seconds -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from receipt" -l config -r -F
@@ -713,6 +759,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from receipt" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from receipt" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from receipt" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from receipt" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from receipt" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from backfill" -l offset -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from backfill" -l limit -r
@@ -726,6 +773,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from backfill" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from backfill" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from backfill" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from backfill" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from backfill" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from ask" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from ask" -l project -r
@@ -737,6 +785,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_su
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from ask" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from ask" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from ask" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from ask" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from ask" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from help" -f -a "sync" -d 'Restore one page of read-only project memory notes from the database'
 complete -c taskix -n "__fish_taskix_using_subcommand memory; and __fish_seen_subcommand_from help" -f -a "document" -d 'Read the authoritative Markdown for a managed vault-relative memory path'
@@ -768,6 +817,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand conversation; and not __fi
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and not __fish_seen_subcommand_from list show attach help" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and not __fish_seen_subcommand_from list show attach help" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and not __fish_seen_subcommand_from list show attach help" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand conversation; and not __fish_seen_subcommand_from list show attach help" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and not __fish_seen_subcommand_from list show attach help" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and not __fish_seen_subcommand_from list show attach help" -f -a "list" -d 'Read pending turns in source order, including their selection revision'
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and not __fish_seen_subcommand_from list show attach help" -f -a "show" -d 'Read a turn\'s original messages and current binding'
@@ -786,6 +836,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_s
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from list" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from list" -l full -d 'Include original message bodies instead of only the bounded index'
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from list" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from list" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from list" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from show" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from show" -l project -r
@@ -797,6 +848,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_s
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from show" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from show" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from show" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from show" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from show" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from attach" -l job -r
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from attach" -l turn -r
@@ -811,6 +863,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_s
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from attach" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from attach" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from attach" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from attach" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from attach" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from help" -f -a "list" -d 'Read pending turns in source order, including their selection revision'
 complete -c taskix -n "__fish_taskix_using_subcommand conversation; and __fish_seen_subcommand_from help" -f -a "show" -d 'Read a turn\'s original messages and current binding'
@@ -826,6 +879,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand completions" -l lease-toke
 complete -c taskix -n "__fish_taskix_using_subcommand completions" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand completions" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand completions" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand completions" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand completions" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand init" -l root -r -f -a "(__fish_complete_directories)"
 complete -c taskix -n "__fish_taskix_using_subcommand init" -l directory -r -f -a "(__fish_complete_directories)"
@@ -840,6 +894,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand init" -l lease-token -r
 complete -c taskix -n "__fish_taskix_using_subcommand init" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand init" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand init" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand init" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand init" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and not __fish_seen_subcommand_from connection show sync snapshot setup help" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and not __fish_seen_subcommand_from connection show sync snapshot setup help" -l project -r
@@ -851,6 +906,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and not __fish_s
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and not __fish_seen_subcommand_from connection show sync snapshot setup help" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and not __fish_seen_subcommand_from connection show sync snapshot setup help" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and not __fish_seen_subcommand_from connection show sync snapshot setup help" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and not __fish_seen_subcommand_from connection show sync snapshot setup help" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and not __fish_seen_subcommand_from connection show sync snapshot setup help" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and not __fish_seen_subcommand_from connection show sync snapshot setup help" -f -a "connection" -d 'Read the Obsidian connection configuration without loading task records'
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and not __fish_seen_subcommand_from connection show sync snapshot setup help" -f -a "show" -d 'Query one registered Task, Job, Issue, or Milestone by its exact ID'
@@ -868,6 +924,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from connection" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from connection" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from connection" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from connection" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from connection" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from show" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from show" -l project -r
@@ -879,6 +936,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from show" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from show" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from show" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from show" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from show" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from sync" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from sync" -l project -r
@@ -890,6 +948,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from sync" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from sync" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from sync" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from sync" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from sync" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from snapshot" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from snapshot" -l project -r
@@ -901,6 +960,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from snapshot" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from snapshot" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from snapshot" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from snapshot" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from snapshot" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from setup" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from setup" -l project -r
@@ -913,6 +973,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from setup" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from setup" -l no-reload -d 'Skip Obsidian CLI calls; close Obsidian before setup and reopen it afterward'
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from setup" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from setup" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from setup" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from help" -f -a "connection" -d 'Read the Obsidian connection configuration without loading task records'
 complete -c taskix -n "__fish_taskix_using_subcommand obsidian; and __fish_seen_subcommand_from help" -f -a "show" -d 'Query one registered Task, Job, Issue, or Milestone by its exact ID'
@@ -930,6 +991,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand doctor" -l lease-token -r
 complete -c taskix -n "__fish_taskix_using_subcommand doctor" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand doctor" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand doctor" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand doctor" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand doctor" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand status" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand status" -l project -r
@@ -941,6 +1003,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand status" -l lease-token -r
 complete -c taskix -n "__fish_taskix_using_subcommand status" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand status" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand status" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand status" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand status" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand sync" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand sync" -l project -r
@@ -953,6 +1016,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand sync" -l expect-revision -
 complete -c taskix -n "__fish_taskix_using_subcommand sync" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand sync" -l pending -d 'Retry only pending document publications without a full rebuild'
 complete -c taskix -n "__fish_taskix_using_subcommand sync" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand sync" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand sync" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and not __fish_seen_subcommand_from check delete register mv merge list show archive unarchive help" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand project; and not __fish_seen_subcommand_from check delete register mv merge list show archive unarchive help" -l project -r
@@ -964,6 +1028,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand project; and not __fish_se
 complete -c taskix -n "__fish_taskix_using_subcommand project; and not __fish_seen_subcommand_from check delete register mv merge list show archive unarchive help" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and not __fish_seen_subcommand_from check delete register mv merge list show archive unarchive help" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and not __fish_seen_subcommand_from check delete register mv merge list show archive unarchive help" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand project; and not __fish_seen_subcommand_from check delete register mv merge list show archive unarchive help" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and not __fish_seen_subcommand_from check delete register mv merge list show archive unarchive help" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and not __fish_seen_subcommand_from check delete register mv merge list show archive unarchive help" -f -a "check" -d 'Check automatic tracking policy without opening storage'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and not __fish_seen_subcommand_from check delete register mv merge list show archive unarchive help" -f -a "delete" -d 'Delete the Project, its work, and its entire generated document directory'
@@ -986,6 +1051,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_s
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from check" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from check" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from check" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from check" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from check" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from delete" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from delete" -l project -r
@@ -997,6 +1063,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_s
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from delete" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from delete" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from delete" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from delete" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from delete" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from register" -l name -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from register" -l root -r -f -a "(__fish_complete_directories)"
@@ -1010,6 +1077,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_s
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from register" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from register" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from register" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from register" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from register" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from mv" -l root -d 'New workspace directory (defaults to the current directory)' -r -f -a "(__fish_complete_directories)"
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from mv" -l remote -d 'Override the destination\'s Git origin URL' -r
@@ -1023,6 +1091,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_s
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from mv" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from mv" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from mv" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from mv" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from mv" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from merge" -l second-revision -d 'Expected revision of the second Project (--expect-revision guards the first)' -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from merge" -l config -r -F
@@ -1035,6 +1104,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_s
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from merge" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from merge" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from merge" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from merge" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from merge" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from list" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from list" -l project -r
@@ -1047,6 +1117,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_s
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from list" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from list" -l archived
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from list" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from list" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from list" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from show" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from show" -l project -r
@@ -1058,6 +1129,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_s
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from show" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from show" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from show" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from show" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from show" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from archive" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from archive" -l project -r
@@ -1069,6 +1141,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_s
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from archive" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from archive" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from archive" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from archive" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from archive" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from unarchive" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from unarchive" -l project -r
@@ -1080,6 +1153,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_s
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from unarchive" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from unarchive" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from unarchive" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from unarchive" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from unarchive" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from help" -f -a "check" -d 'Check automatic tracking policy without opening storage'
 complete -c taskix -n "__fish_taskix_using_subcommand project; and __fish_seen_subcommand_from help" -f -a "delete" -d 'Delete the Project, its work, and its entire generated document directory'
@@ -1101,6 +1175,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand job; and not __fish_seen_s
 complete -c taskix -n "__fish_taskix_using_subcommand job; and not __fish_seen_subcommand_from followup submit approve reject delete create update list show cancel archive unarchive help" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and not __fish_seen_subcommand_from followup submit approve reject delete create update list show cancel archive unarchive help" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and not __fish_seen_subcommand_from followup submit approve reject delete create update list show cancel archive unarchive help" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand job; and not __fish_seen_subcommand_from followup submit approve reject delete create update list show cancel archive unarchive help" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and not __fish_seen_subcommand_from followup submit approve reject delete create update list show cancel archive unarchive help" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and not __fish_seen_subcommand_from followup submit approve reject delete create update list show cancel archive unarchive help" -f -a "followup" -d 'Resume a pending Job with a supplemental user prompt'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and not __fish_seen_subcommand_from followup submit approve reject delete create update list show cancel archive unarchive help" -f -a "submit" -d 'Submit an ACTIVE Job for review once all non-cancelled Tasks are DONE'
@@ -1132,6 +1207,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subco
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from followup" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from followup" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from followup" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from followup" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from followup" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from submit" -l review-policy -d 'Apply a provider completion decision atomically with this transition' -r -f -a "required\t''
 none\t''"
@@ -1146,6 +1222,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subco
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from submit" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from submit" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from submit" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from submit" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from submit" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from approve" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from approve" -l project -r
@@ -1157,6 +1234,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subco
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from approve" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from approve" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from approve" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from approve" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from approve" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from reject" -l reason -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from reject" -l config -r -F
@@ -1169,6 +1247,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subco
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from reject" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from reject" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from reject" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from reject" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from reject" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from delete" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from delete" -l project -r
@@ -1180,6 +1259,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subco
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from delete" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from delete" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from delete" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from delete" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from delete" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from create" -l issue -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from create" -l issue-revision -d 'Revision read from the selected Issue before association' -r
@@ -1203,6 +1283,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subco
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from create" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from create" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from create" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from create" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from create" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from update" -l issue -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from update" -l issue-revision -d 'Revision read from the selected Issue before association' -r
@@ -1224,6 +1305,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subco
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from update" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from update" -l unlink-issue
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from update" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from update" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from update" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from list" -l issue -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from list" -l period -r
@@ -1244,6 +1326,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subco
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from list" -l completed
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from list" -l archived
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from list" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from list" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from list" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from show" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from show" -l project -r
@@ -1255,6 +1338,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subco
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from show" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from show" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from show" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from show" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from show" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from cancel" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from cancel" -l project -r
@@ -1266,6 +1350,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subco
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from cancel" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from cancel" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from cancel" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from cancel" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from cancel" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from archive" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from archive" -l project -r
@@ -1277,6 +1362,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subco
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from archive" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from archive" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from archive" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from archive" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from archive" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from unarchive" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from unarchive" -l project -r
@@ -1288,6 +1374,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subco
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from unarchive" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from unarchive" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from unarchive" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from unarchive" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from unarchive" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from help" -f -a "followup" -d 'Resume a pending Job with a supplemental user prompt'
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from help" -f -a "submit" -d 'Submit an ACTIVE Job for review once all non-cancelled Tasks are DONE'
@@ -1312,6 +1399,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and not __fish_seen_
 complete -c taskix -n "__fish_taskix_using_subcommand task; and not __fish_seen_subcommand_from add update list show depend undepend claim start heartbeat release block wait fail done cancel retry reopen help" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and not __fish_seen_subcommand_from add update list show depend undepend claim start heartbeat release block wait fail done cancel retry reopen help" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and not __fish_seen_subcommand_from add update list show depend undepend claim start heartbeat release block wait fail done cancel retry reopen help" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand task; and not __fish_seen_subcommand_from add update list show depend undepend claim start heartbeat release block wait fail done cancel retry reopen help" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and not __fish_seen_subcommand_from add update list show depend undepend claim start heartbeat release block wait fail done cancel retry reopen help" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and not __fish_seen_subcommand_from add update list show depend undepend claim start heartbeat release block wait fail done cancel retry reopen help" -f -a "add" -d 'Add a Task to a Job and create its note without publishing a Plan'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and not __fish_seen_subcommand_from add update list show depend undepend claim start heartbeat release block wait fail done cancel retry reopen help" -f -a "update" -d 'Change a Task\'s display name, title, or board position'
@@ -1344,6 +1432,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from add" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from add" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from add" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from add" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from add" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from update" -l name -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from update" -l title -r
@@ -1358,6 +1447,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from update" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from update" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from update" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from update" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from update" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from list" -l job -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from list" -l status -r
@@ -1372,6 +1462,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from list" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from list" -l ready
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from list" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from list" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from list" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from show" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from show" -l project -r
@@ -1383,6 +1474,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from show" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from show" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from show" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from show" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from show" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from depend" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from depend" -l project -r
@@ -1394,6 +1486,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from depend" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from depend" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from depend" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from depend" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from depend" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from undepend" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from undepend" -l project -r
@@ -1405,6 +1498,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from undepend" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from undepend" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from undepend" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from undepend" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from undepend" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from claim" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from claim" -l project -r
@@ -1416,6 +1510,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from claim" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from claim" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from claim" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from claim" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from claim" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from start" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from start" -l project -r
@@ -1427,6 +1522,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from start" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from start" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from start" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from start" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from start" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from heartbeat" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from heartbeat" -l project -r
@@ -1438,6 +1534,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from heartbeat" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from heartbeat" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from heartbeat" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from heartbeat" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from heartbeat" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from release" -l reason -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from release" -l config -r -F
@@ -1450,6 +1547,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from release" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from release" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from release" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from release" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from release" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from block" -l reason -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from block" -l config -r -F
@@ -1462,6 +1560,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from block" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from block" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from block" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from block" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from block" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from wait" -l reason -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from wait" -l config -r -F
@@ -1474,6 +1573,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from wait" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from wait" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from wait" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from wait" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from wait" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from fail" -l reason -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from fail" -l config -r -F
@@ -1486,6 +1586,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from fail" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from fail" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from fail" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from fail" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from fail" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from done" -l review-policy -d 'Apply a provider completion decision atomically with this transition' -r -f -a "required\t''
 none\t''"
@@ -1500,6 +1601,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from done" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from done" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from done" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from done" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from done" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from cancel" -l review-policy -d 'Apply a provider completion decision atomically with this transition' -r -f -a "required\t''
 none\t''"
@@ -1514,6 +1616,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from cancel" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from cancel" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from cancel" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from cancel" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from cancel" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from retry" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from retry" -l project -r
@@ -1525,6 +1628,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from retry" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from retry" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from retry" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from retry" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from retry" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from reopen" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from reopen" -l project -r
@@ -1536,6 +1640,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from reopen" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from reopen" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from reopen" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from reopen" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from reopen" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from help" -f -a "add" -d 'Add a Task to a Job and create its note without publishing a Plan'
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from help" -f -a "update" -d 'Change a Task\'s display name, title, or board position'
@@ -1565,6 +1670,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand plan; and not __fish_seen_
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and not __fish_seen_subcommand_from create revise show help" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and not __fish_seen_subcommand_from create revise show help" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and not __fish_seen_subcommand_from create revise show help" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand plan; and not __fish_seen_subcommand_from create revise show help" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and not __fish_seen_subcommand_from create revise show help" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and not __fish_seen_subcommand_from create revise show help" -f -a "create" -d 'Publish a Plan from --body or --file while holding the Task lease'
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and not __fish_seen_subcommand_from create revise show help" -f -a "revise" -d 'Replace the Plan body in the same Task note while holding its lease'
@@ -1582,6 +1688,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from create" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from create" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from create" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from create" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from create" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from revise" -l body -r
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from revise" -l file -r -F
@@ -1595,6 +1702,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from revise" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from revise" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from revise" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from revise" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from revise" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from show" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from show" -l project -r
@@ -1606,6 +1714,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from show" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from show" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from show" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from show" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from show" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from help" -f -a "create" -d 'Publish a Plan from --body or --file while holding the Task lease'
 complete -c taskix -n "__fish_taskix_using_subcommand plan; and __fish_seen_subcommand_from help" -f -a "revise" -d 'Replace the Plan body in the same Task note while holding its lease'
@@ -1623,6 +1732,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand context" -l lease-token -r
 complete -c taskix -n "__fish_taskix_using_subcommand context" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand context" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand context" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand context" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand context" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and not __fish_seen_subcommand_from metrics snapshot candidates revision help" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and not __fish_seen_subcommand_from metrics snapshot candidates revision help" -l project -r
@@ -1634,6 +1744,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand routing; and not __fish_se
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and not __fish_seen_subcommand_from metrics snapshot candidates revision help" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and not __fish_seen_subcommand_from metrics snapshot candidates revision help" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and not __fish_seen_subcommand_from metrics snapshot candidates revision help" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand routing; and not __fish_seen_subcommand_from metrics snapshot candidates revision help" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and not __fish_seen_subcommand_from metrics snapshot candidates revision help" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and not __fish_seen_subcommand_from metrics snapshot candidates revision help" -f -a "metrics" -d 'Inspect optional decision statistics without loading the task database'
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and not __fish_seen_subcommand_from metrics snapshot candidates revision help" -f -a "snapshot" -d 'Refresh leases and Issue edits and return bounded prompt routing context'
@@ -1650,6 +1761,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_s
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from metrics" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from metrics" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from metrics" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from metrics" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from metrics" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from metrics" -f -a "report" -d 'Show adoption, fallback reasons, reviewed accuracy, and threshold comparisons'
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from metrics" -f -a "list" -d 'Show recent requests and their individual answer scores'
@@ -1665,6 +1777,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_s
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from snapshot" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from snapshot" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from snapshot" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from snapshot" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from snapshot" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from candidates" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from candidates" -l project -r
@@ -1676,6 +1789,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_s
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from candidates" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from candidates" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from candidates" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from candidates" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from candidates" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from revision" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from revision" -l project -r
@@ -1687,6 +1801,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_s
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from revision" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from revision" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from revision" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from revision" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from revision" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from help" -f -a "metrics" -d 'Inspect optional decision statistics without loading the task database'
 complete -c taskix -n "__fish_taskix_using_subcommand routing; and __fish_seen_subcommand_from help" -f -a "snapshot" -d 'Refresh leases and Issue edits and return bounded prompt routing context'
@@ -1703,6 +1818,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand hook; and not __fish_seen_
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and not __fish_seen_subcommand_from record stop session-start pre-compact session-end interrupt heartbeat help" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and not __fish_seen_subcommand_from record stop session-start pre-compact session-end interrupt heartbeat help" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and not __fish_seen_subcommand_from record stop session-start pre-compact session-end interrupt heartbeat help" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand hook; and not __fish_seen_subcommand_from record stop session-start pre-compact session-end interrupt heartbeat help" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and not __fish_seen_subcommand_from record stop session-start pre-compact session-end interrupt heartbeat help" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and not __fish_seen_subcommand_from record stop session-start pre-compact session-end interrupt heartbeat help" -f -a "record" -d 'Record visible user/assistant messages from a JSON array in the session Job'
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and not __fish_seen_subcommand_from record stop session-start pre-compact session-end interrupt heartbeat help" -f -a "stop" -d 'Acknowledge turn completion without starting new work'
@@ -1724,6 +1840,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from record" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from record" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from record" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from record" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from record" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from stop" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from stop" -l project -r
@@ -1735,6 +1852,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from stop" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from stop" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from stop" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from stop" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from stop" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from session-start" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from session-start" -l project -r
@@ -1746,6 +1864,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from session-start" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from session-start" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from session-start" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from session-start" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from session-start" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from pre-compact" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from pre-compact" -l project -r
@@ -1757,6 +1876,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from pre-compact" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from pre-compact" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from pre-compact" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from pre-compact" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from pre-compact" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from session-end" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from session-end" -l project -r
@@ -1768,6 +1888,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from session-end" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from session-end" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from session-end" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from session-end" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from session-end" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from interrupt" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from interrupt" -l project -r
@@ -1779,6 +1900,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from interrupt" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from interrupt" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from interrupt" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from interrupt" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from interrupt" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from heartbeat" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from heartbeat" -l project -r
@@ -1790,6 +1912,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from heartbeat" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from heartbeat" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from heartbeat" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from heartbeat" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from heartbeat" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from help" -f -a "record" -d 'Record visible user/assistant messages from a JSON array in the session Job'
 complete -c taskix -n "__fish_taskix_using_subcommand hook; and __fish_seen_subcommand_from help" -f -a "stop" -d 'Acknowledge turn completion without starting new work'
@@ -1809,6 +1932,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand event; and not __fish_seen
 complete -c taskix -n "__fish_taskix_using_subcommand event; and not __fish_seen_subcommand_from policy maintain list help" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand event; and not __fish_seen_subcommand_from policy maintain list help" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand event; and not __fish_seen_subcommand_from policy maintain list help" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand event; and not __fish_seen_subcommand_from policy maintain list help" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand event; and not __fish_seen_subcommand_from policy maintain list help" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand event; and not __fish_seen_subcommand_from policy maintain list help" -f -a "policy" -d 'Inspect or configure automatic Taskix-owned event retention'
 complete -c taskix -n "__fish_taskix_using_subcommand event; and not __fish_seen_subcommand_from policy maintain list help" -f -a "maintain" -d 'Preview historical payload compaction and optional age-based pruning'
@@ -1828,6 +1952,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_sub
 complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from policy" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from policy" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from policy" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from policy" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from policy" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from maintain" -l retain-days -r
 complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from maintain" -l config -r -F
@@ -1843,6 +1968,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_sub
 complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from maintain" -l apply -d 'Apply the previewed policy instead of reporting candidates only'
 complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from maintain" -l vacuum -d 'Reclaim freed database pages after applying maintenance'
 complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from maintain" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from maintain" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from maintain" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from list" -l job -r
 complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from list" -l after -r
@@ -1857,6 +1983,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_sub
 complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from list" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from list" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from list" -l json
+complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from list" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from list" -s h -l help -d 'Print help'
 complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from help" -f -a "policy" -d 'Inspect or configure automatic Taskix-owned event retention'
 complete -c taskix -n "__fish_taskix_using_subcommand event; and __fish_seen_subcommand_from help" -f -a "maintain" -d 'Preview historical payload compaction and optional age-based pruning'
@@ -1873,7 +2000,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand help; and not __fish_seen_
 complete -c taskix -n "__fish_taskix_using_subcommand help; and not __fish_seen_subcommand_from env issue milestone serve reload memory conversation completions init obsidian doctor status sync project job task plan context routing hook event help" -f -a "init" -d 'Create configuration, initialize `SQLite` storage, and generate task documents'
 complete -c taskix -n "__fish_taskix_using_subcommand help; and not __fish_seen_subcommand_from env issue milestone serve reload memory conversation completions init obsidian doctor status sync project job task plan context routing hook event help" -f -a "obsidian" -d 'Install and configure Obsidian task views in the configured vault'
 complete -c taskix -n "__fish_taskix_using_subcommand help; and not __fish_seen_subcommand_from env issue milestone serve reload memory conversation completions init obsidian doctor status sync project job task plan context routing hook event help" -f -a "doctor" -d 'Check service configuration, availability, Plan files and document synchronization'
-complete -c taskix -n "__fish_taskix_using_subcommand help; and not __fish_seen_subcommand_from env issue milestone serve reload memory conversation completions init obsidian doctor status sync project job task plan context routing hook event help" -f -a "status" -d 'Inspect Memory and metrics service availability'
+complete -c taskix -n "__fish_taskix_using_subcommand help; and not __fish_seen_subcommand_from env issue milestone serve reload memory conversation completions init obsidian doctor status sync project job task plan context routing hook event help" -f -a "status" -d 'Inspect task management, Memory, Decisions and metrics availability'
 complete -c taskix -n "__fish_taskix_using_subcommand help; and not __fish_seen_subcommand_from env issue milestone serve reload memory conversation completions init obsidian doctor status sync project job task plan context routing hook event help" -f -a "sync" -d 'Regenerate task documents from the current database state'
 complete -c taskix -n "__fish_taskix_using_subcommand help; and not __fish_seen_subcommand_from env issue milestone serve reload memory conversation completions init obsidian doctor status sync project job task plan context routing hook event help" -f -a "project" -d 'Register, inspect, archive, or delete Projects shared across worktrees'
 complete -c taskix -n "__fish_taskix_using_subcommand help; and not __fish_seen_subcommand_from env issue milestone serve reload memory conversation completions init obsidian doctor status sync project job task plan context routing hook event help" -f -a "job" -d 'Manage Jobs that group Tasks for an independently deliverable requirement'

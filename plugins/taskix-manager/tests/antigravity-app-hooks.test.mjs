@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fakeAntigravityTaskix } from './support/task-service.mjs';
 
 const plugin = fileURLToPath(new URL('../', import.meta.url));
 const manifest = JSON.parse(await readFile(new URL('../hooks.json', import.meta.url)));
@@ -13,17 +14,15 @@ const events = ['SessionStart', 'PreInvocation', 'PostInvocation', 'PreToolUse',
 async function fixture(t) {
     const root = await mkdtemp(join(tmpdir(), 'taskix-app-hooks-'));
     t.after(() => rm(root, { recursive: true, force: true }));
-    const bin = join(root, 'bin');
-    await mkdir(bin);
-    await writeFile(join(bin, 'taskix'), await readFile(new URL('./fixtures/antigravity-taskix-cli.mjs', import.meta.url)), { mode: 0o700 });
+    const log = join(root, 'calls.jsonl');
+    const { config } = await fakeAntigravityTaskix(t, log);
     const transcriptPath = join(root, 'transcript.jsonl');
     await writeFile(transcriptPath, '');
     // App 2.31.2 bundled hook contract: common fields have no hookEventName.
     const payload = { conversationId: 'app-fixture', workspacePaths: [root], transcriptPath,
         toolCall: { name: 'view_file', args: { AbsolutePath: join(root, 'README.md') } }, fullyIdle: true };
-    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, TASKIX_BIN: join(bin, 'taskix'),
-        TASKIX_TEST_LOG: join(root, 'calls.jsonl'), TASKIX_ANTIGRAVITY_DATA_DIR: join(root, 'identity'),
-        XDG_STATE_HOME: join(root, 'state'), TASKIX_DECISION_ENABLED: 'false', TASKIX_DECISION_ENABLED: 'false' };
+    const env = { ...process.env, TASKIX_CONFIG: config, TASKIX_ANTIGRAVITY_DATA_DIR: join(root, 'identity'),
+        XDG_STATE_HOME: join(root, 'state'), TASKIX_DECISION_ENABLED: 'false' };
     async function run(command, input = payload) {
         const child = spawn(command, { cwd: plugin, env, shell: true, stdio: ['pipe', 'pipe', 'pipe'] });
         let stdout = '', stderr = '';

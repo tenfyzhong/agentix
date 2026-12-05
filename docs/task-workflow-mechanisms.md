@@ -285,7 +285,7 @@ in one transaction. Colliding numeric cursor keys retain the highest watermark;
 incompatible values roll back the migration. Original conversation and message
 text is preserved. Upgrade both Agentix and Taskix before opening a migrated database.
 
-Task boards require Obsidian 1.14 or newer with the native Bases plugin enabled. Taskix Sync submits status edits and limits managed Kanban views to `min(600px, 70vh)` with internal scrolling. Recent Jobs and its status tables display all unarchived Jobs without a ten-item cap. Initialize against the vault with `taskix init --root /existing/vault`. SQLite retains ownership of task state, and state changes must go through taskix or Agentix.
+Task boards require Obsidian 1.14 or newer with the native Bases plugin enabled. Taskix Sync submits status edits and limits managed Kanban views to `min(600px, 70vh)` with internal scrolling. Recent Jobs and its status tables display all unarchived Jobs without a ten-item cap. Initialize against the vault with `taskix init --root /existing/vault`. SQLite retains ownership of task state, and state changes must go through Taskix or Agentix. Taskix Sync sends guarded writes directly to the running local Taskix service.
 
 Taskix Sync debounces saved status changes, verifies the registered note identity and revision, and serializes CLI writes with idempotency keys. It never obtains or borrows leases. Unsupported transitions and ownership conflicts restore authoritative properties and show a Notice. Startup drift is reconciled without replaying offline edits. See the [supported status edits](https://github.com/tenfyzhong/agentix/wiki/Obsidian#status-edits).
 
@@ -294,7 +294,7 @@ Plan bodies live in the Task notes, alongside frontmatter properties. Projection
 - Agents use the separate Obsidian Skill to author bodies with `[[wikilinks]]`. If a temporary draft is needed, use a session-specific path and publish through taskix with the lease.
 - taskix generates directories and projections deterministically. It does not start a model or automatically invoke the Obsidian Skill.
 
-Task-state writes normally commit to the database before updating projections. A projection failure returns `projection_pending`, meaning the state change succeeded and `sync` should repair the view; do not recreate the Task. Plan publication validates and writes the file before registering metadata transactionally. The filesystem and SQLite do not share one atomic transaction, so an interruption can leave an unregistered file. The implementation checks existing content at that path instead of blindly overwriting it.
+The Taskix service commits task state before replying and publishes durable pending projections in the background. Use `taskix sync --pending` to force repair without repeating the state change. Explicit offline writes may report `projection_pending` after successfully committing. Plan publication validates and writes the file before registering metadata transactionally. The filesystem and SQLite do not share one atomic transaction, so an interruption can leave an unregistered file. The implementation checks existing content at that path instead of blindly overwriting it.
 
 Edits to generated Base definitions and other managed metadata are overwritten by projection. Without Taskix Sync, saved status edits also remain local until projection restores them. Manual Plan-body edits can refresh hashes through `sync` or `plan show`, but this provides no concurrent ownership protection and is not an agent collaboration workflow.
 

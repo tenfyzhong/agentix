@@ -29,12 +29,17 @@ use index::ProjectionIndex;
 pub struct Service {
     config: Config,
     store: Store,
+    defer_projections: bool,
 }
 
 impl Service {
     pub fn new(config: Config, store: Store) -> Result<Self> {
         config.validate()?;
-        Ok(Self { config, store })
+        Ok(Self {
+            config,
+            store,
+            defer_projections: false,
+        })
     }
     pub async fn open(config: Config) -> Result<Self> {
         config.validate()?;
@@ -48,6 +53,18 @@ impl Service {
     #[must_use]
     pub fn store(&self) -> &Store {
         &self.store
+    }
+
+    /// The resident process retries the durable projection queue independently.
+    #[must_use]
+    pub fn with_deferred_projections(mut self) -> Self {
+        self.defer_projections = true;
+        self
+    }
+
+    #[must_use]
+    pub fn defers_projections(&self) -> bool {
+        self.defer_projections
     }
 
     /// One registered note, using indexed entity reads instead of a snapshot.
@@ -264,6 +281,9 @@ impl Service {
     }
 
     async fn sync_mutation_outcome(&self, command: &str, outcome: &mut Outcome) -> Result<()> {
+        if self.defer_projections {
+            return Ok(());
+        }
         if let Err(error) = self.sync_pending().await {
             outcome.projection_pending = Some(error.to_string());
         }
@@ -297,17 +317,21 @@ impl Service {
         self.config.validate()?;
         std::fs::create_dir_all(self.config.output_dir())?;
         let path = self.safe_path(".taskix.lock")?;
-        let lock = tokio::task::spawn_blocking(move || {
-            let lock = OpenOptions::new()
-                .create(true)
-                .truncate(false)
-                .read(true)
-                .write(true)
-                .open(path)?;
-            lock.lock()?;
-            Ok::<_, anyhow::Error>(lock)
-        })
-        .await??;
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path)?;
+        loop {
+            match lock.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
         self.recover_project_merges_locked().await?;
         self.migrate_legacy_archive_folders_locked().await?;
         self.reconcile_project_folders_locked().await?;

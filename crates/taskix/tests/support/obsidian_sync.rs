@@ -82,9 +82,9 @@ async fn doctor_reports_pending_documents_even_without_new_events() {
         .execute(&mut db)
         .await
         .unwrap();
-    assert_eq!(cli.ok(&["doctor"])["healthy"], false);
+    assert_eq!(cli.ok(&["doctor"])["tasks"]["healthy"], false);
     cli.ok(&["sync", "--pending"]);
-    assert_eq!(cli.ok(&["doctor"])["healthy"], true);
+    assert_eq!(cli.ok(&["doctor"])["tasks"]["healthy"], true);
 }
 
 #[tokio::test]

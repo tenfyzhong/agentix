@@ -8,7 +8,9 @@ async fn metrics_only_service_does_not_initialize_memory_or_need_providers() {
     let address = listener.local_addr().unwrap();
     drop(listener);
     let config = dir.path().join("config.toml");
-    std::fs::write(&config,format!("schema_version=1\n[storage]\npath={task_path:?}\n[metrics]\nenabled=true\nlisten='{address}'\n")).unwrap();
+    let vault = dir.path().join("vault");
+    std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+    std::fs::write(&config,format!("schema_version=1\n[storage]\npath={task_path:?}\n[documents]\nroot={vault:?}\ndirectory='Work'\n[metrics]\nenabled=true\nlisten='{address}'\n")).unwrap();
     let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_taskix"))
         .args(["--config", config.to_str().unwrap(), "serve"])
         .env("TASKIX_MEMORY_ENABLED", "false")
