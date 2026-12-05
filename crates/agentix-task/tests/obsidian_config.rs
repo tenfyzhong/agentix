@@ -98,8 +98,9 @@ fn service_settings_do_not_change_board_loading() {
     std::fs::create_dir(dir.path().join(".obsidian")).unwrap();
     let path = config_file(&dir, "");
     let mut contents = std::fs::read_to_string(&path).unwrap();
+    contents.insert_str(0, "language='zh-CN'\n");
     contents.push_str(
-        "\n[workflow]\nlanguage='zh-CN'\n[shell]\nlogin='/bin/sh'\n[antigravity]\ndata_dir='/antigravity'\n[proxy]\nhttp='http://proxy:8080'\n[decisions]\nenabled=true\napi_key_env='SERVICE_TEST_KEY'\n[memory]\nenabled=true\n",
+        "\n[shell]\nlogin='/bin/sh'\n[antigravity]\ndata_dir='/antigravity'\n[proxy]\nhttp='http://proxy:8080'\n[decisions]\nenabled=true\napi_key_env='SERVICE_TEST_KEY'\n[memory]\nenabled=true\n",
     );
     std::fs::write(&path, contents).unwrap();
     assert!(Config::load(&path).is_ok());

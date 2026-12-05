@@ -84,8 +84,8 @@ impl Config {
             // Application metrics belong to the resident service.
             table.remove("metrics");
             // These settings are owned by the Taskix process bootstrap.
-            for section in ["workflow", "shell", "antigravity", "decisions", "proxy"] {
-                table.remove(section);
+            for key in ["language", "shell", "antigravity", "decisions", "proxy"] {
+                table.remove(key);
             }
         }
         // Older releases stored a template locale and output format here.

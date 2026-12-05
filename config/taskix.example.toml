@@ -1,4 +1,6 @@
 schema_version = 1
+## Language for Taskix Manager's workflow and authored task content.
+# language = "zh-CN"
 
 [storage]
 path = "~/.local/share/taskix/tasks.sqlite3"
@@ -9,10 +11,6 @@ root = "/absolute/path/to/vault"
 directory = "Agent Tasks"
 ## Relative to documents.root; resolved to an absolute path on archive/sync.
 archive_directory = "Archived Projects"
-
-## Language for Taskix Manager's workflow and authored task content.
-# [workflow]
-# language = "zh-CN"
 
 ## Override the account login shell used by taskix serve on macOS and Linux.
 # [shell]

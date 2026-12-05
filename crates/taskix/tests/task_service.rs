@@ -167,7 +167,7 @@ async fn start_decision_fixture() -> DecisionFixture {
     let provider_url = format!("http://{}/evaluate", provider.local_addr().unwrap());
     let login_shell = toml::Value::try_from(login_shell).unwrap();
     let previous = std::fs::read_to_string(&config).unwrap();
-    std::fs::write(&config, format!("{previous}\n[workflow]\nlanguage='zh-CN'\n[memory]\nenabled=false\n[antigravity]\ndata_dir='~/antigravity-fixture'\n[shell]\nlogin={login_shell}\n[decisions]\nenabled=true\nurl={provider_url:?}\napi_key_pass='taskix/decisions'\nmin_confidence=0.8\nmetrics_enabled=true\n[proxy]\nhttp='http://127.0.0.1:1'\nno_proxy='127.0.0.1'\n")).unwrap();
+    std::fs::write(&config, format!("language='zh-CN'\n{previous}\n[memory]\nenabled=false\n[antigravity]\ndata_dir='~/antigravity-fixture'\n[shell]\nlogin={login_shell}\n[decisions]\nenabled=true\nurl={provider_url:?}\napi_key_pass='taskix/decisions'\nmin_confidence=0.8\nmetrics_enabled=true\n[proxy]\nhttp='http://127.0.0.1:1'\nno_proxy='127.0.0.1'\n")).unwrap();
     let upstream = tokio::spawn(async move {
         for expected in [
             "test-key",
@@ -302,4 +302,73 @@ async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
     );
     upstream.await.unwrap();
     server.kill().await.unwrap();
+}
+
+#[tokio::test]
+async fn decision_requests_use_the_configured_proxy_for_each_destination_scheme() {
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+        net::TcpListener,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    let database = dir.path().join("tasks.db");
+    let vault = dir.path().join("vault");
+    std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+    agentix_task::Store::open(&database).await.unwrap();
+    let database = toml::Value::try_from(database).unwrap();
+    let vault = toml::Value::try_from(vault).unwrap();
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_addr = proxy.local_addr().unwrap();
+    let ipc = IpcClient::new(&config, ServiceConfig::default()).unwrap();
+
+    for (scheme, expected) in [
+        ("http", "POST http://decision.invalid/evaluate HTTP/1.1\r\n"),
+        ("https", "CONNECT decision.invalid:443 HTTP/1.1\r\n"),
+    ] {
+        std::fs::write(
+            &config,
+            format!(
+                "schema_version=1\n[storage]\npath={database}\n[documents]\nroot={vault}\ndirectory='Work'\n\
+                 [decisions]\nenabled=true\napi_key='proxy-test'\nurl='{scheme}://decision.invalid/evaluate'\n\
+                 [proxy]\n{scheme}='http://{proxy_addr}'\n"
+            ),
+        )
+        .unwrap();
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_taskix"));
+        command
+            .args(["--config", config.to_str().unwrap(), "serve"])
+            .env_clear()
+            .env("TASKIX_LOGIN_SHELL", "/nonexistent")
+            .kill_on_drop(true);
+        let mut server = start(&mut command, &ipc).await;
+        let request = ipc.call(json!({
+            "op":"decision","protocol":"typesafe","model":"jev-latest","body":{"model":"jev-latest"}
+        }));
+        let respond = async {
+            let (connection, _) = tokio::time::timeout(Duration::from_secs(3), proxy.accept())
+                .await
+                .expect("the request must reach the configured proxy")
+                .unwrap();
+            let mut connection = BufReader::new(connection);
+            let mut line = String::new();
+            connection.read_line(&mut line).await.unwrap();
+            assert_eq!(line, expected);
+            let response: &[u8] = if scheme == "http" {
+                b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}"
+            } else {
+                // Reaching CONNECT verifies HTTPS proxy selection without an external TLS server.
+                b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            };
+            connection.get_mut().write_all(response).await.unwrap();
+        };
+        let (result, ()) = tokio::join!(request, respond);
+        if scheme == "http" {
+            assert_eq!(result.unwrap()["ok"], true);
+        } else {
+            assert!(result.is_err());
+        }
+        server.kill().await.unwrap();
+    }
 }

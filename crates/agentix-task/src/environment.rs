@@ -194,18 +194,12 @@ pub fn load(path: &Path) -> Result<BTreeMap<String, String>> {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct TaskixSettings {
-    workflow: Option<WorkflowSettings>,
+    language: Option<String>,
     shell: Option<ShellSettings>,
     antigravity: Option<AntigravitySettings>,
     decisions: Option<DecisionDefaults>,
     proxy: Option<ProxyDefaults>,
     memory: Option<MemorySettings>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WorkflowSettings {
-    language: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -274,7 +268,7 @@ pub fn taskix_decision_credential(config: &Path) -> Result<Option<agentix_secret
 
 fn taskix_settings_defaults(config: &Path) -> Result<BTreeMap<String, String>> {
     let settings = load_taskix_settings(config)?;
-    let has_settings = settings.workflow.is_some()
+    let has_settings = settings.language.is_some()
         || settings.shell.is_some()
         || settings.antigravity.is_some()
         || settings.decisions.is_some()
@@ -293,10 +287,7 @@ fn taskix_settings_defaults(config: &Path) -> Result<BTreeMap<String, String>> {
     let proxy = settings.proxy.unwrap_or_default();
     let values = [
         ("TASKIX_TOML_SETTINGS", has_settings.then(|| "1".into())),
-        (
-            "TASKIX_LANG",
-            settings.workflow.and_then(|section| section.language),
-        ),
+        ("TASKIX_LANG", settings.language),
         (
             "TASKIX_LOGIN_SHELL",
             settings.shell.and_then(|section| section.login),

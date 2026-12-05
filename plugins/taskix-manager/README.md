@@ -153,7 +153,7 @@ Upgrade Taskix, Agentix, and host plugins together, then restart hosts and Agent
 
 ## Local environment defaults
 
-Taskix Manager reads configured workflow, Antigravity, Decision and Memory settings from `taskix serve` over local IPC. Restart the service after changing startup settings. Deployments using local environment defaults can still load `taskix.env` with inherited environment overrides. See [local environment files](https://github.com/tenfyzhong/agentix/wiki/Environment-Export) for syntax and migration.
+Taskix Manager reads the configured language, Antigravity, Decision and Memory settings from `taskix serve` over local IPC. Restart the service after changing startup settings. Deployments using local environment defaults can still load `taskix.env` with inherited environment overrides. See [local environment files](https://github.com/tenfyzhong/agentix/wiki/Environment-Export) for syntax and migration.
 
 The loader uses Node built-in `util.parseEnv` (Node 20.12.0 / 21.7.0 or newer;
 current LTS recommended). Bun hosts must support `node:util.parseEnv`.
