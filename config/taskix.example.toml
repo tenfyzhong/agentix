@@ -41,7 +41,7 @@ rotation = "daily"
 max_files = 7
 
 ## Optional project memory; one config and release, independent resident process.
-## Export TASKIX_MEMORY_ENABLED=true (or 1) to the CLI, host and service.
+## Set memory_enabled = true under [environment.runtime] to enable Memory.
 ## Run `taskix serve` separately. See https://github.com/tenfyzhong/agentix/wiki/Taskix-Memory.
 ## On macOS/Linux, serve loads exported variables from your account login shell.
 ## Set TASKIX_LOGIN_SHELL to an absolute path to override it; Windows inherits
@@ -152,5 +152,5 @@ listen = "127.0.0.1:9465"
 [tracking]
 exclude_paths = [] # Example: ["/private", "~/workspace/sandbox"]
 
-## Local environment defaults are in taskix.env beside this file.
-## See config/taskix.env.example and docs/environment-export.md.
+## See docs/environment-export.md for optional Taskix environment variables,
+## including plaintext provider credentials and Antigravity's identity directory.
