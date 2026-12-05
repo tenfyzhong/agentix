@@ -25,6 +25,10 @@ support deployments that use `taskix.env` or inherited defaults.
 | `TASKIX_DECISION_METRICS_ENABLED` | Opt-in persistence of decision observations; default off. Does not enable decisions or the HTTP metrics endpoint. |
 | `TASKIX_DECISION_METRICS_DB` | Independent metrics SQLite path shared by writers and reports. |
 
+Set `api_key` or `api_key_pass` in `[environment.runtime.decisions]`. When
+both fields are unset, Taskix can use the credential environment variables
+above. Keep configuration files that contain direct keys private.
+
 Third parties must supply protocol, endpoint, key and model explicitly. An
 explicit protocol overrides a built-in default; mismatched provider/protocol
 pairs do not inherit connection/model defaults or credentials. There is no

@@ -13,6 +13,7 @@ installation. Upgrade Taskix and Taskix Manager before moving existing settings.
 [environment.runtime]
 language = "zh-CN"
 memory_enabled = false
+antigravity_data_dir = "~/.local/share/taskix/antigravity"
 
 [environment.runtime.decisions]
 enabled = true
@@ -27,9 +28,10 @@ no_proxy = "127.0.0.1,localhost"
 
 Also available are `environment.runtime.login_shell`, `environment.runtime.decisions.protocol`,
 `url`, `model`, `min_confidence`, `metrics_database`, and
-`environment.runtime.proxy.http`. Keep credentials in `pass` or an inherited secret
-variable. The service sends host preferences over local IPC without credentials
-or proxy URLs.
+`environment.runtime.proxy.http`. Antigravity hooks and their MCP server use
+the same identity directory from the service. The path accepts an absolute
+location or `~/`. The service sends host preferences over local IPC without
+credentials or proxy URLs.
 
 Explicit command options take priority over inherited process environment,
 which takes priority over the corresponding Taskix TOML settings and then
@@ -57,14 +59,19 @@ also honors inherited `TASKIX_CONFIG`. Standalone plugins honor inherited
 `TASKIX_CONFIG` or `AGENTIX_CONFIG` to locate their corresponding files.
 Set these selectors outside the env file; discovery happens before it is read.
 
-## Optional Taskix environment variables
+## Taskix credentials
 
-Supply plaintext credentials through the process environment or a private
-`taskix.env`. Decisions accepts `TASKIX_DECISION_API_KEY`. For Memory, set
-the variable named by `api_key_env` in the provider's TOML configuration,
-such as `OPENAI_API_KEY`. To customize the Antigravity hook identity directory,
-set `TASKIX_ANTIGRAVITY_DATA_DIR` in the Antigravity host environment or
-`taskix.env`. Restart the affected service or host after changing its settings.
+Set `api_key` under `[environment.runtime.decisions]` for Decisions or under
+`[memory.providers.<name>]` for the selected Memory provider. Use
+`api_key_pass` in the same table for a pass entry. For Memory, an alternative is
+`api_key_env`, which names a variable such as `OPENAI_API_KEY`.
+Choose one credential field per table. Decisions uses environment credentials
+only when its TOML table leaves both credential fields unset.
+
+Keep a `config.toml` containing direct keys private to the service user.
+On Unix, use permissions `0600`. Rotate a direct key by updating the file and
+running `taskix reload`. Restart `taskix serve` after changing
+`antigravity_data_dir`.
 
 ## Dotenv format
 

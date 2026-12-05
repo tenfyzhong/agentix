@@ -148,9 +148,9 @@ async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
     let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let provider_url = format!("http://{}/evaluate", provider.local_addr().unwrap());
     let previous = std::fs::read_to_string(&config).unwrap();
-    std::fs::write(&config, format!("{previous}\n[environment.runtime]\nlanguage='zh-CN'\nmemory_enabled=false\nlogin_shell={login_shell:?}\n[environment.runtime.decisions]\nenabled=true\nurl={provider_url:?}\napi_key_pass='taskix/decisions'\nmin_confidence=0.8\nmetrics_enabled=true\n[environment.runtime.proxy]\nhttp='http://127.0.0.1:1'\nno_proxy='127.0.0.1'\n")).unwrap();
+    std::fs::write(&config, format!("{previous}\n[environment.runtime]\nlanguage='zh-CN'\nmemory_enabled=false\nantigravity_data_dir='~/antigravity-fixture'\nlogin_shell={login_shell:?}\n[environment.runtime.decisions]\nenabled=true\nurl={provider_url:?}\napi_key_pass='taskix/decisions'\nmin_confidence=0.8\nmetrics_enabled=true\n[environment.runtime.proxy]\nhttp='http://127.0.0.1:1'\nno_proxy='127.0.0.1'\n")).unwrap();
     let upstream = tokio::spawn(async move {
-        for _ in 0..3 {
+        for expected in ["test-key", "test-key", "test-key", "toml-decision-fixture"] {
             let (mut connection, _) = provider.accept().await.unwrap();
             let mut request = Vec::new();
             let mut buffer = [0; 1024];
@@ -160,7 +160,7 @@ async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
                 request.extend_from_slice(&buffer[..count]);
             }
             let head = String::from_utf8_lossy(&request).to_ascii_lowercase();
-            assert!(head.contains("\r\nauthorization: bearer test-key\r\n"));
+            assert!(head.contains(&format!("\r\nauthorization: bearer {expected}\r\n")));
             connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 12\r\nConnection: close\r\n\r\n{\"ok\":true }").await.unwrap();
         }
     });
@@ -177,6 +177,10 @@ async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
     let settings = client.call(json!({"op":"host_settings"})).await.unwrap();
     assert_eq!(settings["task_language"], "zh-CN");
     assert_eq!(settings["memory_enabled"], false);
+    assert_eq!(
+        settings["antigravity_data_dir"],
+        dir.path().join("antigravity-fixture").to_str().unwrap()
+    );
     assert_eq!(settings["decisions"]["model"], "jev-latest");
     assert_eq!(settings["decisions"]["min_confidence"], 0.8);
     assert_eq!(settings["decision_metrics_enabled"], true);
@@ -194,8 +198,23 @@ async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
         client.call(json!({"op":"reload"})).await.unwrap()["reloaded"],
         true
     );
+    assert_eq!(client.call(request.clone()).await.unwrap()["ok"], true);
+    assert_eq!(std::fs::read_to_string(&calls).unwrap(), "call\ncall\n");
+    let direct = std::fs::read_to_string(&config).unwrap().replace(
+        "api_key_pass='taskix/decisions'",
+        "api_key='toml-decision-fixture'",
+    );
+    std::fs::write(&config, direct).unwrap();
+    assert_eq!(
+        client.call(json!({"op":"reload"})).await.unwrap()["reloaded"],
+        true
+    );
     assert_eq!(client.call(request).await.unwrap()["ok"], true);
     assert_eq!(std::fs::read_to_string(&calls).unwrap(), "call\ncall\n");
+    for op in ["status", "host_settings"] {
+        let response = client.call(json!({"op":op})).await.unwrap();
+        assert!(!response.to_string().contains("toml-decision-fixture"));
+    }
     upstream.await.unwrap();
     server.kill().await.unwrap();
 }

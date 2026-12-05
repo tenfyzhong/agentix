@@ -91,8 +91,8 @@ base_url = "https://api.openai.com/v1"
 api_key_pass = "taskix/openai"
 ```
 
-No env entry is needed. `api_key_pass` and `api_key_env` are mutually exclusive.
-Both model and embedding providers support this configuration.
+Choose one of `api_key_pass`, `api_key` (a direct key), or `api_key_env`.
+Both model and embedding providers support these fields.
 
 ## Environment reference
 
@@ -116,18 +116,22 @@ Set a pass entry in Taskix `config.toml`:
 api_key_pass = "taskix/decision"
 ```
 
-The env file or inherited environment also supports the same reference:
+Set `api_key` in the same table for a direct key. Choose one credential field.
+Protect any configuration file containing a direct key so only the service
+user can read it.
+
+When both fields are omitted, the env file or inherited environment can supply
+the reference:
 
 ```dotenv
 TASKIX_DECISION_API_KEY_PASS=taskix/decision
 ```
 
-Taskix checks `TASKIX_DECISION_API_KEY` and `TASKIX_DECISION_API_KEY_PASS`
-first. A matching OpenAI provider and protocol can fall back to `OPENAI_API_KEY`
+In the environment, Taskix checks `TASKIX_DECISION_API_KEY` and
+`TASKIX_DECISION_API_KEY_PASS` first. A matching OpenAI provider and protocol can fall back to `OPENAI_API_KEY`
 or `OPENAI_API_KEY_PASS`. The matching Google pair can use `GEMINI_API_KEY`
 or `GEMINI_API_KEY_PASS`. Within each source a nonempty direct key takes
 precedence. A selected pass failure stops credential resolution.
-Without working pinentry, use `TASKIX_DECISION_API_KEY`.
 
 ## Runtime behavior
 

@@ -91,6 +91,7 @@ async fn repository_test_application() -> (tempfile::TempDir, Arc<Application>, 
         "openai".into(),
         ProviderConfig {
             base_url: "http://127.0.0.1:1".into(),
+            api_key: None,
             api_key_env: None,
             api_key_pass: None,
             protocol: ProviderProtocol::OpenaiResponses,
@@ -264,6 +265,7 @@ async fn check_project_concurrency(limit: usize, parallel: bool) {
         "openai".into(),
         ProviderConfig {
             base_url: url,
+            api_key: None,
             api_key_env: None,
             api_key_pass: None,
             protocol: ProviderProtocol::OpenaiResponses,
@@ -428,6 +430,7 @@ async fn idle_daemon_cpu_with_many_projects() {
         "openai".into(),
         ProviderConfig {
             base_url: "http://127.0.0.1:1".into(),
+            api_key: None,
             api_key_env: None,
             api_key_pass: None,
             protocol: ProviderProtocol::OpenaiResponses,
@@ -557,6 +560,7 @@ async fn check_reload_admission(deep_limit: bool) {
         "openai".into(),
         ProviderConfig {
             base_url: format!("http://{}", listener.local_addr().unwrap()),
+            api_key: None,
             api_key_env: None,
             api_key_pass: None,
             protocol: ProviderProtocol::OpenaiResponses,

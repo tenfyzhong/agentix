@@ -116,11 +116,36 @@ async fn native_models_replay_parallel_tool_calls() {
     }
 }
 
+#[test]
+fn direct_toml_api_keys_are_accepted_and_redacted() {
+    let config: ProviderConfig =
+        toml::from_str("base_url = 'http://localhost:9/v1'\napi_key = 'toml-memory-fixture'")
+            .unwrap();
+    assert!(!format!("{config:?}").contains("toml-memory-fixture"));
+    let json = serde_json::to_value(&config).unwrap();
+    assert!(json.get("api_key").is_none());
+    HttpProvider::new(config).unwrap();
+    for other in ["api_key_env = 'KEY'", "api_key_pass = 'folder/key'"] {
+        let config: ProviderConfig = toml::from_str(&format!(
+            "base_url = 'http://localhost:9/v1'\napi_key = 'toml-memory-fixture'\n{other}"
+        ))
+        .unwrap();
+        assert!(
+            HttpProvider::new(config)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("mutually exclusive")
+        );
+    }
+}
+
 fn connection(url: &str, protocol: ProviderProtocol) -> Arc<HttpProvider> {
     Arc::new(
         HttpProvider::new(ProviderConfig {
             base_url: url.into(),
             protocol,
+            api_key: None,
             api_key_env: None,
             api_key_pass: None,
             max_in_flight: 4,

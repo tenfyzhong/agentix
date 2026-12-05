@@ -196,6 +196,7 @@ pub fn load(path: &Path) -> Result<BTreeMap<String, String>> {
 struct Runtime {
     language: Option<String>,
     login_shell: Option<String>,
+    antigravity_data_dir: Option<String>,
     memory_enabled: Option<bool>,
     decisions: DecisionDefaults,
     proxy: ProxyDefaults,
@@ -209,6 +210,7 @@ struct DecisionDefaults {
     protocol: Option<String>,
     url: Option<String>,
     model: Option<String>,
+    api_key: Option<String>,
     api_key_pass: Option<String>,
     min_confidence: Option<f64>,
     metrics_enabled: Option<bool>,
@@ -223,7 +225,7 @@ struct ProxyDefaults {
     no_proxy: Option<String>,
 }
 
-fn taskix_runtime_defaults(config: &Path) -> Result<BTreeMap<String, String>> {
+fn load_taskix_runtime(config: &Path) -> Result<Option<Runtime>> {
     #[derive(Deserialize)]
     struct Document {
         #[serde(default)]
@@ -235,20 +237,49 @@ fn taskix_runtime_defaults(config: &Path) -> Result<BTreeMap<String, String>> {
     }
     let source = match std::fs::read_to_string(crate::expand_home(config)?) {
         Ok(source) => source,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).context("read Taskix runtime configuration"),
     };
     let Document { environment } = toml::from_str(&source)
         .map_err(|_| anyhow::anyhow!("invalid Taskix TOML configuration"))?;
-    let Some(runtime) = environment.runtime else {
+    Ok(environment.runtime)
+}
+
+pub enum TaskixDecisionCredential {
+    Key(String),
+    Pass(String),
+}
+
+/// Read credentials from TOML without exporting them to the process environment.
+pub fn taskix_decision_credential(config: &Path) -> Result<Option<TaskixDecisionCredential>> {
+    let Some(runtime) = load_taskix_runtime(config)? else {
+        return Ok(None);
+    };
+    match (runtime.decisions.api_key, runtime.decisions.api_key_pass) {
+        (Some(_), Some(_)) => bail!("decision api_key and api_key_pass are mutually exclusive"),
+        (Some(key), None) => Ok(Some(TaskixDecisionCredential::Key(key))),
+        (None, Some(entry)) => Ok(Some(TaskixDecisionCredential::Pass(entry))),
+        (None, None) => Ok(None),
+    }
+}
+
+fn taskix_runtime_defaults(config: &Path) -> Result<BTreeMap<String, String>> {
+    let Some(runtime) = load_taskix_runtime(config)? else {
         return Ok(BTreeMap::new());
     };
+    if let Some(path) = &runtime.antigravity_data_dir {
+        anyhow::ensure!(
+            crate::expand_home(Path::new(path))?.is_absolute(),
+            "antigravity_data_dir must be absolute or start with ~/"
+        );
+    }
     let decision = runtime.decisions;
     let proxy = runtime.proxy;
     let values = [
         ("TASKIX_TOML_RUNTIME", Some("1".into())),
         ("TASKIX_LANG", runtime.language),
         ("TASKIX_LOGIN_SHELL", runtime.login_shell),
+        ("TASKIX_ANTIGRAVITY_DATA_DIR", runtime.antigravity_data_dir),
         (
             "TASKIX_MEMORY_ENABLED",
             runtime.memory_enabled.map(|v| v.to_string()),
@@ -261,7 +292,6 @@ fn taskix_runtime_defaults(config: &Path) -> Result<BTreeMap<String, String>> {
         ("TASKIX_DECISION_PROTOCOL", decision.protocol),
         ("TASKIX_DECISION_URL", decision.url),
         ("TASKIX_DECISION_MODEL", decision.model),
-        ("TASKIX_DECISION_API_KEY_PASS", decision.api_key_pass),
         (
             "TASKIX_DECISION_MIN_CONFIDENCE",
             decision.min_confidence.map(|v| v.to_string()),

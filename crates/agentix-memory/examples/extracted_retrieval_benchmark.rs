@@ -62,6 +62,7 @@ fn embedding_index(
     let provider = Arc::new(HttpProvider::new(ProviderConfig {
         protocol: ProviderProtocol::Ollama,
         base_url: endpoint.to_owned(),
+        api_key: None,
         api_key_env: None,
         api_key_pass: None,
         max_in_flight: 2,

@@ -1,7 +1,11 @@
+use agentix_task::environment::{TaskixDecisionCredential, taskix_decision_credential};
 use anyhow::{Context, Result, anyhow, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 use tokio::sync::{Mutex, Semaphore};
 
 const BODY_LIMIT: usize = 24_000;
@@ -49,7 +53,7 @@ pub(super) struct Decisions {
 }
 
 enum Credential {
-    Direct(String),
+    Direct(String, &'static str),
     Pass(String),
 }
 
@@ -69,7 +73,7 @@ pub(super) struct Evaluation {
 }
 
 impl Decisions {
-    pub(super) fn load() -> Result<Option<Self>> {
+    pub(super) fn load(config: &Path) -> Result<Option<Self>> {
         let get = configured_value;
         if !matches!(
             get("TASKIX_DECISION_ENABLED").as_deref(),
@@ -147,10 +151,15 @@ impl Decisions {
         );
         let credential = |prefix: &str| {
             get(&format!("{prefix}API_KEY"))
-                .map(Credential::Direct)
+                .map(|key| Credential::Direct(key, "environment"))
                 .or_else(|| get(&format!("{prefix}API_KEY_PASS")).map(Credential::Pass))
         };
-        let credential = credential("TASKIX_DECISION_")
+        let credential = taskix_decision_credential(config)?
+            .map(|credential| match credential {
+                TaskixDecisionCredential::Key(key) => Credential::Direct(key, "config"),
+                TaskixDecisionCredential::Pass(entry) => Credential::Pass(entry),
+            })
+            .or_else(|| credential("TASKIX_DECISION_"))
             .or_else(|| {
                 defaults
                     .and_then(|(_, _, prefix)| prefix)
@@ -158,8 +167,8 @@ impl Decisions {
             })
             .context("decision credential required")?;
         match &credential {
-            Credential::Direct(key) => ensure!(
-                key.bytes().all(|byte| (0x20..=0x7e).contains(&byte)),
+            Credential::Direct(key, _) => ensure!(
+                !key.trim().is_empty() && key.bytes().all(|byte| (0x20..=0x7e).contains(&byte)),
                 "invalid decision credential"
             ),
             Credential::Pass(entry) => agentix_secrets::validate_entry(entry)?,
@@ -180,7 +189,7 @@ impl Decisions {
 
     pub(super) fn status(&self) -> Value {
         let credential = match &self.credential {
-            Credential::Direct(_) => "environment",
+            Credential::Direct(_, source) => *source,
             Credential::Pass(_) => "pass",
         };
         let cache = self
@@ -203,7 +212,7 @@ impl Decisions {
 
     async fn key(&self) -> Result<String> {
         let entry = match &self.credential {
-            Credential::Direct(key) => return Ok(key.clone()),
+            Credential::Direct(key, _) => return Ok(key.clone()),
             Credential::Pass(entry) => entry,
         };
         let mut pass = self.pass.lock().await;
@@ -258,7 +267,9 @@ impl Decisions {
             .header("Content-Type", "application/json")
             .body(body);
         let outgoing = if self.protocol == "gemini" {
-            outgoing.header("x-goog-api-key", key)
+            let mut header = reqwest::header::HeaderValue::from_str(&key)?;
+            header.set_sensitive(true);
+            outgoing.header("x-goog-api-key", header)
         } else {
             outgoing.bearer_auth(key)
         };

@@ -15,10 +15,13 @@ archive_directory = "Archived Projects"
 # language = "zh-CN"
 # memory_enabled = false
 # login_shell = "/opt/homebrew/bin/fish"
+# antigravity_data_dir = "~/.local/share/taskix/antigravity"
 #
 # [environment.runtime.decisions]
 # enabled = true
 # provider = "openai"
+## Choose api_key for a direct key or api_key_pass for a pass entry.
+# api_key = "your-decision-key"
 # api_key_pass = "taskix/decisions"
 # min_confidence = 0.65
 # metrics_enabled = false
@@ -54,16 +57,12 @@ path = "~/.local/share/taskix/memory.sqlite3"
 ## Defaults to openai_chat_completions; GPT-6 Astra requires openai_responses.
 protocol = "openai_responses"
 base_url = "https://api.openai.com/v1"
-## Plaintext API keys remain supported without pass or pinentry: use api_key_env
-## below and store the actual key in that variable in taskix.env or the environment.
-## Omit api_key_pass and the corresponding *_PASS variable in plaintext mode.
-## Choose api_key_env OR api_key_pass, never both.
+## Choose one of api_key, api_key_env, or api_key_pass.
+# api_key = "your-memory-key"
 ## api_key_env also accepts OPENAI_API_KEY_PASS when OPENAI_API_KEY is unset.
-api_key_env = "OPENAI_API_KEY"
-## Optional: remove api_key_env and reference pass directly, without an env entry.
+# api_key_env = "OPENAI_API_KEY"
 ## Configure GPG/pinentry for the service user BEFORE enabling pass. On macOS add
 ## pinentry-program /opt/homebrew/bin/pinentry-mac to ~/.gnupg/gpg-agent.conf.
-## Without working pinentry, use api_key_env and an actual API key in taskix.env.
 ## See docs/pass-secrets.md for setup and cache/restart behavior.
 # api_key_pass = "taskix/openai"
 ## Total provider concurrency; background work leaves one slot for online embedding queries.
@@ -152,5 +151,4 @@ listen = "127.0.0.1:9465"
 [tracking]
 exclude_paths = [] # Example: ["/private", "~/workspace/sandbox"]
 
-## See docs/environment-export.md for optional Taskix environment variables,
-## including plaintext provider credentials and Antigravity's identity directory.
+## See docs/environment-export.md for environment overrides and migration.

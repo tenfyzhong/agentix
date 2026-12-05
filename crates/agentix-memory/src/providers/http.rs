@@ -46,7 +46,9 @@ impl HttpProvider {
             "invalid: provider concurrency"
         );
         config.validate_credentials()?;
-        let key = if let Some(entry) = &config.api_key_pass {
+        let key = if let Some(key) = config.api_key {
+            Some(key)
+        } else if let Some(entry) = &config.api_key_pass {
             Some(super::pass::key(entry)?)
         } else if let Some(name) = config.api_key_env {
             let key = match std::env::var(&name) {
@@ -251,6 +253,7 @@ mod tests {
             HttpProvider::with_limits(
                 ProviderConfig {
                     base_url: "http://127.0.0.1:1".into(),
+                    api_key: None,
                     api_key_env: None,
                     api_key_pass: None,
                     protocol: ProviderProtocol::OpenaiResponses,
@@ -291,6 +294,7 @@ mod tests {
     fn provider(capacity: usize) -> HttpProvider {
         HttpProvider::new(ProviderConfig {
             base_url: "http://127.0.0.1:1".into(),
+            api_key: None,
             api_key_env: None,
             api_key_pass: None,
             protocol: ProviderProtocol::OpenaiResponses,

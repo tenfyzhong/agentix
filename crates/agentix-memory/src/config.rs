@@ -1,5 +1,6 @@
 use std::{
     collections::BTreeMap,
+    fmt,
     path::{Path, PathBuf},
 };
 
@@ -35,12 +36,14 @@ pub enum ReasoningEffort {
     Xhigh,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderConfig {
     #[serde(default)]
     pub protocol: ProviderProtocol,
     pub base_url: String,
+    #[serde(default, skip_serializing)]
+    pub api_key: Option<String>,
     #[serde(default)]
     pub api_key_env: Option<String>,
     #[serde(default)]
@@ -51,13 +54,39 @@ pub struct ProviderConfig {
 impl ProviderConfig {
     pub fn validate_credentials(&self) -> Result<()> {
         ensure!(
-            self.api_key_env.is_none() || self.api_key_pass.is_none(),
-            "api_key_env and api_key_pass are mutually exclusive"
+            [
+                self.api_key.as_ref(),
+                self.api_key_env.as_ref(),
+                self.api_key_pass.as_ref()
+            ]
+            .into_iter()
+            .flatten()
+            .count()
+                <= 1,
+            "api_key, api_key_env, and api_key_pass are mutually exclusive"
         );
+        if let Some(key) = &self.api_key {
+            ensure!(
+                !key.trim().is_empty() && key.bytes().all(|byte| (0x20..=0x7e).contains(&byte)),
+                "invalid provider api_key"
+            );
+        }
         if let Some(entry) = &self.api_key_pass {
             crate::providers::pass::validate_entry(entry)?;
         }
         Ok(())
+    }
+}
+impl fmt::Debug for ProviderConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProviderConfig")
+            .field("protocol", &self.protocol)
+            .field("base_url", &self.base_url)
+            .field("api_key_env", &self.api_key_env)
+            .field("api_key_pass", &self.api_key_pass)
+            .field("max_in_flight", &self.max_in_flight)
+            .finish_non_exhaustive()
     }
 }
 fn provider_concurrency() -> usize {
@@ -226,7 +255,8 @@ pub struct MemoryLocation {
 }
 
 fn document(path: &Path) -> Result<toml::Value> {
-    Ok(toml::from_str(&std::fs::read_to_string(expand(path)?)?)?)
+    let source = std::fs::read_to_string(expand(path)?)?;
+    toml::from_str(&source).map_err(|_| anyhow::anyhow!("invalid Memory TOML document"))
 }
 fn expand(path: &Path) -> Result<PathBuf> {
     Ok(if let Ok(relative) = path.strip_prefix("~") {
@@ -326,7 +356,8 @@ impl MemoryConfig {
             .get("memory")
             .cloned()
             .unwrap_or_else(|| toml::Value::Table(toml::map::Map::default()))
-            .try_into()?;
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("invalid [memory] configuration"))?;
         config.enabled = location.enabled;
         config.storage.path = Some(location.path);
         config.validate()?;

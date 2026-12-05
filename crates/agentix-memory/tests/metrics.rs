@@ -23,6 +23,7 @@ async fn provider_metrics_count_real_usage_without_inventing_missing_tokens() {
         HttpProvider::new(ProviderConfig {
             protocol: ProviderProtocol::OpenaiResponses,
             base_url: server.url.clone(),
+            api_key: None,
             api_key_env: None,
             api_key_pass: None,
             max_in_flight: 2,
