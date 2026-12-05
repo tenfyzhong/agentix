@@ -217,7 +217,7 @@ impl Default for ProjectionConfig {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MemoryConfig {
-    #[serde(skip)]
+    #[serde(skip_serializing)]
     pub enabled: bool,
     pub storage: MemoryStorage,
     pub providers: BTreeMap<String, ProviderConfig>,
