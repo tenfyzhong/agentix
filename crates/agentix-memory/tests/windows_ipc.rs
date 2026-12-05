@@ -63,6 +63,7 @@ async fn windows_missing_service_returns_within_deadline() {
 
 #[tokio::test]
 async fn windows_stalled_reply_reader_does_not_block_shutdown() {
+    use sha2::{Digest, Sha256};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpStream,
@@ -84,17 +85,17 @@ async fn windows_stalled_reply_reader_does_not_block_shutdown() {
     .unwrap();
     let (stop, rx) = watch::channel(false);
     let serving = tokio::spawn(server.serve(Arc::new(Echo), rx));
-    let mut identity = [0; 16];
-    client.read_exact(&mut identity).await.unwrap();
-    assert_eq!(
-        &identity,
-        uuid::Uuid::parse_str(endpoint.lines().nth(1).unwrap())
-            .unwrap()
-            .as_bytes()
-    );
+    let identity = uuid::Uuid::parse_str(endpoint.lines().nth(1).unwrap()).unwrap();
     let request =
         serde_json::to_vec(&json!({"version":1,"request":{"body":"x".repeat(64*1024)}})).unwrap();
     tokio::time::timeout(Duration::from_secs(5), async {
+        let mut greeting = [0; 32];
+        client.read_exact(&mut greeting).await.unwrap();
+        assert_eq!(
+            greeting,
+            <[u8; 32]>::from(Sha256::digest(identity.as_bytes()))
+        );
+        client.write_all(identity.as_bytes()).await.unwrap();
         client
             .write_u32(u32::try_from(request.len()).unwrap())
             .await

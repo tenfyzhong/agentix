@@ -1249,16 +1249,20 @@ fn service_diagnostics_report_metrics_without_memory() {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let result = cli.ok(&["status"]);
-        if result["metrics"]["online"] == true {
-            assert_eq!(result["online"], true);
+        // Metrics and task IPC become reachable independently during startup.
+        if result["metrics"]["online"] == true && result["online"] == true {
             assert_eq!(result["memory"]["enabled"], false);
             break;
         }
         assert!(daemon.0.try_wait().unwrap().is_none());
-        assert!(Instant::now() < deadline);
+        assert!(
+            Instant::now() < deadline,
+            "services never became ready: {result}"
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
     let doctor = cli.ok(&["doctor"]);
+    assert_eq!(doctor["online"], true);
     assert_eq!(doctor["metrics"]["online"], true);
     assert!(doctor["tasks"]["missing_plans"].is_array());
     assert!(!cli.dir.path().join("memory.sqlite3").exists());
