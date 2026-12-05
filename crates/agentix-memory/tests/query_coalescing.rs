@@ -22,6 +22,7 @@ async fn identical_queries_share_work_and_short_waiter_does_not_cancel_long_wait
     let provider = Arc::new(
         HttpProvider::new(ProviderConfig {
             base_url: server.url.clone(),
+            api_key: None,
             api_key_env: None,
             api_key_pass: None,
             protocol: ProviderProtocol::OpenaiResponses,
@@ -75,6 +76,7 @@ async fn failed_queries_retry_and_project_generation_keys_are_isolated() {
             Arc::new(
                 HttpProvider::new(ProviderConfig {
                     base_url: server.url.clone(),
+                    api_key: None,
                     api_key_env: None,
                     api_key_pass: None,
                     protocol: ProviderProtocol::OpenaiResponses,
@@ -136,6 +138,7 @@ async fn concurrent_query_latency_and_provider_request_count() {
             Arc::new(
                 HttpProvider::new(ProviderConfig {
                     base_url: server.url.clone(),
+                    api_key: None,
                     api_key_env: None,
                     api_key_pass: None,
                     protocol: ProviderProtocol::OpenaiResponses,

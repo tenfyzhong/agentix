@@ -554,8 +554,8 @@ separate retained-source validation at startup described above.
 Run `taskix serve` for task coordination and optional Memory, Decisions, and
 metrics. Use `taskix status` or `taskix doctor` and inspect the nested `memory`
 component.
-Enable memory with `TASKIX_MEMORY_ENABLED=true` or `1`, then use `taskix reload`
-to reload the running service's startup configuration file for future work.
+Set `memory.enabled = true` in `config.toml` and restart the service to enable
+Memory. Use `taskix reload` to apply supported configuration changes to future work.
 `--config` selects the client configuration used to locate that service. Reload
 does not require a registered Project. Invalid configuration leaves the active
 configuration unchanged; storage paths, IPC limits and logging changes require a restart.

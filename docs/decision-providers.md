@@ -7,7 +7,11 @@ Provider identity, protocol and model are independent: Typesafe is a provider,
 
 ## Configuration
 
-Set Decision variables for `taskix serve` and use matching provider settings in each host. A shared `taskix.env` configures both. Restart the service and affected hosts after changing their environments.
+Set `[decisions]` in `config.toml` and restart `taskix serve`.
+Matching host plugins query the service for the protocol, provider, model and
+confidence threshold. See [Local environment files](environment-export.md)
+for a TOML example and upgrade steps. The environment variables below also
+support deployments that use `taskix.env` or inherited defaults.
 
 | Variable | Behavior |
 | --- | --- |
@@ -20,6 +24,11 @@ Set Decision variables for `taskix serve` and use matching provider settings in 
 | `TASKIX_DECISION_MIN_CONFIDENCE` | Routing/lifecycle/discussion threshold, default `0.65`, range `0.5..1`. |
 | `TASKIX_DECISION_METRICS_ENABLED` | Opt-in persistence of decision observations; default off. Does not enable decisions or the HTTP metrics endpoint. |
 | `TASKIX_DECISION_METRICS_DB` | Independent metrics SQLite path shared by writers and reports. |
+
+Choose one of `api_key`, `api_key_env`, or `api_key_pass` in `[decisions]`.
+`api_key_env` names a variable. If it is unset, Taskix checks the corresponding
+`_PASS` variable for a pass entry. When all three fields are unset, Taskix can
+use the credential environment variables above. Keep files with direct keys private.
 
 Third parties must supply protocol, endpoint, key and model explicitly. An
 explicit protocol overrides a built-in default; mismatched provider/protocol
@@ -100,12 +109,10 @@ question. Oversized requests, errors and uncertainty hand decisions back to the
 main Agent. All lifecycle mutations require Taskix revision, lease and state
 guards.
 
-All Decisions requests honor the existing `https_proxy` / `HTTPS_PROXY` (HTTPS
-endpoint), `http_proxy` / `HTTP_PROXY` (HTTP endpoint), and `no_proxy` /
-`NO_PROXY` settings from `taskix.env` or the host environment. Configured
-proxies must use HTTP or HTTPS. This requires Node 22.21+ on the 22.x line
-or Node 24.5+. Hosts without supported proxy handling defer decisions
-when a proxy is configured.
+`taskix serve` uses `http_proxy` or `HTTP_PROXY` for HTTP provider URLs, and
+`https_proxy` or `HTTPS_PROXY` for HTTPS provider URLs. `NO_PROXY` or `no_proxy`
+lets matching destinations connect directly. Set these variables in the service
+environment and restart `taskix serve` after changes.
 
 The adapters handle choice questions. See the upstream
 [OpenAI Decisions API](https://developers.openai.com/api/docs/guides/decisions)

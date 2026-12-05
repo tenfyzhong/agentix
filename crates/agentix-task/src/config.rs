@@ -83,8 +83,10 @@ impl Config {
             table.remove("logging");
             // Application metrics belong to the resident service.
             table.remove("metrics");
-            // Tolerate the obsolete export table; defaults now live in taskix.env.
-            table.remove("environment");
+            // These settings are owned by the Taskix process bootstrap.
+            for key in ["language", "shell", "antigravity", "decisions"] {
+                table.remove(key);
+            }
         }
         // Older releases stored a template locale and output format here.
         // Tolerate obsolete keys without exposing them; all output is Obsidian.

@@ -29,6 +29,7 @@ async fn targeted_worker_records_failure_without_claiming_other_projects() {
     let provider = agentix_memory::HttpProvider::new(agentix_memory::ProviderConfig {
         base_url: server.url.clone(),
         protocol: agentix_memory::ProviderProtocol::OpenaiResponses,
+        api_key: None,
         api_key_env: None,
         api_key_pass: None,
         max_in_flight: 4,
@@ -62,6 +63,7 @@ async fn permanent_provider_rejection_fails_work_without_replaying_the_same_requ
     let provider = agentix_memory::HttpProvider::new(agentix_memory::ProviderConfig {
         base_url: server.url.clone(),
         protocol: agentix_memory::ProviderProtocol::OpenaiResponses,
+        api_key: None,
         api_key_env: None,
         api_key_pass: None,
         max_in_flight: 4,
@@ -305,6 +307,7 @@ async fn real_http_agent_pipeline_extracts_consolidates_and_preserves_provenance
     let provider = agentix_memory::HttpProvider::new(agentix_memory::ProviderConfig {
         base_url: server.url.clone(),
         protocol: agentix_memory::ProviderProtocol::OpenaiResponses,
+        api_key: None,
         api_key_env: None,
         api_key_pass: None,
         max_in_flight: 4,
@@ -622,6 +625,7 @@ async fn worker_corrects_unanchored_candidates_and_oversized_consolidation_evide
     let provider = agentix_memory::HttpProvider::new(agentix_memory::ProviderConfig {
         base_url: server.url.clone(),
         protocol: agentix_memory::ProviderProtocol::OpenaiResponses,
+        api_key: None,
         api_key_env: None,
         api_key_pass: None,
         max_in_flight: 4,

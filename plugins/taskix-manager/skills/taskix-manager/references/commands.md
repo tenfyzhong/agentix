@@ -101,7 +101,7 @@ Task C must list both A and B in `dependencies`; A and B need no edge between th
 
 Job and Task note filenames receive an automatic `YYMMDD-seq-` prefix (UTC creation date, daily sequence padded to at least four digits, independent per project and type). Supply only the concise display name to `--name`; do not add the date or sequence yourself. Renaming, Plan updates, and archival keep the prefix.
 
-Use `job update --name` and `task update --name` to improve display names, including after completion. Every Task has one note in `Tasks/`, including Tasks without a published Plan. Plan revisions update its body in place, with status, revision, and local lifecycle timestamps in frontmatter. The agent freely chooses the body’s structure and content. Use `project archive PROJECT_ID` after closing all Jobs; `project list --archived` and `project unarchive PROJECT_ID` browse and restore projects. `TASKIX_LANG` in `taskix.env` or the host environment configures the skill’s language for task decomposition and authored text. Hooks and extensions expose it as `task_language`; taskix does not interpret it or store language configuration.
+Use `job update --name` and `task update --name` to improve display names, including after completion. Every Task has one note in `Tasks/`, including Tasks without a published Plan. Plan revisions update its body in place, with status, revision, and local lifecycle timestamps in frontmatter. The agent freely chooses the body’s structure and content. Use `project archive PROJECT_ID` after closing all Jobs; `project list --archived` and `project unarchive PROJECT_ID` browse and restore projects. the top-level `language` setting in `config.toml` or `TASKIX_LANG` in the environment configures the skill’s language for task decomposition and authored text. Hooks and extensions expose the service setting as `task_language`.
 
 Git repositories with an unchanged origin are recognized automatically after moving or renaming the workspace; lookup updates the registered root. For non-Git directories or an intentionally changed origin, run `project mv PROJECT_ID
 --root /new/workspace` before starting work there. The ID, its unambiguous prefix,
@@ -195,7 +195,7 @@ The legacy array of `{id, role, text}` and legacy `planning` wrapper remain acce
 
 ## Decision routing statistics
 
-Statistics collection is opt-in via `TASKIX_DECISION_METRICS_ENABLED=true` in the host.
+Statistics collection is opt-in via `decisions.metrics_enabled = true` in TOML or `TASKIX_DECISION_METRICS_ENABLED=true` in the environment.
 Use `TASKIX_DECISION_METRICS_DB` to select the same independent SQLite database for
 collection and queries. These commands do not open the task database or require
 `taskix init`; reading does not enable collection or create a missing database.

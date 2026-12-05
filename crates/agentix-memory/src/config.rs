@@ -1,5 +1,6 @@
 use std::{
     collections::BTreeMap,
+    fmt,
     path::{Path, PathBuf},
 };
 
@@ -35,12 +36,14 @@ pub enum ReasoningEffort {
     Xhigh,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderConfig {
     #[serde(default)]
     pub protocol: ProviderProtocol,
     pub base_url: String,
+    #[serde(default, skip_serializing)]
+    pub api_key: Option<String>,
     #[serde(default)]
     pub api_key_env: Option<String>,
     #[serde(default)]
@@ -49,15 +52,24 @@ pub struct ProviderConfig {
     pub max_in_flight: usize,
 }
 impl ProviderConfig {
-    pub fn validate_credentials(&self) -> Result<()> {
-        ensure!(
-            self.api_key_env.is_none() || self.api_key_pass.is_none(),
-            "api_key_env and api_key_pass are mutually exclusive"
-        );
-        if let Some(entry) = &self.api_key_pass {
-            crate::providers::pass::validate_entry(entry)?;
-        }
-        Ok(())
+    pub fn credential_source(&self) -> Result<Option<agentix_secrets::ApiKeySource<'_>>> {
+        agentix_secrets::ApiKeySource::select(
+            self.api_key.as_deref(),
+            self.api_key_env.as_deref(),
+            self.api_key_pass.as_deref(),
+        )
+    }
+}
+impl fmt::Debug for ProviderConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProviderConfig")
+            .field("protocol", &self.protocol)
+            .field("base_url", &self.base_url)
+            .field("api_key_env", &self.api_key_env)
+            .field("api_key_pass", &self.api_key_pass)
+            .field("max_in_flight", &self.max_in_flight)
+            .finish_non_exhaustive()
     }
 }
 fn provider_concurrency() -> usize {
@@ -205,7 +217,7 @@ impl Default for ProjectionConfig {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MemoryConfig {
-    #[serde(skip)]
+    #[serde(skip_serializing)]
     pub enabled: bool,
     pub storage: MemoryStorage,
     pub providers: BTreeMap<String, ProviderConfig>,
@@ -226,7 +238,8 @@ pub struct MemoryLocation {
 }
 
 fn document(path: &Path) -> Result<toml::Value> {
-    Ok(toml::from_str(&std::fs::read_to_string(expand(path)?)?)?)
+    let source = std::fs::read_to_string(expand(path)?)?;
+    toml::from_str(&source).map_err(|_| anyhow::anyhow!("invalid Memory TOML document"))
 }
 fn expand(path: &Path) -> Result<PathBuf> {
     Ok(if let Ok(relative) = path.strip_prefix("~") {
@@ -245,16 +258,14 @@ impl MemoryLocation {
 
     /// Load using the environment supplied by the caller.
     pub fn load_with_env(path: &Path, get: impl Fn(&str) -> Option<String>) -> Result<Self> {
-        Self::from_value(
-            &document(path)?,
-            memory_enabled(get("TASKIX_MEMORY_ENABLED").as_deref()),
-        )
+        Self::from_value(&document(path)?, get("TASKIX_MEMORY_ENABLED").as_deref())
     }
 
-    fn from_value(value: &toml::Value, enabled: bool) -> Result<Self> {
+    fn from_value(value: &toml::Value, enabled_override: Option<&str>) -> Result<Self> {
         #[derive(Default, Deserialize)]
         #[serde(default)]
         struct MemorySection {
+            enabled: bool,
             storage: MemoryStorage,
             service: ServiceConfig,
             retrieval: RetrievalConfig,
@@ -301,7 +312,7 @@ impl MemoryLocation {
             "invalid: retrieval budgets"
         );
         Ok(Self {
-            enabled,
+            enabled: enabled_override.map_or(memory.enabled, |value| memory_enabled(Some(value))),
             path,
             task_path,
             service: memory.service,
@@ -318,15 +329,13 @@ impl MemoryConfig {
     /// Load using the environment supplied by the caller.
     pub fn load_with_env(path: &Path, get: impl Fn(&str) -> Option<String>) -> Result<Self> {
         let value = document(path)?;
-        let location = MemoryLocation::from_value(
-            &value,
-            memory_enabled(get("TASKIX_MEMORY_ENABLED").as_deref()),
-        )?;
+        let location = MemoryLocation::from_value(&value, get("TASKIX_MEMORY_ENABLED").as_deref())?;
         let mut config: Self = value
             .get("memory")
             .cloned()
             .unwrap_or_else(|| toml::Value::Table(toml::map::Map::default()))
-            .try_into()?;
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("invalid [memory] configuration"))?;
         config.enabled = location.enabled;
         config.storage.path = Some(location.path);
         config.validate()?;
@@ -338,7 +347,7 @@ impl MemoryConfig {
             return Ok(());
         }
         for provider in self.providers.values() {
-            provider.validate_credentials()?;
+            provider.credential_source()?;
             let url = reqwest::Url::parse(&provider.base_url)?;
             ensure!(
                 matches!(url.scheme(), "http" | "https")

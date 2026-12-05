@@ -148,6 +148,7 @@ async fn provider_outage_does_not_fan_out_and_new_revision_or_generation_can_ret
     let provider = Arc::new(
         HttpProvider::new(ProviderConfig {
             base_url: server.url.clone(),
+            api_key: None,
             api_key_env: None,
             api_key_pass: None,
             protocol: ProviderProtocol::OpenaiResponses,
@@ -225,6 +226,7 @@ async fn permanent_embedding_failure_does_not_starve_later_memories() {
     let provider = Arc::new(
         HttpProvider::new(ProviderConfig {
             base_url: server.url.clone(),
+            api_key: None,
             api_key_env: None,
             api_key_pass: None,
             protocol: ProviderProtocol::OpenaiResponses,
@@ -261,6 +263,7 @@ fn connection(url: &str) -> Arc<HttpProvider> {
     Arc::new(
         HttpProvider::new(ProviderConfig {
             base_url: url.into(),
+            api_key: None,
             api_key_env: None,
             api_key_pass: None,
             protocol: ProviderProtocol::OpenaiResponses,

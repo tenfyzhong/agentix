@@ -6,7 +6,23 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { test } from "node:test";
 import { runTaskix } from "../taskix-cli.mjs";
+import * as decisionProvider from "../decision-provider.mjs";
 import { startTaskix, taskService } from "./support/task-service.mjs";
+
+test("the host uses resident settings without a local credential", { skip: process.platform === "win32" }, async t => {
+    const { root, config } = await taskService(t, request => {
+        assert.deepEqual(request, { op: "host_settings" });
+        return { task_language: "zh-CN", memory_enabled: true, decision_metrics_enabled: true,
+            decisions: { provider: "openai", protocol: "openai_decisions", model: "fixture", min_confidence: 0.8 } };
+    });
+    const env = await decisionProvider.hostEnvironment({ config, cwd: root });
+    assert.equal(env.TASKIX_LANG, "zh-CN");
+    assert.equal(env.TASKIX_MEMORY_ENABLED, "true");
+    assert.equal(decisionProvider.metricsEnabled(env), true);
+    assert.deepEqual(decisionProvider.decisionConfig(env), {
+        provider: "openai", protocol: "openai_decisions", model: "fixture", threshold: 0.8,
+    });
+});
 
 test("Taskix sends guarded commands and caller cwd directly to the service", { skip: process.platform === "win32" }, async t => {
     const requests = [];

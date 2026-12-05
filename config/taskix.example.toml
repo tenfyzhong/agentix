@@ -1,4 +1,9 @@
 schema_version = 1
+## Language for Taskix Manager's workflow and authored task content.
+# language = "zh-CN"
+
+## Outbound proxies use exported http_proxy/HTTP_PROXY, https_proxy/HTTPS_PROXY,
+## and NO_PROXY/no_proxy environment variables. See https://github.com/tenfyzhong/agentix/wiki/Configuration-and-Operations.
 
 [storage]
 path = "~/.local/share/taskix/tasks.sqlite3"
@@ -9,6 +14,35 @@ root = "/absolute/path/to/vault"
 directory = "Agent Tasks"
 ## Relative to documents.root; resolved to an absolute path on archive/sync.
 archive_directory = "Archived Projects"
+
+## Override the account login shell used by taskix serve on macOS and Linux.
+# [shell]
+# login = "/opt/homebrew/bin/fish"
+
+## Identity directory shared by Antigravity hooks and MCP.
+## Use an absolute path or ~/ shorthand. The path below is the default.
+# [antigravity]
+# data_dir = "~/.local/share/taskix/antigravity"
+
+## Decisions and all Memory providers accept the same credential fields.
+## api_key is a literal key. Keep files with literal keys private.
+## api_key_env names a variable. If it is unset, its _PASS counterpart can hold
+## a pass entry. A present but invalid variable value fails validation.
+## api_key_pass is a relative pass entry. See docs/pass-secrets.md for GPG setup.
+[decisions]
+## Choose a provider and credential before enabling Decisions.
+enabled = false
+# provider = "openai"
+## Uncomment at most one credential field.
+# api_key = "<decision-api-key>"
+# api_key_env = "TASKIX_DECISION_API_KEY"
+# api_key_pass = "taskix/decisions"
+## Built-in providers supply protocol, URL, and model defaults.
+# protocol = "openai_decisions"
+# url = "https://api.openai.com/v1/decisions"
+# model = "gpt-6-luna"
+# min_confidence = 0.65
+# metrics_enabled = false
 
 ## Service logging uses the same options as Agentix and the configured level.
 ## Ordinary CLI commands do not initialize logging. Changes require a restart.
@@ -23,12 +57,14 @@ rotation = "daily"
 ## Maximum retained files for time-based rotation; never does not limit file size.
 max_files = 7
 
-## Optional project memory; one config and release, independent resident process.
-## Export TASKIX_MEMORY_ENABLED=true (or 1) to the CLI, host and service.
+## Optional project memory served by Taskix.
 ## Run `taskix serve` separately. See https://github.com/tenfyzhong/agentix/wiki/Taskix-Memory.
 ## On macOS/Linux, serve loads exported variables from your account login shell.
-## Set TASKIX_LOGIN_SHELL to an absolute path to override it; Windows inherits
-## the launcher's environment. Restart the service after environment changes.
+## Windows inherits the launcher's environment. Restart the service after environment changes.
+[memory]
+## Enable after configuring a Memory provider below.
+enabled = false
+
 [memory.storage]
 ## Defaults to memory.sqlite3 beside storage.path; never use the task database.
 path = "~/.local/share/taskix/memory.sqlite3"
@@ -37,17 +73,9 @@ path = "~/.local/share/taskix/memory.sqlite3"
 ## Defaults to openai_chat_completions; GPT-6 Astra requires openai_responses.
 protocol = "openai_responses"
 base_url = "https://api.openai.com/v1"
-## Plaintext API keys remain supported without pass or pinentry: use api_key_env
-## below and store the actual key in that variable in taskix.env or the environment.
-## Omit api_key_pass and the corresponding *_PASS variable in plaintext mode.
-## Choose api_key_env OR api_key_pass, never both.
-## api_key_env also accepts OPENAI_API_KEY_PASS when OPENAI_API_KEY is unset.
-api_key_env = "OPENAI_API_KEY"
-## Optional: remove api_key_env and reference pass directly, without an env entry.
-## Configure GPG/pinentry for the service user BEFORE enabling pass. On macOS add
-## pinentry-program /opt/homebrew/bin/pinentry-mac to ~/.gnupg/gpg-agent.conf.
-## Without working pinentry, use api_key_env and an actual API key in taskix.env.
-## See docs/pass-secrets.md for setup and cache/restart behavior.
+## Uncomment at most one credential field.
+# api_key = "<openai-api-key>"
+# api_key_env = "OPENAI_API_KEY"
 # api_key_pass = "taskix/openai"
 ## Total provider concurrency; background work leaves one slot for online embedding queries.
 max_in_flight = 8
@@ -56,18 +84,28 @@ max_in_flight = 8
 # [memory.providers.anthropic]
 # protocol = "anthropic"
 # base_url = "https://api.anthropic.com/v1"
+## Uncomment at most one credential field.
+# api_key = "<anthropic-api-key>"
 # api_key_env = "ANTHROPIC_API_KEY"
+# api_key_pass = "taskix/anthropic"
 
 ## Native Gemini Developer API (Agent and embeddings).
 # [memory.providers.google]
 # protocol = "google"
 # base_url = "https://generativelanguage.googleapis.com/v1beta"
+## Uncomment at most one credential field.
+# api_key = "<gemini-api-key>"
 # api_key_env = "GEMINI_API_KEY"
+# api_key_pass = "taskix/gemini"
 
 ## Ollama (embeddings only).
 # [memory.providers.local_embedding]
 # protocol = "ollama"
 # base_url = "http://127.0.0.1:11434"
+## Uncomment at most one credential field.
+# api_key = "<ollama-api-key>"
+# api_key_env = "OLLAMA_API_KEY"
+# api_key_pass = "taskix/ollama"
 
 [memory.agent]
 provider = "openai"
@@ -135,5 +173,4 @@ listen = "127.0.0.1:9465"
 [tracking]
 exclude_paths = [] # Example: ["/private", "~/workspace/sandbox"]
 
-## Local environment defaults are in taskix.env beside this file.
-## See config/taskix.env.example and docs/environment-export.md.
+## See docs/environment-export.md for environment overrides and migration.

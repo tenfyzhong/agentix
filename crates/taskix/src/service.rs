@@ -106,7 +106,7 @@ async fn run(path: &Path, logging: logging::LoggingConfig) -> Result<Value> {
         location: location.clone(),
         logging: logging.clone(),
         metrics,
-        decisions: RwLock::new(Arc::new(decisions::Decisions::load())),
+        decisions: RwLock::new(Arc::new(decisions::Decisions::load(&path))),
         reload: Mutex::new(()),
         maintenance_error: RwLock::new(None),
     });
@@ -215,6 +215,22 @@ impl Application {
                 "memory":{"enabled":self.location.enabled},
                 "decisions": self.decision_status().await,
             })),
+            Some("host_settings") => {
+                if std::env::var("TASKIX_TOML_SETTINGS").as_deref() != Ok("1") {
+                    return Ok(Value::Null);
+                }
+                let decisions = self.decisions.read().await;
+                Ok(json!({
+                    "task_language": std::env::var("TASKIX_LANG").ok(),
+                    "antigravity_data_dir": std::env::var("TASKIX_ANTIGRAVITY_DATA_DIR").ok(),
+                    "memory_enabled": self.location.enabled,
+                    "decisions": decisions.as_ref().as_ref().ok().and_then(Option::as_ref)
+                        .map(decisions::Decisions::host_settings),
+                    "decision_metrics_enabled": std::env::var("TASKIX_DECISION_METRICS_ENABLED")
+                        .is_ok_and(|value| matches!(value.to_ascii_lowercase().as_str(), "true" | "1")),
+                    "decision_metrics_database": std::env::var("TASKIX_DECISION_METRICS_DB").ok(),
+                }))
+            }
             Some("decision") => {
                 let config = self.decisions.read().await.clone();
                 let decisions = config
@@ -364,7 +380,7 @@ impl Application {
             "changing Memory enablement or storage requires restarting taskix serve"
         );
         let updated = Service::new(config, current.store().clone())?.with_deferred_projections();
-        let decisions = decisions::Decisions::load()?;
+        let decisions = decisions::Decisions::load(&self.path)?;
         if location.enabled {
             IpcClient::new(&location.path, location.service)?
                 .call(json!({"op":"reload"}))
@@ -407,7 +423,7 @@ pub async fn diagnostics(cli: &Cli, doctor: bool) -> Result<Value> {
             .map(|location| location.enabled)
     }));
     let decisions = if resident.is_null() {
-        match decisions::Decisions::load() {
+        match decisions::Decisions::load(&path) {
             Ok(Some(decisions)) => decisions.status(),
             Ok(None) => json!({"enabled":false,"configured":false}),
             Err(error) => json!({"enabled":true,"configured":false,"error":error.to_string()}),

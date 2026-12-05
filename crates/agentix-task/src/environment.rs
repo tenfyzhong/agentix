@@ -3,6 +3,7 @@
 use std::{collections::BTreeMap, path::Path};
 
 use anyhow::{Context, Result, bail};
+use serde::Deserialize;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 #[derive(Clone, Copy)]
@@ -190,6 +191,123 @@ pub fn load(path: &Path) -> Result<BTreeMap<String, String>> {
     }
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TaskixSettings {
+    language: Option<String>,
+    shell: Option<ShellSettings>,
+    antigravity: Option<AntigravitySettings>,
+    decisions: Option<DecisionDefaults>,
+    memory: Option<MemorySettings>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShellSettings {
+    login: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AntigravitySettings {
+    data_dir: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct DecisionDefaults {
+    enabled: Option<bool>,
+    provider: Option<String>,
+    protocol: Option<String>,
+    url: Option<String>,
+    model: Option<String>,
+    api_key: Option<String>,
+    api_key_env: Option<String>,
+    api_key_pass: Option<String>,
+    min_confidence: Option<f64>,
+    metrics_enabled: Option<bool>,
+    metrics_database: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct MemorySettings {
+    enabled: Option<bool>,
+}
+
+fn load_taskix_settings(config: &Path) -> Result<TaskixSettings> {
+    let source = match std::fs::read_to_string(crate::expand_home(config)?) {
+        Ok(source) => source,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(TaskixSettings::default());
+        }
+        Err(error) => return Err(error).context("read Taskix configuration"),
+    };
+    toml::from_str(&source).map_err(|_| anyhow::anyhow!("invalid Taskix TOML configuration"))
+}
+
+/// Read credentials from TOML without exporting them to the process environment.
+pub fn taskix_decision_credential(config: &Path) -> Result<Option<agentix_secrets::ApiKey>> {
+    let settings = load_taskix_settings(config)?.decisions.unwrap_or_default();
+    agentix_secrets::ApiKeySource::select(
+        settings.api_key.as_deref(),
+        settings.api_key_env.as_deref(),
+        settings.api_key_pass.as_deref(),
+    )?
+    .map(agentix_secrets::ApiKeySource::resolve)
+    .transpose()
+}
+
+fn taskix_settings_defaults(config: &Path) -> Result<BTreeMap<String, String>> {
+    let settings = load_taskix_settings(config)?;
+    let has_settings = settings.language.is_some()
+        || settings.shell.is_some()
+        || settings.antigravity.is_some()
+        || settings.decisions.is_some()
+        || settings
+            .memory
+            .is_some_and(|section| section.enabled.is_some());
+    let antigravity_data_dir = settings.antigravity.and_then(|section| section.data_dir);
+    if let Some(path) = &antigravity_data_dir {
+        anyhow::ensure!(
+            crate::expand_home(Path::new(path))?.is_absolute(),
+            "antigravity.data_dir must be absolute or start with ~/"
+        );
+    }
+    let decision = settings.decisions.unwrap_or_default();
+    let values = [
+        ("TASKIX_TOML_SETTINGS", has_settings.then(|| "1".into())),
+        ("TASKIX_LANG", settings.language),
+        (
+            "TASKIX_LOGIN_SHELL",
+            settings.shell.and_then(|section| section.login),
+        ),
+        ("TASKIX_ANTIGRAVITY_DATA_DIR", antigravity_data_dir),
+        (
+            "TASKIX_DECISION_ENABLED",
+            decision.enabled.map(|v| v.to_string()),
+        ),
+        ("TASKIX_DECISION_PROVIDER", decision.provider),
+        ("TASKIX_DECISION_PROTOCOL", decision.protocol),
+        ("TASKIX_DECISION_URL", decision.url),
+        ("TASKIX_DECISION_MODEL", decision.model),
+        (
+            "TASKIX_DECISION_MIN_CONFIDENCE",
+            decision.min_confidence.map(|v| v.to_string()),
+        ),
+        (
+            "TASKIX_DECISION_METRICS_ENABLED",
+            decision.metrics_enabled.map(|v| v.to_string()),
+        ),
+        ("TASKIX_DECISION_METRICS_DB", decision.metrics_database),
+    ];
+    file_defaults(
+        values
+            .into_iter()
+            .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value)))
+            .collect(),
+    )
+}
+
 /// Read a dedicated env file and return a complete script, never partial output.
 pub fn export(path: &Path, shell: Option<&str>) -> Result<String> {
     let path = crate::expand_home(path)?;
@@ -210,7 +328,10 @@ pub fn bootstrap(config: &Path, app: &str) -> Result<()> {
     if std::env::var(&marker).ok().as_deref() == Some(&std::process::id().to_string()) {
         return Ok(());
     }
-    let values = load(&path(config, app)?)?;
+    let mut values = load(&path(config, app)?)?;
+    if app == "taskix" {
+        values.extend(taskix_settings_defaults(config)?);
+    }
     let defaults: BTreeMap<_, _> = values
         .into_iter()
         .filter(|(key, _)| std::env::var_os(key).is_none())

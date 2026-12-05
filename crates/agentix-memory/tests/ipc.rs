@@ -39,6 +39,7 @@ async fn stalled_embedding_context(deadline: std::time::Duration, expect_deliver
     let provider = Arc::new(
         HttpProvider::new(ProviderConfig {
             base_url: format!("http://{}", stalled.local_addr().unwrap()),
+            api_key: None,
             api_key_env: None,
             api_key_pass: None,
             protocol: ProviderProtocol::OpenaiResponses,

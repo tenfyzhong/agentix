@@ -1,9 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAntigravityHooks, createAntigravityTool } from '../antigravity/runtime.mjs';
+import { taskService } from './support/task-service.mjs';
+
+test('native hooks and MCP share the service-configured identity directory', { skip: process.platform === 'win32' }, async t => {
+    const { root, config } = await taskService(t, request => {
+        assert.deepEqual(request, { op: 'host_settings' });
+        return { antigravity_data_dir: directory };
+    });
+    const key = 'toml-fixture-host';
+    const directory = join(root, 'configured-identity');
+    const filename = join(directory, `${createHash('sha256').update(key).digest('hex')}.json`);
+    await mkdir(directory);
+    await writeFile(filename, JSON.stringify({ session_id: 'previous', cwd: root, ready: true }));
+    const runner = async () => ({ ok: true, result: {} });
+    const options = { config, key, runner, hookRunner: async () => {} };
+    const reader = createAntigravityHooks(options);
+    assert.equal((await reader.identity())?.session_id, 'previous');
+    const writer = createAntigravityHooks(options);
+    const transcriptPath = join(root, 'transcript.jsonl');
+    await writeFile(transcriptPath, '');
+    await writer.handle({ hookEventName: 'SessionStart', conversationId: 'next', workspacePaths: [root], transcriptPath });
+    assert.equal((await reader.identity())?.session_id, 'next');
+});
 
 async function fixture(t, overrides = {}) {
     const root = await mkdtemp(join(tmpdir(), 'taskix-agy-'));

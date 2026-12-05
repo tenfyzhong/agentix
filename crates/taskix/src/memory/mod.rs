@@ -20,7 +20,7 @@ pub async fn run(cli: &Cli, action: &MemoryCommand) -> Result<Value> {
             MemoryCommand::Status | MemoryCommand::Doctor => {
                 Ok(json!({"enabled":false,"online":false}))
             }
-            _ => bail!("memory is disabled; set TASKIX_MEMORY_ENABLED=true or 1"),
+            _ => bail!("memory is disabled; set memory.enabled = true in config.toml"),
         };
     }
     if matches!(action, MemoryCommand::Doctor) {
@@ -128,15 +128,19 @@ async fn doctor(path: &std::path::Path, location: &MemoryLocation) -> Result<Val
         Ok(config) => {
             let providers = config.providers.iter().map(|(name, provider)| {
                 // Diagnostics must not launch pinentry or claim untested secrets are available.
-                let pass = provider.api_key_pass.is_some() || provider.api_key_env.as_ref().is_some_and(|key| {
-                    std::env::var_os(key).is_none() && std::env::var_os(format!("{key}_PASS")).is_some()
-                });
-                let available = if pass { None } else { Some(provider.api_key_env.as_ref()
-                    .is_none_or(|key| std::env::var(key).is_ok_and(|value| !value.trim().is_empty()))) };
+                let (source, available) = match provider.credential_source() {
+                    Ok(Some(source)) => match source.resolve() {
+                        Ok(agentix_secrets::ApiKey::Direct(_, source)) => (source, Some(true)),
+                        Ok(agentix_secrets::ApiKey::Pass(_)) => ("pass", None),
+                        Err(_) => ("environment", Some(false)),
+                    },
+                    Ok(None) => ("none", Some(true)),
+                    Err(_) => ("invalid", Some(false)),
+                };
                 json!({"name":name, "protocol":provider.protocol,
-                    "credential_source":if pass { "pass" } else if provider.api_key_env.is_some() { "environment" } else { "none" },
+                    "credential_source":source,
                     "credentials_available":available,
-                    "credentials_check":if pass { "deferred_to_provider_initialization" } else { "environment" }})
+                    "credentials_check":if source == "pass" { "deferred_to_provider_initialization" } else if source == "config" { "config" } else { "environment" }})
             }).collect::<Vec<_>>();
             json!({"valid":true,"model":config.agent.model,"protocol":config.providers.get(&config.agent.provider).map(|provider| provider.protocol),
                 "reasoning_effort":config.agent.reasoning_effort,

@@ -16,13 +16,13 @@ async fn serves_task_transactions_and_resumes_projections_with_memory_disabled()
     agentix_task::Store::open(&database).await.unwrap();
     std::fs::write(
         &config,
-        format!("schema_version=1\n[storage]\npath={database:?}\n[documents]\nroot={vault:?}\ndirectory='Work'\n"),
+        format!("schema_version=1\n[storage]\npath={database:?}\n[documents]\nroot={vault:?}\ndirectory='Work'\n[memory]\nenabled=false\n"),
     )
     .unwrap();
     let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_taskix"));
     command
         .args(["--config", config.to_str().unwrap(), "serve"])
-        .env("TASKIX_MEMORY_ENABLED", "false")
+        .env_remove("TASKIX_MEMORY_ENABLED")
         .env("TASKIX_DECISION_ENABLED", "false")
         .env("TASKIX_LOGIN_SHELL", "/nonexistent")
         .kill_on_drop(true);
@@ -85,6 +85,8 @@ async fn serves_task_transactions_and_resumes_projections_with_memory_disabled()
     let status: Value = client.call(json!({"op":"status"})).await.unwrap();
     assert_eq!(status["tasks"]["online"], true);
     assert_eq!(status["memory"]["enabled"], false);
+    let settings = client.call(json!({"op":"host_settings"})).await.unwrap();
+    assert_eq!(settings["memory_enabled"], false);
     server.kill().await.unwrap();
     output_lock.unlock().unwrap();
     let mut server = start(&mut command, &client).await;
@@ -97,6 +99,11 @@ async fn serves_task_transactions_and_resumes_projections_with_memory_disabled()
     .unwrap();
     let reloaded = client.call(json!({"op":"reload"})).await.unwrap();
     assert_eq!(reloaded["reloaded"], true);
+    let updated = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace("enabled=false", "enabled=true");
+    std::fs::write(&config, updated).unwrap();
+    assert!(client.call(json!({"op":"reload"})).await.is_err());
     server.kill().await.unwrap();
 }
 
@@ -120,8 +127,17 @@ async fn start(command: &mut tokio::process::Command, client: &IpcClient) -> tok
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
+struct DecisionFixture {
+    directory: tempfile::TempDir,
+    config: std::path::PathBuf,
+    calls: std::path::PathBuf,
+    client: IpcClient,
+    server: tokio::process::Child,
+    upstream: tokio::task::JoinHandle<()>,
+}
+
+#[cfg(unix)]
+async fn start_decision_fixture() -> DecisionFixture {
     use std::os::unix::fs::PermissionsExt;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
@@ -134,18 +150,33 @@ async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
     let vault = dir.path().join("vault");
     std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
     agentix_task::Store::open(&database).await.unwrap();
+    let database = toml::Value::try_from(database).unwrap();
+    let vault = toml::Value::try_from(vault).unwrap();
     std::fs::write(
         &config,
-        format!("schema_version=1\n[storage]\npath={database:?}\n[documents]\nroot={vault:?}\ndirectory='Work'\n"),
+        format!("schema_version=1\n[storage]\npath={database}\n[documents]\nroot={vault}\ndirectory='Work'\n"),
     ).unwrap();
     let pass = dir.path().join("pass");
     std::fs::write(&pass, "#!/bin/sh\nprintf 'call\\n' >> \"$TASKIX_TEST_PASS_CALLS\"\n/bin/sleep 0.15\nprintf 'test-key\\n'\n").unwrap();
     std::fs::set_permissions(&pass, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let login_shell = dir.path().join("login-shell");
+    std::fs::write(&login_shell, "#!/bin/sh\nexec /bin/sh -c \"$2\"\n").unwrap();
+    std::fs::set_permissions(&login_shell, std::fs::Permissions::from_mode(0o700)).unwrap();
     let calls = dir.path().join("calls");
     let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let provider_url = format!("http://{}/evaluate", provider.local_addr().unwrap());
+    let login_shell = toml::Value::try_from(login_shell).unwrap();
+    let previous = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("language='zh-CN'\n{previous}\n[memory]\nenabled=false\n[antigravity]\ndata_dir='~/antigravity-fixture'\n[shell]\nlogin={login_shell}\n[decisions]\nenabled=true\nurl={provider_url:?}\napi_key_pass='taskix/decisions'\nmin_confidence=0.8\nmetrics_enabled=true\n")).unwrap();
     let upstream = tokio::spawn(async move {
-        for _ in 0..3 {
+        for expected in [
+            "test-key",
+            "test-key",
+            "test-key",
+            "toml-decision-fixture",
+            "toml-env-fixture",
+            "test-key",
+        ] {
             let (mut connection, _) = provider.accept().await.unwrap();
             let mut request = Vec::new();
             let mut buffer = [0; 1024];
@@ -155,7 +186,7 @@ async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
                 request.extend_from_slice(&buffer[..count]);
             }
             let head = String::from_utf8_lossy(&request).to_ascii_lowercase();
-            assert!(head.contains("\r\nauthorization: bearer test-key\r\n"));
+            assert!(head.contains(&format!("\r\nauthorization: bearer {expected}\r\n")));
             connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 12\r\nConnection: close\r\n\r\n{\"ok\":true }").await.unwrap();
         }
     });
@@ -165,14 +196,47 @@ async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
         .env_clear()
         .env("HOME", dir.path())
         .env("PATH", dir.path())
+        .env("http_proxy", "http://127.0.0.1:1")
+        .env("NO_PROXY", "127.0.0.1")
         .env("TASKIX_TEST_PASS_CALLS", &calls)
-        .env("TASKIX_LOGIN_SHELL", "/nonexistent")
-        .env("TASKIX_DECISION_ENABLED", "true")
-        .env("TASKIX_DECISION_URL", &provider_url)
-        .env("TASKIX_DECISION_API_KEY_PASS", "taskix/decisions")
+        .env("TASKIX_TEST_KEY", "toml-env-fixture")
+        .env("TASKIX_TEST_KEY_PASS", "unused/pass")
+        .env("TASKIX_TEST_INDIRECT_PASS", "taskix/decisions")
         .kill_on_drop(true);
     let client = IpcClient::new(&config, ServiceConfig::default()).unwrap();
-    let mut server = start(&mut command, &client).await;
+    let server = start(&mut command, &client).await;
+    DecisionFixture {
+        directory: dir,
+        config,
+        calls,
+        client,
+        server,
+        upstream,
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
+    let DecisionFixture {
+        directory: dir,
+        config,
+        calls,
+        client,
+        mut server,
+        upstream,
+    } = start_decision_fixture().await;
+    let settings = client.call(json!({"op":"host_settings"})).await.unwrap();
+    assert_eq!(settings["task_language"], "zh-CN");
+    assert_eq!(settings["memory_enabled"], false);
+    assert_eq!(
+        settings["antigravity_data_dir"],
+        dir.path().join("antigravity-fixture").to_str().unwrap()
+    );
+    assert_eq!(settings["decisions"]["model"], "jev-latest");
+    assert_eq!(settings["decisions"]["min_confidence"], 0.8);
+    assert_eq!(settings["decision_metrics_enabled"], true);
+    assert!(!settings.to_string().contains("taskix/decisions"));
     assert!(
         !calls.exists(),
         "startup and status do not decrypt credentials"
@@ -186,8 +250,148 @@ async fn decision_requests_share_one_pass_lookup_and_reload_drops_the_key() {
         client.call(json!({"op":"reload"})).await.unwrap()["reloaded"],
         true
     );
-    assert_eq!(client.call(request).await.unwrap()["ok"], true);
+    assert_eq!(client.call(request.clone()).await.unwrap()["ok"], true);
     assert_eq!(std::fs::read_to_string(&calls).unwrap(), "call\ncall\n");
+    let direct = std::fs::read_to_string(&config).unwrap().replace(
+        "api_key_pass='taskix/decisions'",
+        "api_key='toml-decision-fixture'",
+    );
+    std::fs::write(&config, &direct).unwrap();
+    assert_eq!(
+        client.call(json!({"op":"reload"})).await.unwrap()["reloaded"],
+        true
+    );
+    assert_eq!(client.call(request.clone()).await.unwrap()["ok"], true);
+    assert_eq!(std::fs::read_to_string(&calls).unwrap(), "call\ncall\n");
+    for op in ["status", "host_settings"] {
+        let response = client.call(json!({"op":op})).await.unwrap();
+        assert!(!response.to_string().contains("toml-decision-fixture"));
+    }
+    for (name, source) in [
+        ("TASKIX_TEST_KEY", "environment"),
+        ("TASKIX_TEST_INDIRECT", "pass"),
+    ] {
+        let contents = direct.replace(
+            "api_key='toml-decision-fixture'",
+            &format!("api_key_env='{name}'"),
+        );
+        std::fs::write(&config, &contents).unwrap();
+        assert_eq!(
+            client.call(json!({"op":"reload"})).await.unwrap()["reloaded"],
+            true
+        );
+        let status = client.call(json!({"op":"status"})).await.unwrap();
+        assert_eq!(status["decisions"]["credential_source"], source);
+        assert_eq!(client.call(request.clone()).await.unwrap()["ok"], true);
+        assert!(!status.to_string().contains(name));
+    }
+    assert_eq!(
+        std::fs::read_to_string(&calls).unwrap(),
+        "call\ncall\ncall\n"
+    );
+    std::fs::write(
+        &config,
+        direct.replace(
+            "api_key='toml-decision-fixture'",
+            "api_key='toml-decision-fixture'\napi_key_env='TASKIX_TEST_KEY'",
+        ),
+    )
+    .unwrap();
+    assert!(client.call(json!({"op":"reload"})).await.is_err());
+    assert_eq!(
+        client.call(json!({"op":"status"})).await.unwrap()["decisions"]["credential_source"],
+        "pass"
+    );
     upstream.await.unwrap();
     server.kill().await.unwrap();
+}
+
+#[tokio::test]
+async fn decision_requests_use_the_environment_proxy_for_each_destination_scheme() {
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+        net::TcpListener,
+    };
+
+    for (scheme, variable, expected) in [
+        (
+            "http",
+            "HTTP_PROXY",
+            "POST http://decision.invalid/evaluate HTTP/1.1\r\n",
+        ),
+        (
+            "https",
+            "https_proxy",
+            "CONNECT decision.invalid:443 HTTP/1.1\r\n",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        let database = dir.path().join("tasks.db");
+        let vault = dir.path().join("vault");
+        std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        agentix_task::Store::open(&database).await.unwrap();
+        let database = toml::Value::try_from(database).unwrap();
+        let vault = toml::Value::try_from(vault).unwrap();
+        let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_addr = proxy.local_addr().unwrap();
+        let ipc = IpcClient::new(&config, ServiceConfig::default()).unwrap();
+
+        std::fs::write(
+            &config,
+            format!(
+                "schema_version=1\n[storage]\npath={database}\n[documents]\nroot={vault}\ndirectory='Work'\n"
+            ),
+        )
+        .unwrap();
+        // Set decision defaults in the child environment so Windows bootstrap does not spawn a grandchild.
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_taskix"));
+        command
+            .args(["--config", config.to_str().unwrap(), "serve"])
+            .env_clear()
+            .env("TASKIX_LOGIN_SHELL", "/nonexistent")
+            .env("TASKIX_DECISION_ENABLED", "true")
+            .env("TASKIX_DECISION_API_KEY", "proxy-test")
+            .env(
+                "TASKIX_DECISION_URL",
+                format!("{scheme}://decision.invalid/evaluate"),
+            )
+            .env(variable, format!("http://{proxy_addr}"))
+            .kill_on_drop(true);
+        // Winsock needs SystemRoot even in an otherwise isolated test process.
+        #[cfg(windows)]
+        command.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
+        let mut server = start(&mut command, &ipc).await;
+        let request = ipc.call(json!({
+            "op":"decision","protocol":"typesafe","model":"jev-latest","body":{"model":"jev-latest"}
+        }));
+        let respond = async {
+            let (connection, _) = tokio::time::timeout(Duration::from_secs(3), proxy.accept())
+                .await
+                .expect("the request must reach the configured proxy")
+                .unwrap();
+            let mut connection = BufReader::new(connection);
+            let mut line = String::new();
+            connection.read_line(&mut line).await.unwrap();
+            assert_eq!(line, expected);
+            let response: &[u8] = if scheme == "http" {
+                b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}"
+            } else {
+                // Reaching CONNECT verifies HTTPS proxy selection without an external TLS server.
+                b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            };
+            connection.get_mut().write_all(response).await.unwrap();
+        };
+        let (result, ()) = tokio::join!(request, respond);
+        if scheme == "http" {
+            assert_eq!(result.unwrap()["ok"], true);
+        } else {
+            assert!(result.is_err());
+        }
+        server.kill().await.unwrap();
+        assert!(
+            ipc.call(json!({"op":"status"})).await.is_err(),
+            "stopping the spawned process must stop the Taskix service"
+        );
+    }
 }

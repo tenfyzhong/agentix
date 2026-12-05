@@ -1,27 +1,47 @@
 # Local environment files
 
-Agentix and Taskix load local defaults automatically from `agentix.env` and
-`taskix.env`, beside their respective `config.toml` files. The default locations
-are `~/.config/agentix/agentix.env` and `~/.config/taskix/taskix.env`.
-Copy `config/agentix.env.example` or `config/taskix.env.example` and uncomment the
-settings you need. No shell export or third-party dotenv/TOML parser is required
-for host plugins.
+Agentix loads local defaults from `~/.config/agentix/agentix.env`. Copy
+[`config/agentix.env.example`](../config/agentix.env.example) and uncomment the
+settings you need. Taskix also accepts an optional `taskix.env` beside its
+`config.toml`, at `~/.config/taskix/taskix.env` by default.
 
-For example, `~/.config/taskix/taskix.env`:
+Taskix can read its operating settings from `~/.config/taskix/config.toml`.
+Start with [`config/taskix.example.toml`](../config/taskix.example.toml) for a new
+installation. Upgrade Taskix and Taskix Manager before moving existing settings.
 
-```dotenv
-TASKIX_LANG=zh-CN
-TASKIX_MEMORY_ENABLED=true
-TASKIX_DECISION_ENABLED=true
-TASKIX_DECISION_PROVIDER=typesafe
-TASKIX_DECISION_URL=https://api.typesafe.ai/v1/systemone
-TASKIX_DECISION_API_KEY=replace-with-your-key
+```toml
+language = "zh-CN"
+
+[shell]
+login = "/opt/homebrew/bin/fish"
+
+[antigravity]
+data_dir = "~/.local/share/taskix/antigravity"
+
+[memory]
+enabled = false
+
+[decisions]
+enabled = true
+provider = "openai"
+api_key_pass = "taskix/decisions"
+metrics_enabled = true
 ```
 
+The `[decisions]` table also accepts `protocol`, `url`, `model`, `min_confidence`
+and `metrics_database`. Antigravity hooks and their MCP server use the same
+identity directory from the service. The path accepts an absolute
+location or `~/`. The service sends host preferences over local IPC without
+credentials or proxy URLs.
+
 Explicit command options take priority over inherited process environment,
-which takes priority over file defaults. An inherited empty value still overrides
-the file. TOML retains structured application configuration and provider
-`api_key_env` references; put the referenced credential in the env file.
+which takes priority over the corresponding Taskix TOML settings and then
+the env file. An inherited empty value still overrides file defaults.
+Restart `taskix serve` after changing startup settings. Remove the old env file
+once the new service and plugins are working and all its required settings
+have been migrated. Keep any proxy variables required by the service when
+moving settings out of the env file. Settings used to select the config file, such as
+`TASKIX_CONFIG`, still come from the launch environment.
 
 CLIs load defaults at startup before runtime configuration. On Unix they use
 `exec` when defaults must be added, preserving PID and signals without unsafe
@@ -40,6 +60,33 @@ Use `--config PATH` to select a CLI TOML file and its adjacent env file. Taskix
 also honors inherited `TASKIX_CONFIG`. Standalone plugins honor inherited
 `TASKIX_CONFIG` or `AGENTIX_CONFIG` to locate their corresponding files.
 Set these selectors outside the env file; discovery happens before it is read.
+
+## Outbound proxies
+
+Agentix and Taskix use the same environment variables for outgoing HTTP requests.
+Set `http_proxy` or `HTTP_PROXY` for HTTP destinations and `https_proxy` or
+`HTTPS_PROXY` for HTTPS destinations. Use `NO_PROXY` or `no_proxy` for destinations
+that should connect directly. Export the variables where the service starts and
+restart it after changes. See [outbound proxy examples](https://github.com/tenfyzhong/agentix/wiki/Configuration-and-Operations#outbound-proxies-from-the-environment).
+
+## Taskix credentials
+
+Choose one field in `[decisions]` or in each `[memory.providers.<name>]` table.
+
+| Field | Value |
+| --- | --- |
+| `api_key` | The API key itself. |
+| `api_key_env` | The name of an environment variable, such as `OPENAI_API_KEY`. |
+| `api_key_pass` | A relative pass entry, such as `taskix/openai`. |
+
+If the variable named by `api_key_env` is unset, Taskix checks the corresponding
+`_PASS` variable for a pass entry. A present but invalid value fails validation.
+Decisions can use provider environment defaults when all three fields are omitted.
+
+Keep a `config.toml` containing direct keys private to the service user.
+On Unix, use permissions `0600`. Rotate a direct key by updating the file and
+running `taskix reload`. Restart `taskix serve` after changing
+`antigravity.data_dir`.
 
 ## Dotenv format
 

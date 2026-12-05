@@ -137,8 +137,14 @@ fn shipped_example_loads_for_service_and_can_enable_embedding_without_credential
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     let example = include_str!("../../../config/taskix.example.toml");
-    std::fs::write(&path, example.replace("enabled = false", "enabled = true")).unwrap();
-    let config = load_enabled_config(&path).unwrap();
+    std::fs::write(&path, example).unwrap();
+    let config = MemoryConfig::load_with_env(&path, |_| None).unwrap();
+    assert!(!config.enabled);
+    let mut enabled: toml::Value = toml::from_str(example).unwrap();
+    enabled["memory"]["enabled"] = toml::Value::Boolean(true);
+    enabled["memory"]["embedding"]["enabled"] = toml::Value::Boolean(true);
+    std::fs::write(&path, toml::to_string(&enabled).unwrap()).unwrap();
+    let config = MemoryConfig::load_with_env(&path, |_| None).unwrap();
     assert!(config.enabled && config.embedding.enabled);
     assert_eq!(config.agent.model, "gpt-6-astra");
     assert_eq!(config.agent.repository_review_interval_seconds, 86400);

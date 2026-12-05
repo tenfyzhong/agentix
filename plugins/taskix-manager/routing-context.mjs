@@ -13,6 +13,7 @@ export function agentFallback(context, routed) {
         project_id: reference(context.project_id), job_id: reference(context.job_id),
         task_id: reference(context.task_id), issue_id: reference(context.issue_id), previous_job_id: reference(context.previous_job?.id),
         requested_issue_id:reference(context.requested_issue_id),requested_job_id:reference(context.requested_job_id),
+        task_language: reference(context.task_language),
         full_sources_required: true, candidates_complete: context.routing?.complete === true,
         candidate_count: candidates.length, issue_count: issues.length,
     };

@@ -103,8 +103,7 @@ If **Open topic** in an older Telegram session list leaves the list open, run `/
 
 Mention the bot outside a session topic in group chats. Inside a topic, authorized owners can reply directly when the bot receives ordinary group messages. Feishu requires `im:message.group_msg` for these replies. Slack requires `message.channels` and `message.groups` for public and private channels respectively. If another Codex process owns the session's writer, the attachment is read-only; send prompts through the original process.
 
-Agentix and Taskix automatically load `agentix.env` and `taskix.env` beside their
-TOML configurations. Plugins cache these defaults per process; global shell
+Taskix can read its runtime settings from `config.toml` and serves host preferences over local IPC. Agentix and Taskix also load the optional `agentix.env` and `taskix.env` beside their TOML configurations. Plugins cache these defaults per process; global shell
 exports are optional. `agentix env` and `taskix env` still generate shell scripts
 from the same files, with `set -Ux` for fish. See
 [Local environment files](docs/environment-export.md) for setup and migration.

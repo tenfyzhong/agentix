@@ -1,5 +1,5 @@
 import { taskEnvironment } from "./environment.mjs";
-import { decisionConfigured } from "./decision-provider.mjs";
+import { decisionConfigured, hostEnvironment } from "./decision-provider.mjs";
 import { memoryContext } from "./memory.mjs";
 import { withDeadline } from "./jev-io.mjs";
 import { assessLifecycle, lifecycleNotice } from "./lifecycle.mjs";
@@ -12,10 +12,10 @@ import { runTaskix } from "./taskix-cli.mjs";
 import { agentFallback } from "./routing-context.mjs";
 export { buildArgs, runTaskix } from "./taskix-cli.mjs";
 
-function skillContext(context) {
+function skillContext(context, env = taskEnvironment()) {
     return {
         ...context,
-        task_language: taskEnvironment().TASKIX_LANG?.trim() || "en",
+        task_language: env.TASKIX_LANG?.trim() || "en",
     };
 }
 
@@ -38,12 +38,12 @@ function cancellationContext(context) {
 
 function deferPrompt(context, routed, routing) {
     if (routing.telemetry) routing.telemetry.outcome = { action: "agent", reason: routed.decision.reason };
-    return agentFallback(context, routed);
+    return agentFallback(skillContext(context, routing.env), routed);
 }
 
 async function promptContext(prompt, context, options, runner, routing, history = []) {
     const routed = await routePrompt({ prompt, context, options, runner, history, ...routing });
-    if (!routed) return `${workflowContext(context)}\n${JSON.stringify(skillContext(context))}`;
+    if (!routed) return `${workflowContext(context)}\n${JSON.stringify(skillContext(context, routing.env))}`;
     if (routed.decision.action === "agent") return deferPrompt(context, routed, routing);
     const { action, job_id: jobId, issue_id: issueId } = routed.decision;
     const instruction = {
@@ -58,7 +58,7 @@ async function promptContext(prompt, context, options, runner, routing, history 
     }[action];
     const policy = routed.decision.review_policy ? ` Review policy: ${routed.decision.review_policy}. Pass --review-policy ${routed.decision.review_policy} on creation; for existing Jobs preserve required or upgrade none to required with job update and its current --expect-revision before implementation.` : "";
     const issue = issueId ? ` Preserve or associate this single Issue: --issue ${issueId} --issue-revision ${routed.decision.issue_revision} --issue-content-hash ${routed.decision.issue_content_hash}. Use the current Job --expect-revision for an existing Job. Its complete document was reread; if evidence changes, reread before writing. The first successful task start activates a TODO Issue; Job completion does not complete it.` : "";
-    return `Taskix route: ${action}. ${instruction}${policy}${issue} Context excerpts are bounded; use job/task show for full details when needed. Use the taskix-manager skill when executing tracked work. If new evidence contradicts this route, inspect taskix context before any write.\n${JSON.stringify(skillContext(routed.context))}`;
+    return `Taskix route: ${action}. ${instruction}${policy}${issue} Context excerpts are bounded; use job/task show for full details when needed. Use the taskix-manager skill when executing tracked work. If new evidence contradicts this route, inspect taskix context before any write.\n${JSON.stringify(skillContext(routed.context, routing.env))}`;
 }
 
 async function preparePrompt(prompt, options, runner, routing, history = [], event) {
@@ -135,6 +135,8 @@ export async function runHook(event, runner = runTaskix, routing = {}) {
         await runner(["hook", operation], options);
         return {};
     }
+    if (runner === runTaskix && !routing.env && ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse"].includes(event.hook_event_name))
+        routing = { ...routing, env: await hostEnvironment(options) };
     const enabled = decisionConfigured(routing.env);
     if (event.hook_event_name === "UserPromptSubmit") {
         const memory = memoryContext(event.prompt, event.turn_id, options, runner, { ...routing, requireEnabled: true });
@@ -169,7 +171,7 @@ export async function runHook(event, runner = runTaskix, routing = {}) {
         return {
             hookSpecificOutput: {
                 hookEventName: "SessionStart",
-                additionalContext: `Task session: ${event.session_id}. Use the taskix-manager skill for tracked work.\n${workflowContext(context.result)}\n${JSON.stringify(skillContext(context.result))}`,
+                additionalContext: `Task session: ${event.session_id}. Use the taskix-manager skill for tracked work.\n${workflowContext(context.result)}\n${JSON.stringify(skillContext(context.result, routing.env))}`,
             },
         };
     }
@@ -185,7 +187,7 @@ export async function runHook(event, runner = runTaskix, routing = {}) {
         const context = await runner(["context"], options);
         const notice = [discussion, cancellationContext(context.result) ||
             (event.hook_event_name === "PreToolUse" && !(enabled && await routingReceipt(event, "read", routing.cacheDir)) && (context.result.previous_job?.status === "PENDING_REVIEW" || context.result.issue_candidates?.length)
-                ? `${workflowContext(context.result)}\n${JSON.stringify(skillContext(context.result))}`
+                ? `${workflowContext(context.result)}\n${JSON.stringify(skillContext(context.result, routing.env))}`
                 : undefined)].filter(Boolean).join("\n");
         if (notice)
             return {
@@ -432,17 +434,19 @@ export function registerExtension(
             if (state.prompt) await recordMessages([state.prompt], runner, state.options, undefined, {turn_id:state.turn,source:host});
         }
         const options = optionsFor(ctx);
-        const memory = memoryContext(event.prompt, state?.turn || event.turnId || event.turn_id, options, runner, { ...routing, requireEnabled: true });
+        const settings = runner === runTaskix && !routing.env
+            ? { ...routing, env: await hostEnvironment(options) } : routing;
+        const memory = memoryContext(event.prompt, state?.turn || event.turnId || event.turn_id, options, runner, { ...settings, requireEnabled: true });
         let content;
-        if (decisionConfigured(routing.env)) {
-            const prepared = await preparePrompt(event.prompt, options, runner, routing, state?.history);
+        if (decisionConfigured(settings.env)) {
+            const prepared = await preparePrompt(event.prompt, options, runner, settings, state?.history);
             const notice = cancellationContext(prepared.context);
             content = `${notice ? notice + "\n" : ""}${prepared.content}`;
         } else {
             const result = await runner(["context"], options);
             content = result.result.project_id === null && event.prompt?.trim()
-                ? (await preparePrompt(event.prompt, options, runner, routing)).content
-                : await promptContext(event.prompt, result.result, options, runner, routing, state?.history);
+                ? (await preparePrompt(event.prompt, options, runner, settings)).content
+                : await promptContext(event.prompt, result.result, options, runner, settings, state?.history);
         }
         return {
             message: {
