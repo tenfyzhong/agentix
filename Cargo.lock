@@ -27,7 +27,7 @@ dependencies = [
 
 [[package]]
 name = "agentix"
-version = "0.9.0+dev"
+version = "0.9.1"
 dependencies = [
  "agentix-bridge",
  "agentix-codex",
@@ -71,7 +71,7 @@ dependencies = [
 
 [[package]]
 name = "agentix-bridge"
-version = "0.9.0+dev"
+version = "0.9.1"
 dependencies = [
  "agentix-domain",
  "agentix-metrics",
@@ -88,7 +88,7 @@ dependencies = [
 
 [[package]]
 name = "agentix-codex"
-version = "0.9.0+dev"
+version = "0.9.1"
 dependencies = [
  "agentix-core",
  "agentix-domain",
@@ -121,7 +121,7 @@ dependencies = [
 
 [[package]]
 name = "agentix-core"
-version = "0.9.0+dev"
+version = "0.9.1"
 dependencies = [
  "agentix-domain",
  "agentix-storage",
@@ -141,7 +141,7 @@ dependencies = [
 
 [[package]]
 name = "agentix-domain"
-version = "0.9.0+dev"
+version = "0.9.1"
 dependencies = [
  "async-trait",
  "serde",
@@ -154,7 +154,7 @@ dependencies = [
 
 [[package]]
 name = "agentix-feishu"
-version = "0.9.0+dev"
+version = "0.9.1"
 dependencies = [
  "agentix-domain",
  "agentix-metrics",
@@ -174,7 +174,7 @@ dependencies = [
 
 [[package]]
 name = "agentix-memory"
-version = "0.9.0+dev"
+version = "0.9.1"
 dependencies = [
  "agentix-metrics",
  "agentix-secrets",
@@ -198,7 +198,7 @@ dependencies = [
 
 [[package]]
 name = "agentix-metrics"
-version = "0.9.0+dev"
+version = "0.9.1"
 dependencies = [
  "allocation-counter",
  "anyhow",
@@ -220,7 +220,7 @@ dependencies = [
 
 [[package]]
 name = "agentix-multiplexer"
-version = "0.9.0+dev"
+version = "0.9.1"
 dependencies = [
  "agentix-domain",
  "async-trait",
@@ -233,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "agentix-rex"
-version = "0.9.0+dev"
+version = "0.9.1"
 dependencies = [
  "agentix-domain",
  "agentix-multiplexer",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "agentix-rmux"
-version = "0.9.0+dev"
+version = "0.9.1"
 dependencies = [
  "agentix-domain",
  "agentix-multiplexer",
@@ -265,7 +265,7 @@ dependencies = [
 
 [[package]]
 name = "agentix-secrets"
-version = "0.9.0+dev"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "rustix",
@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "agentix-slack"
-version = "0.9.0+dev"
+version = "0.9.1"
 dependencies = [
  "agentix-domain",
  "agentix-metrics",
@@ -292,7 +292,7 @@ dependencies = [
 
 [[package]]
 name = "agentix-storage"
-version = "0.9.0+dev"
+version = "0.9.1"
 dependencies = [
  "agentix-domain",
  "serde",
@@ -304,7 +304,7 @@ dependencies = [
 
 [[package]]
 name = "agentix-task"
-version = "0.9.0+dev"
+version = "0.9.1"
 dependencies = [
  "agentix-secrets",
  "anyhow",
@@ -326,7 +326,7 @@ dependencies = [
 
 [[package]]
 name = "agentix-telegram"
-version = "0.9.0+dev"
+version = "0.9.1"
 dependencies = [
  "agentix-core",
  "agentix-domain",
@@ -345,7 +345,7 @@ dependencies = [
 
 [[package]]
 name = "agentix-tmux"
-version = "0.9.0+dev"
+version = "0.9.1"
 dependencies = [
  "agentix-domain",
  "agentix-multiplexer",
@@ -495,7 +495,7 @@ dependencies = [
 
 [[package]]
 name = "aquamarine-compat-macro"
-version = "0.9.0+dev"
+version = "0.9.1"
 
 [[package]]
 name = "ar_archive_writer"
@@ -4654,7 +4654,7 @@ checksum = "20f34339676cdcab560c9a82300c4c2581f68b9369aedf0fae86f2ff9565ff3e"
 
 [[package]]
 name = "taskix"
-version = "0.9.0+dev"
+version = "0.9.1"
 dependencies = [
  "agentix-memory",
  "agentix-metrics",

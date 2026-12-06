@@ -1,6 +1,6 @@
 {
   "name": "agentix-plugins",
-  "version": "0.9.0+dev",
+  "version": "0.9.1",
   "private": true,
   "description": "Agentix extensions for Pi, OMP, and OpenCode.",
   "license": "MIT",
