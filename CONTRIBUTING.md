@@ -208,13 +208,15 @@ overwrite arbitrary files when Homebrew reports a link conflict.
 
 For end users, use the native commands in the [plugin installation guide](docs/plugin-installation.md); no checkout is needed.
 
-Run `make plugin` to install from the GitHub branch matching the current checkout's
-branch name. The branch must already exist on `tenfyzhong/agentix`; unpushed changes
-are not installed. Detached HEAD requires an explicit `PLUGIN_TAG`; the removed `SOURCE` option fails before cleanup.
+Run `make plugin` to install or update from the GitHub branch matching the current
+checkout's branch name. The branch must already exist on `tenfyzhong/agentix`.
+Rerun the command from another published branch to switch the installed version.
+Detached HEAD requires an explicit `PLUGIN_TAG`.
 Use `make plugin PLUGIN_TAG=X.Y.Z` for a fixed release or `make plugin-stable`
 to resolve the latest stable release once. `make plugin-status PLUGIN_PATH=/installed/plugin`
 reports the actual plugin version, Git identity and remote update status.
-The default hosts are Codex, Pi, OMP, Claude Code, and OpenCode. Select with `HOSTS`:
+The default hosts are Codex, Pi, OMP, Claude Code, OpenCode, and Antigravity. Select
+with `HOSTS`:
 
 ```sh
 make plugin HOSTS=pi
@@ -225,11 +227,12 @@ make remove-plugin HOSTS="pi omp"
 
 | Host | Installed integration | Remote source (`BRANCH` is the current branch) |
 | --- | --- | --- |
-| Codex | Taskix Manager | GitHub marketplace with `--ref BRANCH` |
+| Codex | Taskix Manager | Managed marketplace checkout of the remote ref |
 | Pi | Taskix Manager and Agentix Bridge | `git:github.com/tenfyzhong/agentix@BRANCH` |
-| OMP | Taskix Manager and Agentix Bridge | Remote branch cloned into a managed marketplace cache |
-| Claude Code | Taskix Manager and Agentix Bridge | GitHub marketplace with `@BRANCH` |
+| OMP | Taskix Manager and Agentix Bridge | Managed marketplace checkout of the remote ref |
+| Claude Code | Taskix Manager and Agentix Bridge | Managed marketplace checkout of the remote ref |
 | OpenCode | Taskix Manager server plugin and Agentix Bridge TUI plugin | Native GitHub packages with `#BRANCH` |
+| Antigravity | Taskix Manager and Agentix Bridge | Native GitHub plugin directory URLs for the remote ref |
 
 OpenCode 2.0.32+ uses `opencode plugin add` with native GitHub subdirectory
 references for `plugins/taskix-manager` and `plugins/agentix-bridge`. Both packages
@@ -246,15 +249,18 @@ is 2.0.32; later API changes require compatibility testing. Reported publication
 failures roll back package/configuration changes, preserving file modes and original
 symlinks. This is not crash-atomic or safe for concurrent installer invocations.
 
-On main, OMP installs directly through `omp plugin marketplace add tenfyzhong/agentix`.
-OMP's marketplace CLI has no branch selector. The installer clones the requested
-non-main remote branch into `$XDG_CACHE_HOME/agentix/omp-marketplace` (default:
-`~/.cache/agentix/omp-marketplace`) and registers that directory. This never uses
-the working checkout's files. Rerun `make plugin HOSTS=omp` to fetch updates;
-`make remove-plugin HOSTS=omp` unregisters the plugins and removes this cache.
+Codex, OMP, and Claude Code use separate checkouts under
+`${XDG_CACHE_HOME:-~/.cache}/agentix/<host>-marketplace`. The first run creates the
+checkout and registers it as the marketplace. Later runs fetch the requested
+branch or tag into the same checkout and refresh the plugins. An existing
+marketplace registration is repointed to the managed checkout on the first run
+that uses it. Pi updates and switches refs in its own Git checkout.
+`make remove-plugin` unregisters the selected plugins and removes their managed
+marketplace checkouts.
 
-All selected host CLIs must be on PATH (OMP also requires Node.js). Missing commands,
-unknown hosts, an empty selection, or an unavailable remote branch fail before cleanup.
+All selected host CLIs must be on PATH. All hosts except Pi also require Node.js
+for these Make targets. Missing commands, unknown hosts, an empty selection, or an
+unavailable remote ref cause installation to stop before making changes.
 Unselected hosts are untouched. Pi removal includes legacy local/main registrations
 and the current branch. OpenCode removal recognizes Agentix references on any branch,
 including when run from detached HEAD.

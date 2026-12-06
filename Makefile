@@ -176,10 +176,10 @@ define check-plugin-hosts
 	test -n "$(strip $(HOSTS))" || { echo 'HOSTS must not be empty' >&2; exit 2; }; \
 	for host in $(HOSTS); do \
 		case "$$host" in \
-			codex) command -v "$(CODEX)" >/dev/null ;; \
+			codex) command -v "$(CODEX)" >/dev/null && command -v "$(NODE)" >/dev/null ;; \
 			pi) command -v "$(PI)" >/dev/null ;; \
 			omp) command -v "$(NODE)" >/dev/null && command -v "$(OMP)" >/dev/null ;; \
-			claude) command -v "$(CLAUDE)" >/dev/null ;; \
+			claude) command -v "$(CLAUDE)" >/dev/null && command -v "$(NODE)" >/dev/null ;; \
 			opencode) command -v "$(OPENCODE)" >/dev/null && command -v "$(NODE)" >/dev/null ;; \
 			antigravity) command -v "$(AGY)" >/dev/null && command -v "$(NODE)" >/dev/null ;; \
 			*) echo "Unknown plugin host: $$host" >&2; exit 2 ;; \
@@ -196,7 +196,8 @@ remove-plugin:
 			antigravity) AGY="$(AGY)" $(NODE) scripts/antigravity-plugin.mjs remove ;; \
 			codex) \
 				$(CODEX) plugin remove taskix-manager@agentix || true; \
-				$(CODEX) plugin marketplace remove agentix || true ;; \
+				$(CODEX) plugin marketplace remove agentix || true; \
+				$(NODE) scripts/marketplace-plugin.mjs remove-cache codex ;; \
 			pi) \
 				$(PI) remove . || true; \
 				$(PI) remove git:github.com/tenfyzhong/agentix || true; \
@@ -207,11 +208,12 @@ remove-plugin:
 				$(OMP) plugin uninstall taskix-manager@agentix || true; \
 				$(OMP) plugin uninstall agentix-bridge@agentix || true; \
 				$(OMP) plugin marketplace remove agentix || true; \
-				$(NODE) scripts/omp-plugin.mjs remove ;; \
+				$(NODE) scripts/marketplace-plugin.mjs remove-cache omp ;; \
 			claude) \
 				$(CLAUDE) plugin uninstall taskix-manager@agentix || true; \
 				$(CLAUDE) plugin uninstall agentix-bridge@agentix || true; \
-				$(CLAUDE) plugin marketplace remove agentix || true ;; \
+				$(CLAUDE) plugin marketplace remove agentix || true; \
+				$(NODE) scripts/marketplace-plugin.mjs remove-cache claude ;; \
 		esac; \
 	done
 
@@ -230,23 +232,17 @@ plugin:
 	@kind=heads; if [ -n "$$PLUGIN_TAG" ]; then kind=tags; fi; \
 	git ls-remote --exit-code "--$$kind" https://github.com/tenfyzhong/agentix.git "refs/$$kind/$$PLUGIN_BRANCH" >/dev/null || { echo 'Requested ref is unavailable on the plugin remote' >&2; exit 2; }
 	$(check-plugin-hosts)
-	$(if $(filter-out opencode antigravity,$(HOSTS)),$(MAKE) remove-plugin HOSTS="$(filter-out opencode antigravity,$(HOSTS))",@:)
 	@set -eu; \
+	kind=heads; if [ -n "$$PLUGIN_TAG" ]; then kind=tags; fi; \
 	for host in $(HOSTS); do \
 		case "$$host" in \
 			opencode) $(NODE) scripts/opencode-plugin.mjs install --remote "$$PLUGIN_BRANCH" ;; \
 			antigravity) AGY="$(AGY)" $(NODE) scripts/antigravity-plugin.mjs install "$$PLUGIN_BRANCH" ;; \
-			codex) \
-				$(CODEX) plugin marketplace add tenfyzhong/agentix --ref "$$PLUGIN_BRANCH"; \
-				$(CODEX) plugin add taskix-manager@agentix ;; \
+			codex) CODEX="$(CODEX)" $(NODE) scripts/marketplace-plugin.mjs install codex "$$kind" "$$PLUGIN_BRANCH" ;; \
 			pi) \
 				$(PI) install "git:github.com/tenfyzhong/agentix@$$PLUGIN_BRANCH" ;; \
-			omp) \
-				OMP="$(OMP)" $(NODE) scripts/omp-plugin.mjs install "$$PLUGIN_BRANCH" ;; \
-			claude) \
-				$(CLAUDE) plugin marketplace add "tenfyzhong/agentix@$$PLUGIN_BRANCH"; \
-				$(CLAUDE) plugin install taskix-manager@agentix; \
-				$(CLAUDE) plugin install agentix-bridge@agentix ;; \
+			omp) OMP="$(OMP)" $(NODE) scripts/marketplace-plugin.mjs install omp "$$kind" "$$PLUGIN_BRANCH" ;; \
+			claude) CLAUDE="$(CLAUDE)" $(NODE) scripts/marketplace-plugin.mjs install claude "$$kind" "$$PLUGIN_BRANCH" ;; \
 		esac; \
 	done
 
@@ -268,7 +264,7 @@ help:
 		'  PROFILE=release|debug (default: release), CARGO_TARGET_DIR selects build output' \
 		'  FORMULAE=agentix or FORMULAE=taskix selects one CLI (default: both)' \
 		'  CODESIGN_IDENTITY=<identity> signs selected CLIs in local macOS builds' \
-		'make plugin [PLUGIN_TAG=X.Y.Z]  Install current remote branch or a fixed release tag' \
+		'make plugin [PLUGIN_TAG=X.Y.Z]  Install or update from the remote branch or a fixed release tag' \
 		'make plugin-stable  Resolve latest release once and install its fixed tag' \
 		'make plugin-status PLUGIN_PATH=/installed/plugin  Check version, source and updates' \
 		'  HOSTS="codex pi omp claude opencode antigravity" selects plugin hosts (default: all six)' \

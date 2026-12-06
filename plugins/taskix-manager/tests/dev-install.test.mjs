@@ -9,26 +9,23 @@ import { fileURLToPath } from "node:url";
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
 const hosts = ["codex", "pi", "omp", "claude", "opencode", "antigravity"];
 const branch = "feature/plugin-test";
-const cleanupHosts = hosts.filter(host => !["opencode", "antigravity"].includes(host));
 const removals = {
-    codex: ["codex plugin remove taskix-manager@agentix", "codex plugin marketplace remove agentix"],
+    codex: ["codex plugin remove taskix-manager@agentix", "codex plugin marketplace remove agentix", "node scripts/marketplace-plugin.mjs remove-cache codex"],
     pi: ["pi remove .", "pi remove git:github.com/tenfyzhong/agentix", "pi remove git:github.com/tenfyzhong/agentix@main", `pi remove git:github.com/tenfyzhong/agentix@${branch}`],
-    omp: ["omp plugin uninstall agentix-plugins", "omp plugin uninstall taskix-manager@agentix", "omp plugin uninstall agentix-bridge@agentix", "omp plugin marketplace remove agentix", "node scripts/omp-plugin.mjs remove"],
-    claude: ["claude plugin uninstall taskix-manager@agentix", "claude plugin uninstall agentix-bridge@agentix", "claude plugin marketplace remove agentix"],
+    omp: ["omp plugin uninstall agentix-plugins", "omp plugin uninstall taskix-manager@agentix", "omp plugin uninstall agentix-bridge@agentix", "omp plugin marketplace remove agentix", "node scripts/marketplace-plugin.mjs remove-cache omp"],
+    claude: ["claude plugin uninstall taskix-manager@agentix", "claude plugin uninstall agentix-bridge@agentix", "claude plugin marketplace remove agentix", "node scripts/marketplace-plugin.mjs remove-cache claude"],
     opencode: ["node scripts/opencode-plugin.mjs remove"],
     antigravity: ["node scripts/antigravity-plugin.mjs remove"],
 };
 function installs(host) {
     if (host === "antigravity") return [`node scripts/antigravity-plugin.mjs install ${branch}`];
     if (host === "opencode") return [`node scripts/opencode-plugin.mjs install --remote ${branch}`];
-    if (host === "omp") return [`node scripts/omp-plugin.mjs install ${branch}`];
     if (host === "pi") return [`pi install git:github.com/tenfyzhong/agentix@${branch}`];
-    const source = host === "codex" ? `tenfyzhong/agentix --ref ${branch}` : `tenfyzhong/agentix@${branch}`;
-    return [
-        `${host} plugin marketplace add ${source}`,
-        `${host} plugin ${host === "codex" ? "add" : "install"} taskix-manager@agentix`,
-        ...(host === "codex" ? [] : [`${host} plugin install agentix-bridge@agentix`]),
-    ];
+    return [`node scripts/marketplace-plugin.mjs install ${host} heads ${branch}`];
+}
+
+function installsTag(host) {
+    return installs(host).map(call => call.replace(" heads ", " tags ").replace(branch, "1.2.3"));
 }
 
 async function fixture(t) {
@@ -51,9 +48,12 @@ if [ "${command}" = "node" ] && [ "$*" = "scripts/plugin-version.mjs latest" ]; 
     echo "1.2.3"
     exit 0
 fi
-if [ "${command}" = "$INSTALL_FAIL_HOST" ] || { [ "${command}" = "node" ] && [ "$INSTALL_FAIL_HOST" = "opencode" -o "$INSTALL_FAIL_HOST" = "omp" -o "$INSTALL_FAIL_HOST" = "antigravity" ]; }; then
+if [ "${command}" = "node" ] && [ "$1" = "scripts/marketplace-plugin.mjs" ] && [ "$2" = "install" ] && [ "$3" = "$INSTALL_FAIL_HOST" ]; then
+    [ "$INSTALL_FAIL" != "install" ] || exit 8
+fi
+if [ "${command}" = "$INSTALL_FAIL_HOST" ] || { [ "${command}" = "node" ] && [ "$INSTALL_FAIL_HOST" = "opencode" -o "$INSTALL_FAIL_HOST" = "antigravity" ]; }; then
     case "$*" in
-        "plugin add "*|"plugin install "*|"install "*|"scripts/opencode-plugin.mjs install "*|"scripts/omp-plugin.mjs install "*|"scripts/antigravity-plugin.mjs install "*) [ "$INSTALL_FAIL" != "install" ] || exit 8 ;;
+        "plugin add "*|"plugin install "*|"install "*|"scripts/opencode-plugin.mjs install "*|"scripts/antigravity-plugin.mjs install "*) [ "$INSTALL_FAIL" != "install" ] || exit 8 ;;
         "plugin remove "*|"plugin uninstall "*|"remove "*) [ "$INSTALL_FAIL" != "remove" ] || exit 7 ;;
     esac
 fi
@@ -78,26 +78,22 @@ test("remove_plugin_cleans_all_six_hosts", { skip: process.platform === "win32" 
     assert.deepEqual(await f.calls(), hosts.flatMap(host => removals[host]));
 });
 
-for (const target of ["plugin"]) {
-    test(`${target}_installs_all_hosts`, { skip: process.platform === "win32" }, async t => {
-        const f = await fixture(t);
-        const expected = [...cleanupHosts.flatMap(host => removals[host]), ...hosts.flatMap(host => installs(host))];
-        for (let attempt = 1; attempt <= 2; attempt++) {
-            const result = f.run(target);
-            assert.equal(result.status, 0, result.stderr);
-            assert.deepEqual(await f.calls(), Array.from({ length: attempt }, () => expected).flat());
-        }
-    });
-}
+test("plugin_installs_all_hosts_without_removing_plugins", { skip: process.platform === "win32" }, async t => {
+    const f = await fixture(t);
+    const expected = hosts.flatMap(installs);
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        const result = f.run("plugin");
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(await f.calls(), Array.from({ length: attempt }, () => expected).flat());
+    }
+});
 
 for (const host of hosts) {
     test(`select_${host}_and_propagate_install_failure`, { skip: process.platform === "win32" }, async t => {
         const f = await fixture(t);
         const args = ["plugin", `HOSTS=${host}`];
         assert.equal(f.run(args, "remove", host).status, 0);
-        assert.deepEqual(await f.calls(), [
-            ...(["opencode", "antigravity"].includes(host) ? [] : removals[host]), ...installs(host),
-        ]);
+        assert.deepEqual(await f.calls(), installs(host));
         assert.notEqual(f.run(args, "install", host).status, 0);
     });
 }
@@ -127,9 +123,7 @@ for (const command of ["OPENCODE", "NODE"]) {
 test("multiple_selected_hosts_leave_other_hosts_untouched", { skip: process.platform === "win32" }, async t => {
     const f = await fixture(t);
     assert.equal(f.run(["plugin", "HOSTS=pi claude"]).status, 0);
-    assert.deepEqual(await f.calls(), [
-        ...removals.pi, ...removals.claude, ...installs("pi"), ...installs("claude"),
-    ]);
+    assert.deepEqual(await f.calls(), ["pi", "claude"].flatMap(installs));
 });
 
 test("removed_aliases_fail_without_changing_plugins", { skip: process.platform === "win32" }, async t => {
@@ -151,11 +145,11 @@ for (const flag of ["INSTALL_DETACHED", "INSTALL_MISSING_BRANCH"]) {
     });
 }
 
-test("main_branch_installs_remote_main_without_duplicate_removal", { skip: process.platform === "win32" }, async t => {
+test("main_branch_installs_remote_main", { skip: process.platform === "win32" }, async t => {
     const f = await fixture(t);
     const result = f.run("plugin", "", "codex", { INSTALL_BRANCH: "main" });
     assert.equal(result.status, 0, result.stderr);
-    const expected = [...cleanupHosts.flatMap(host => removals[host]).filter(call => !call.endsWith(`@${branch}`)), ...hosts.flatMap(installs).map(call => call.replaceAll(branch, "main"))];
+    const expected = hosts.flatMap(installs).map(call => call.replaceAll(branch, "main"));
     assert.deepEqual(await f.calls(), expected);
 });
 
@@ -183,8 +177,7 @@ test("explicit_tag_installs_all_hosts_from_same_tag_even_on_detached_head", { sk
     const f = await fixture(t);
     const result = f.run(["plugin", "PLUGIN_TAG=1.2.3"], "", "codex", { INSTALL_DETACHED: "1" });
     assert.equal(result.status, 0, result.stderr);
-    const calls = await f.calls();
-    for (const expected of hosts.flatMap(installs).map(call => call.replaceAll(branch, "1.2.3"))) assert.ok(calls.includes(expected), expected);
+    assert.deepEqual(await f.calls(), hosts.flatMap(installsTag));
 });
 
 for (const tag of ["main", "v1.2.3", "1.2", "01.2.3"]) {
@@ -202,7 +195,7 @@ test("stable_resolution_pins_one_tag_for_every_selected_host", { skip: process.p
     assert.equal(result.status, 0, result.stderr);
     const calls = await f.calls();
     assert.equal(calls.filter(call => call === "node scripts/plugin-version.mjs latest").length, 1);
-    for (const expected of ["codex", "claude"].flatMap(installs).map(call => call.replaceAll(branch, "1.2.3"))) assert.ok(calls.includes(expected), expected);
+    assert.deepEqual(calls.slice(1), ["codex", "claude"].flatMap(installsTag));
 });
 
 test("stable_resolution_failure_does_not_remove_existing_plugins", { skip: process.platform === "win32" }, async t => {
