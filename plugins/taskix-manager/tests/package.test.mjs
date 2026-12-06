@@ -245,9 +245,12 @@ test("npm package contains all host manifests, hooks and resources but no tests"
         },
     );
     const files = JSON.parse(output)[0].files.map((file) => file.path);
+    // Claude Code discovers a root .mcp.json even without a manifest entry.
+    await assert.rejects(readFile(new URL(".mcp.json", root)), { code: "ENOENT" });
+    assert.ok(!files.includes(".mcp.json"), "Claude must not discover the Codex MCP server");
     for (const path of [
         ".codex-plugin/plugin.json",
-        ".mcp.json",
+        "codex/mcp.json",
         "codex/server.mjs",
         ".claude-plugin/plugin.json",
         "package.json",
