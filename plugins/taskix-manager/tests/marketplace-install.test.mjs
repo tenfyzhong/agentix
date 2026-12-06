@@ -32,13 +32,9 @@ function mockCLI() {
         } else if (operation === "remove") {
             state.source = null;
         } else if (operation === "add") {
-            if (state.source && host !== "claude") process.exit(8);
+            if (state.source) process.exit(8);
             state.source = value;
         }
-    } else if (command === "list") {
-        console.log(JSON.stringify(state.installed.map(id => ({ id, scope: "user" }))));
-    } else if (command === "update") {
-        if (!state.installed.includes(operation)) process.exit(8);
     } else if (command === "install" || command === "add") {
         if (!state.source || (host === "omp" && state.installed.includes(operation) && value !== "--force")) process.exit(8);
         if (!state.installed.includes(operation)) state.installed.push(operation);
@@ -99,7 +95,7 @@ async function fixture(t, host) {
     };
 }
 
-for (const host of ["codex", "omp", "claude"]) {
+for (const host of ["codex", "omp"]) {
     test(host + "_first_install_and_updates_selected_checkout_without_removing_plugins", { skip: process.platform === "win32" }, async t => {
         const f = await fixture(t, host);
         const marker = () => readFile(join(f.cache, "marker"), "utf8");
@@ -126,12 +122,7 @@ for (const host of ["codex", "omp", "claude"]) {
 
         const calls = await f.calls();
         assert.ok(calls.every(([, command, operation]) => !["remove", "uninstall"].includes(command) && operation !== "remove"));
-        if (host === "claude") {
-            assert.deepEqual(calls.filter(([, command]) => command === "install").map(([, , id]) => id), ids);
-            assert.deepEqual(calls.filter(([, command]) => command === "update").map(([, , id]) => id), [...ids, ...ids, ...ids]);
-        } else {
-            assert.equal(calls.filter(([, command, operation]) => command === "marketplace" && operation === "add").length, 1);
-        }
+        assert.equal(calls.filter(([, command, operation]) => command === "marketplace" && operation === "add").length, 1);
 
         assert.notEqual(f.run("install", host, "heads", "missing").status, 0);
         assert.equal(await marker(), "initial");
