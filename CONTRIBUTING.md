@@ -230,7 +230,7 @@ make remove-plugin HOSTS="pi omp"
 | Codex | Taskix Manager | Managed marketplace checkout of the remote ref |
 | Pi | Taskix Manager and Agentix Bridge | `git:github.com/tenfyzhong/agentix@BRANCH` |
 | OMP | Taskix Manager and Agentix Bridge | Managed marketplace checkout of the remote ref |
-| Claude Code | Taskix Manager and Agentix Bridge | Managed marketplace checkout of the remote ref |
+| Claude Code | Taskix Manager and Agentix Bridge | Native GitHub marketplace with `@BRANCH` |
 | OpenCode | Taskix Manager server plugin and Agentix Bridge TUI plugin | Native GitHub packages with `#BRANCH` |
 | Antigravity | Taskix Manager and Agentix Bridge | Native GitHub plugin directory URLs for the remote ref |
 
@@ -249,7 +249,7 @@ is 2.0.32; later API changes require compatibility testing. Reported publication
 failures roll back package/configuration changes, preserving file modes and original
 symlinks. This is not crash-atomic or safe for concurrent installer invocations.
 
-Codex, OMP, and Claude Code use separate checkouts under
+Codex and OMP use separate checkouts under
 `${XDG_CACHE_HOME:-~/.cache}/agentix/<host>-marketplace`. The first run creates the
 checkout and registers it as the marketplace. Later runs fetch the requested
 branch or tag into the same checkout and refresh the plugins. An existing
@@ -257,6 +257,13 @@ marketplace registration is repointed to the managed checkout on the first run
 that uses it. Pi updates and switches refs in its own Git checkout.
 `make remove-plugin` unregisters the selected plugins and removes their managed
 marketplace checkouts.
+
+Claude Code keeps the GitHub repository and ref in its user settings, so the
+marketplace registration can be shared across machines. Repeating an install for
+the same ref fetches into Claude Code's existing checkout and refreshes the
+installed plugins even when their manifest version is unchanged. Switching refs
+uses Claude Code's native marketplace registration, which can clone the new ref.
+Claude Code requires a release tag to have a different name from any branch.
 
 All selected host CLIs must be on PATH. All hosts except Pi also require Node.js
 for these Make targets. Missing commands, unknown hosts, an empty selection, or an
