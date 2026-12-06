@@ -7,7 +7,8 @@ try {
     let input = "";
     for await (const chunk of process.stdin) input += chunk;
     event = JSON.parse(input);
-    const result = await runHook(event);
+    const structuredTool = Boolean(process.env.PLUGIN_ROOT && !process.env.CLAUDE_PLUGIN_ROOT);
+    const result = await runHook(event, undefined, { structuredTool });
     // Claude Code treats PreCompact stdout as instructions for its summary.
     if (event.hook_event_name !== "PreCompact") process.stdout.write(`${JSON.stringify(result)}\n`);
 } catch (error) {

@@ -152,6 +152,8 @@ This document uses "hook layer" for both host integration mechanisms: Codex/Clau
 
 Codex explicitly loads [hooks/hooks.json](../plugins/taskix-manager/hooks/hooks.json) and [hooks/codex.json](../plugins/taskix-manager/hooks/codex.json). Claude discovers the shared file by default and adds only [hooks/claude.json](../plugins/taskix-manager/hooks/claude.json) through its manifest. Repeating the shared file in Claude’s manifest would load it twice. These commands run the Node entrypoint [hooks/run.mjs](../plugins/taskix-manager/hooks/run.mjs), which reads host event JSON from stdin and passes it to the shared runtime.
 
+Codex also loads the bundled [Taskix MCP tool](../plugins/taskix-manager/codex/server.mjs) for explicit agent reads, writes, and decision checkpoints. The tool shares the hook's IPC endpoint discovery. It discovers the private socket or Windows loopback descriptor for `TASKIX_CONFIG` or the default configuration on each request. It uses the current Codex session and worktree for lease and project scope. Service failures reach the tool caller without a CLI fallback.
+
 | Configured host event | Commands | Plugin behavior |
 | --- | --- | --- |
 | SessionStart | `taskix hook session-start`, then `taskix context` | Attempt to resume eligible Tasks; return the actual session ID, task facts, and a Skill reminder as additional context |

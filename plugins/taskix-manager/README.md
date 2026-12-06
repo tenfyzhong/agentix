@@ -6,7 +6,7 @@ Run `taskix serve` with the same configuration as the plugin. The service owns t
 
 | Host | Plugin configuration | Lifecycle entrypoint |
 | --- | --- | --- |
-| Codex | `.codex-plugin/plugin.json` | Explicit `hooks/hooks.json` and `hooks/codex.json` |
+| Codex | `.codex-plugin/plugin.json` | Explicit `hooks/hooks.json` and `hooks/codex.json`, plus the bundled `taskix` MCP tool |
 | Claude Code | `.claude-plugin/plugin.json` | Default `hooks/hooks.json` plus manifest `hooks/claude.json` |
 | Pi | `package.json` → `pi.extensions` | `extensions/pi.ts` |
 | OMP | `package.json` → `omp.extensions` | `extensions/omp.ts` |
@@ -14,6 +14,17 @@ Run `taskix serve` with the same configuration as the plugin. The service owns t
 | OpenCode 2.0.32+ | Taskix package default export | `opencode/server.mjs` |
 
 Codex and Claude share the common lifecycle hooks. Codex explicitly loads the shared file and a separate Interrupt hook; its manifest replaces default discovery, so each hook loads once. Claude merges default discovery of the shared file with its manifest-selected `hooks/claude.json`, which only adds PostToolUseFailure. Do not repeat the shared file in Claude’s manifest. Pi and OMP each select exactly one extension, so neither loads the other host's entrypoint. Pi declares the shared `skills/` directory in its manifest. OMP installs the marketplace plugin and discovers its shared `skills/` directory. The npm `files` list includes host manifests, hooks, extensions, OpenCode entrypoints, runtime, skills, Taskix Sync and its board styles, and this technical reference.
+
+## Codex Taskix tool
+
+The Codex plugin starts a local MCP adapter with Node. Agent requests carry the
+session ID from the hook and the absolute project or worktree path. The adapter
+discovers the endpoint for the selected Taskix configuration and connects directly
+over its private Unix socket or authenticated Windows loopback endpoint. Set
+`TASKIX_CONFIG` in the Codex environment for a custom Taskix service. The tool
+does not need a socket address in the plugin manifest or a `taskix` executable
+on its PATH. Requests report a missing service and discover the endpoint again
+on the next call.
 
 ## Decision configuration
 
@@ -62,7 +73,7 @@ environment activation, load both command helpers, and register Pi/OMP adapters.
 
 With `TASKIX_DECISION_ENABLED` configuration (legacy Typesafe variables remain supported), prompt routing also classifies review policy and explicit user acceptance, rejection, Job cancellation and Task-operation intent. A proposal accepted for implementation remains work; delivery acceptance is distinct. Existing required review is preserved locally; code supplements upgrade a none policy. Disabling decision evaluation retains the original main-Agent workflow.
 
-`lifecycle.mjs` supplies a shared read-only checkpoint for Codex/Claude shell calls and Pi/OMP's `taskix` structured tool. Recovery can select a Task from the existing Job candidates, assess whether waiting reasons have been resolved, or classify explicit retry, reopen, cancellation and handoff. Outcome assessment distinguishes continuing work, waiting for the user, external blockage, final failure and readiness for independent acceptance verification. Reassessment of review policy uses the same pipeline when scope changes. Before the final Task finishes an ACTIVE Job, the `completion` checkpoint asks the decision service to select `pending_review` or `completed` from the entire delivered scope. Execute its guarded atomic completion command after verification, using the final Task ID and current lease. Policy and status are committed together. Upgrade the CLI and plugin together. This can replace an earlier required default for a wholly non-code Job; it cannot serve as approval of already pending work. Disabled or uncertain results retain the saved policy.
+`lifecycle.mjs` supplies the shared read-only checkpoint used by the Taskix tool and the Claude shell helper. Recovery can select a Task from the existing Job candidates, assess whether waiting reasons have been resolved, or classify explicit retry, reopen, cancellation and handoff. Outcome assessment distinguishes continuing work, waiting for the user, external blockage, final failure and readiness for independent acceptance verification. Reassessment of review policy uses the same pipeline when scope changes. Before the final Task finishes an ACTIVE Job, the `completion` checkpoint asks the decision service to select `pending_review` or `completed` from the entire delivered scope. Execute its guarded atomic completion command after verification, using the final Task ID and current lease. Policy and status are committed together. Upgrade the CLI and plugin together. This can replace an earlier required default for a wholly non-code Job; it cannot serve as approval of already pending work. Disabled or uncertain results retain the saved policy.
 
 All assessments reuse the existing filtered Job/Task facts and visible conversation excerpts, 30,000-byte request ceiling, eight-second deadline, score gates and current-Job revision check. No raw tool results, source files, lease credentials or reasoning are collected. Explicit terminal Task recovery reads only that named Task and projects the same title/status/reason fields within existing bounds; normal prompt candidate discovery is unchanged. Shared instructions are sent once rather than repeated for every Job. Each assessment makes one provider request; disabled configuration makes no CLI or HTTP calls.
 

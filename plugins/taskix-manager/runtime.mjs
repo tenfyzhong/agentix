@@ -165,15 +165,16 @@ export async function runHook(event, runner = runTaskix, routing = {}) {
     const heartbeat = await runner(["hook", operation], options);
     let discussion;
     if (["PreToolUse", "Stop", "Interrupt", "PostToolUseFailure"].includes(event.hook_event_name)) {
-        discussion = await stageTranscript(event, runner, options, routing.cacheDir);
+        discussion = await stageTranscript(event, runner, options, routing.cacheDir, routing);
     }
     if (operation === "session-start") {
-        if (enabled) return { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: `Task session: ${event.session_id}. Taskix routes each prompt before execution. Use taskix-manager for tracked work. ${lifecycleNotice()}` } };
+        const toolHint = routing.structuredTool ? " Use the Taskix MCP tool for Taskix operations." : "";
+        if (enabled) return { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: `Task session: ${event.session_id}. Taskix routes each prompt before execution. Use taskix-manager for tracked work.${toolHint} ${lifecycleNotice(routing)}` } };
         const context = await runner(["context"], options);
         return {
             hookSpecificOutput: {
                 hookEventName: "SessionStart",
-                additionalContext: `Task session: ${event.session_id}. Use the taskix-manager skill for tracked work.\n${workflowContext(context.result)}\n${JSON.stringify(skillContext(context.result, routing.env))}`,
+                additionalContext: `Task session: ${event.session_id}. Use the taskix-manager skill for tracked work.${toolHint}\n${workflowContext(context.result)}\n${JSON.stringify(skillContext(context.result, routing.env))}`,
             },
         };
     }

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "taskix": {
+      "command": "node",
+      "args": ["codex/server.mjs"],
+      "cwd": ".",
+      "env_vars": ["TASKIX_CONFIG"],
+      "tool_timeout_sec": 45
+    }
+  }
+}

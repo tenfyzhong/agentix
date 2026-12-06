@@ -13,6 +13,7 @@
     "mcp_config.json",
     "hooks.json",
     ".codex-plugin/",
+    "codex/",
     ".claude-plugin/",
     "extensions/",
     "hooks/",

@@ -1,5 +1,11 @@
 # Taskix workflow
 
+In Codex, pass the arguments from these examples to the Taskix MCP tool. Omit
+`taskix`, `--json`, `--session`, `--executor`, and `--lease-token` from the argument
+array. Pass the current worktree and hook session separately. For example, use
+`{"args":["task","list","--job","JOB_ID"],"cwd":"/absolute/worktree","session_id":"HOST_SESSION"}`.
+Preserve revision and discussion guards exactly.
+
 Provider identity (`TASKIX_DECISION_PROVIDER`) is separate from protocol (`TASKIX_DECISION_PROTOCOL=typesafe|openai_decisions|gemini`). Built-ins default to their matching protocol; third parties supply protocol, endpoint, key and model. See the [decision configuration guide](https://github.com/tenfyzhong/agentix/blob/main/docs/decision-providers.md).
 
 Optional host routing uses `TASKIX_DECISION_ENABLED=true`, `TASKIX_DECISION_URL` (full evaluation endpoint), and `TASKIX_DECISION_API_KEY`. Missing configuration preserves the existing workflow. A confident host `Taskix route` supplies selected Job/single Issue ID; use those in the normal guarded commands below. Uncertain or failed classification returns directly to the current main Agent without a classifier subagent. Read the selected Job and pass its current revision with `--expect-revision` on fallback followup.
@@ -179,13 +185,13 @@ taskix conversation attach --job JOB_ID --turn RELATED_TURN --turn CURRENT_TURN 
 
 `list` returns a bounded metadata index by default, including turn IDs, byte sizes, `revision`, `next_cursor`, and `complete`. `--full` includes original visible messages. Follow cursors until complete before concluding which turns are relevant. `show` retrieves one original turn and its binding. All commands require the actual host session. Attachment requires a session-associated ACTIVE Job and does not claim work or change its lifecycle.
 
-Before creation/follow-up, call the packaged read-only helper using the absolute path supplied by the host's current-turn notice:
+Before creation or follow-up, call the Taskix tool with `args: ["conversation", "classify", JSON.stringify(target)]`. Codex takes the current `turn_id` from the hook notice. Pi/OMP/OpenCode supply it through their extensions. On a shell-only host, use the packaged read-only helper from the current-turn notice:
 
 ```sh
 node /absolute/plugin/path/discussion.mjs HOST_SESSION < selection-request.json
 ```
 
-The JSON request is `{"current_turn":"TURN_ID","target":{"title":"Final title","goal":"Acceptance goal","prompt":"Verbatim current request"}}`. Add `target.job_id` for an existing Job. Pi/OMP/OpenCode's structured `taskix` tool also accepts `args: ["conversation", "classify", "{...target JSON...}"]` and supplies the current turn ID. No `conversation classify` subcommand exists in the standalone CLI.
+For the helper, wrap the target in `{"current_turn":"TURN_ID","target":{"title":"Final title","goal":"Acceptance goal","prompt":"Verbatim current request"}}`. Add `job_id` to the target for an existing Job.
 
 For `status: selected`, append the returned `args` unchanged to creation/follow-up or ACTIVE attachment as appropriate. For `status: agent`, read all relevant original candidates and decide locally; uncertainty never means attaching every turn. Creation and follow-up accept repeated `--conversation-turn TURN_ID` and `--conversation-revision REV`. ACTIVE attachment uses repeated `--turn TURN_ID`. Existing Job writes also support `--expect-revision`. The helper's `--conversation-target` guards a new delivery's title, goal, and current prompt. Candidate/target conflicts reject the whole write; refresh and reassess. Always include the current implementation turn along with related preceding discussion. A new Prompt is taken from the earliest selected user input; follow-up keeps the original Prompt.
 
@@ -229,7 +235,7 @@ are best-effort, so reports describe stored observations, not all host prompts.
 
 ## Optional lifecycle classification
 
-The shared plugin helper supports Codex, Claude Code, Pi, OMP, and OpenCode and performs no lifecycle writes:
+Call the Taskix tool with `args: ["lifecycle", "classify", JSON.stringify(input)]`. On a shell-only host, use the packaged read-only helper:
 
 ```sh
 node /absolute/plugin/path/lifecycle.mjs HOST_SESSION < assessment.json
