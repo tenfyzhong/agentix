@@ -8,6 +8,7 @@
   "repository": "https://github.com/tenfyzhong/agentix",
   "license": "MIT",
   "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
   "hooks": [
     "./hooks/hooks.json",
     "./hooks/codex.json"

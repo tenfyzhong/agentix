@@ -9,12 +9,16 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { classifyDiscussionTurns, withDecisionMetrics } from "./jev.mjs";
 import { transcriptConversation, recordMessages } from "./conversation.mjs";
 
-export function discussionNotice(turn) {
-    return `Current discussion turn: ${JSON.stringify(turn)}. Before creating, following up, or continuing a Job, select its related pending turns using the taskix-manager discussion workflow. Decision service first: node ${JSON.stringify(fileURLToPath(import.meta.url))} SESSION_ID, with JSON {"current_turn":TURN_ID,"target":{"title":"delivery title","goal":"acceptance goal","prompt":"current verbatim prompt","job_id":"existing Job only"}} on stdin. This helper only classifies; use its guarded arguments for the actual write. If it returns status=agent, read pending turns and decide their ownership. Always include the current turn.`;
+export function discussionNotice(turn, { structuredTool = false } = {}) {
+    const target = '{"title":"delivery title","goal":"acceptance goal","prompt":"current verbatim prompt","job_id":"existing Job only"}';
+    const call = structuredTool
+        ? `call the Taskix tool with args ["conversation","classify",JSON.stringify(target)], where target is ${target}. Supply the current session_id, cwd, and turn_id`
+        : `node ${JSON.stringify(fileURLToPath(import.meta.url))} SESSION_ID, with JSON {"current_turn":TURN_ID,"target":${target}} on stdin`;
+    return `Current discussion turn: ${JSON.stringify(turn)}. Before creating, following up, or continuing a Job, select its related pending turns using the taskix-manager discussion workflow. Decision service first: ${call}. This helper only classifies; use its guarded arguments for the actual write. If it returns status=agent, read pending turns and decide their ownership. Always include the current turn.`;
 }
 
 // Cache only a turn identity after successful staging, never message contents.
-export async function stageTranscript(event, runner, options, directory = join(tmpdir(), `taskix-discussion-${process.getuid?.() ?? "user"}`)) {
+export async function stageTranscript(event, runner, options, directory = join(tmpdir(), `taskix-discussion-${process.getuid?.() ?? "user"}`), noticeOptions) {
     if (!event.transcript_path) return;
     const key = createHash("sha256").update(JSON.stringify([options.session,options.cwd,event.transcript_path])).digest("hex");
     const path = join(directory,`${key}.capture.json`);
@@ -37,7 +41,7 @@ export async function stageTranscript(event, runner, options, directory = join(t
             await writeFile(temporary,JSON.stringify({turn:capture.turn_id,expires:Date.now()+3600000}),{mode:0o600});
             await rename(temporary,path);
         } finally { await rm(temporary,{force:true}); }
-        return discussionNotice(capture.turn_id);
+        return discussionNotice(capture.turn_id, noticeOptions);
     }
 }
 

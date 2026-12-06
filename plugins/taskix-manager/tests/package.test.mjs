@@ -247,6 +247,8 @@ test("npm package contains all host manifests, hooks and resources but no tests"
     const files = JSON.parse(output)[0].files.map((file) => file.path);
     for (const path of [
         ".codex-plugin/plugin.json",
+        ".mcp.json",
+        "codex/server.mjs",
         ".claude-plugin/plugin.json",
         "package.json",
         "hooks/hooks.json",
