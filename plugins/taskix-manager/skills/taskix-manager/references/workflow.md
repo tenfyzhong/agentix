@@ -13,7 +13,14 @@ This is a skill setting. Do not translate generated sections. taskix stores supp
 
 ## Local tracking policy
 
-Before automatically creating or resuming tracked work, run `taskix project check --json` for the current directory. If `result.tracking.enabled` is false, answer and work without automatic Taskix tracking. Do not register a Project, route a Job, capture discussion, or inject task memory to bypass the exclusion. Explicit user requests to manage Taskix records remain allowed. Existing records and lease cleanup are preserved. See the plugin README for `[tracking].exclude_paths` configuration.
+Before automatically creating or resuming tracked work, call the Taskix tool
+with `args: ["project", "check"]` for the current directory. On a shell-only
+host, run `taskix project check --json`. If `result.tracking.enabled` is false,
+answer and work without automatic Taskix tracking. Do not register a Project,
+route a Job, capture discussion, or inject task memory to bypass the exclusion.
+Explicit user requests to manage Taskix records remain allowed. Existing
+records and lease cleanup are preserved. See the plugin README for
+`[tracking].exclude_paths` configuration.
 
 ## Begin or resume
 
@@ -32,7 +39,11 @@ removing the guard. If evidence remains uncertain, inspect missing facts or ask 
 focused question instead of creating a Job. Routing never bypasses claims, Plans,
 dependencies, review policy or explicit execution authorization.
 
-1. Read `taskix context --session <host-session-id> --json`. Use the actual host session ID from SessionStart or the extension; do not invent one. Preserve a caller-provided `job_id` and Task assignment. A Team's shared context is external and keyed by `job_id`.
+1. Read context with `args: ["context"]`. For Codex, pass the hook's actual
+   session ID as `session_id`. On a shell-only host, run
+   `taskix context --session HOST_SESSION --json` with the actual host session
+   ID. Preserve a caller-provided `job_id` and Task assignment. A Team's shared
+   context is external and keyed by `job_id`.
 2. Reuse the Git Project from the prompt routing context. The host plugin registers a missing Git Project on the first tracked prompt. If there is no Project in context, use `project register` for the current Git repository. Outside Git, `context` automatically registers or reuses the current directory as a Project named after that directory; use its `project_id`, or explicit `--project` to override. Inspect existing active Jobs and `context.previous_job` before creating another for the same request. A previous PENDING_REVIEW Job is a candidate, not an automatic assignment: decide whether the new prompt supplements that requirement. For a related supplement, run `job followup JOB_ID --prompt 'Verbatim supplementary request' --executor agent:HOST --session HOST_SESSION` with the new request verbatim before adding Tasks; reuse the Job, which returns to ACTIVE. Keep old Tasks and add new Tasks for the supplement. Each new Task automatically depends on the snapshot of all old Tasks taken when follow-up begins; add any dependencies among the new Tasks separately. Cancelled or otherwise unfinished prerequisites do not satisfy execution gates. An independent requirement or a request after COMPLETED gets a new Job; do not reopen every Job on every prompt.
 3. When creating Jobs or Tasks or invoking `job followup` through the shell, supply `--executor agent:HOST --session HOST_SESSION` using the actual host (`codex`, `claude`, `pi`, `omp`, or `opencode`) and session ID so creation records provenance and follow-up associates conversation capture with the current session. Pi/OMP/OpenCode’s structured tool supplies these automatically. Decompose the Job into a directed acyclic graph (DAG) using the criteria below: nodes are Tasks and an edge A → B means B requires A to finish. Identify every known node and prerequisite edge before configuring task dependencies. Give each Job and Task a concise descriptive `--name` in the configured task language. Pass the user's original request verbatim through `job create --prompt`, preserving its language and line breaks; keep this source text separate from the summarized Goal and do not include injected system context. For an existing active Job with a missing prompt, use `job update --prompt` to backfill the original request when available. Set `--review-policy none` for investigation-only, document-only, or simple operational Jobs such as git commit/push; use `required` for code changes and mixed Jobs that include them. Creation defaults to `required`; updates without `--review-policy` preserve the existing policy. The policy applies to the whole Job, including supplements: update it to `required` if follow-up adds code changes. Put the overall goal and acceptance checks in the Job, and each Task's bounded deliverable and completion condition in its `--title`; defer the execution approach to its Plan.
 4. Create or reuse a Task for each DAG node. Use `task add` for new nodes and retain a node-to-Task-ID mapping. Each add creates its Task file with managed frontmatter, without publishing a Plan. Do not create duplicate Tasks for existing nodes.

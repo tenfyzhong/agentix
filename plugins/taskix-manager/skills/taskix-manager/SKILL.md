@@ -11,9 +11,14 @@ rules. This reference is mandatory for every host; do not replace it with a
 shortened workflow.
 
 In Codex, use the bundled Taskix MCP tool for all agent Taskix operations. Pass
-`args` as individual strings, the current absolute worktree path as `cwd`, and
-the Taskix hook's session ID as `session_id`. For discussion selection also
-supply the current `turn_id` from the hook. If the tool or service is unavailable,
-report that instead of invoking Taskix or its decision helpers in a shell.
-On other hosts use their native `taskix` tool when available, or `taskix --json`.
-Read the [command reference](references/commands.md) when creating work or changing state.
+the current absolute worktree path as `cwd` and the hook's session ID as
+`session_id`. For discussion selection, also pass the hook's `turn_id` as a
+separate field. Begin `args` with the subcommand and pass each argument as a
+string, for example `"args": ["project", "check"]`. The MCP tool requests JSON and
+supplies the session, executor, and current lease. Leave `--json`, `--session`,
+`--executor`, `--lease-token`, and `--actor` out of `args`, including their values.
+If the tool or service is unavailable, report the failure to the user.
+
+On other hosts, use their native `taskix` tool when available. Use the CLI
+examples on shell-only hosts. Read the [command reference](references/commands.md)
+when creating work or changing state.

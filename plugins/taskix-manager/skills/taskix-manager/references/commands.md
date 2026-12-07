@@ -1,10 +1,12 @@
 # Taskix workflow
 
-In Codex, pass the arguments from these examples to the Taskix MCP tool. Omit
-`taskix`, `--json`, `--session`, `--executor`, and `--lease-token` from the argument
-array. Pass the current worktree and hook session separately. For example, use
+The shell blocks below use the standalone Taskix CLI syntax. In Codex, use
+the Taskix MCP tool with the [structured argument rules](../SKILL.md).
+For example, use
 `{"args":["task","list","--job","JOB_ID"],"cwd":"/absolute/worktree","session_id":"HOST_SESSION"}`.
-Preserve revision and discussion guards exactly.
+For discussion selection, pass the single JSON string as the third item of
+`args: ["conversation", "classify", targetJson]` and put `turn_id` alongside
+`args`, `cwd`, and `session_id`. Preserve revision and discussion guards exactly.
 
 Provider identity (`TASKIX_DECISION_PROVIDER`) is separate from protocol (`TASKIX_DECISION_PROTOCOL=typesafe|openai_decisions|gemini`). Built-ins default to their matching protocol; third parties supply protocol, endpoint, key and model. See the [decision configuration guide](https://github.com/tenfyzhong/agentix/blob/main/docs/decision-providers.md).
 
