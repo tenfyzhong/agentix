@@ -74,6 +74,32 @@ async function connect(t, env) {
     return args => request("tools/call", { name: "taskix", arguments: args });
 }
 
+test("codex_mcp_preserves_literals_after_the_option_terminator", {
+    skip: process.platform === "win32",
+}, async t => {
+    const { root: cwd, config } = await taskService(t, ({ args }) => ({
+        schema_version: 1, ok: true, result: args.includes("context") ? {} : args,
+    }));
+    const call = await connect(t, { ...process.env, HOME: cwd, TASKIX_CONFIG: config });
+    const run = args => call({ cwd, session_id: "codex-literal-test", args });
+    for (const literal of ["--json", "--session=example", "--config=example", "--actor"]) {
+        const response = await run(["memory", "search", "--", literal]);
+        assert.ok(!response.isError, response.content[0].text);
+        const args = response.structuredContent.result;
+        const separator = args.indexOf("--");
+        assert.deepEqual(args.slice(separator), ["--", literal]);
+        assert.ok(args.slice(0, separator).includes("codex-literal-test"));
+    }
+    for (const flag of ["--json", "--session=example", "--config=example", "--actor=example"]) {
+        const response = await run(["project", "check", flag]);
+        assert.equal(response.isError, true, flag);
+        assert.match(response.content[0].text, /managed by the host|TASKIX_CONFIG/);
+    }
+    const plan = await run(["plan", "create", "task_example", "--body", "--", "--config=example"]);
+    assert.equal(plan.isError, true);
+    assert.match(plan.content[0].text, /TASKIX_CONFIG/);
+});
+
 test("Codex MCP discovers Taskix, writes with the owned lease and reconnects after restart", {
     skip: !process.env.AGENTIX_TEST_TASKIX, timeout: 15000,
 }, async t => {
@@ -106,6 +132,8 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
         turn_id: "turn-1", source: "host", messages: [{ id: "user-1", role: "user", text: target.prompt }],
     }));
     await run(["hook", "record", "--file", messages]);
+    const storedTurn = await run(["conversation", "show", "--", "turn-1"]);
+    assert.equal(storedTurn.turn_id, "turn-1");
     const selection = await callArgs(["conversation", "classify", JSON.stringify(target)], { turn_id: "turn-1" });
     assert.equal(selection.structuredContent.status, "selected");
     const job = await run(["job", "create", "--project", project.id, "--title", target.title,
@@ -115,8 +143,8 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
     const claimed = await run(["task", "claim", task.id]);
     const rejected = await callArgs(["plan", "create", task.id, "--body", "Wrong session"], { session_id: "another-session" });
     assert.equal(rejected.isError, true);
-    await run(["plan", "create", task.id, "--body", "# Plan", "--expect-revision", String(claimed.revision)]);
-    await run(["task", "start", task.id]);
+    await run(["plan", "create", task.id, "--body", "--", "--expect-revision", String(claimed.revision)]);
+    await run(["task", "start", "--", task.id]);
     const context = await run(["context"]);
     assert.equal(context.task.phase, "EXECUTING");
     assert.equal(context.task.last_session, session);
@@ -147,10 +175,16 @@ test("installed Codex plugin exposes a callable Taskix tool using a custom servi
         execFileSync(codex, args, { cwd, env, timeout: 15000 });
     }
 
-    const { send, request } = rpc(t, codex, ["app-server", "--listen", "stdio://"], { cwd, env });
+    const { send, request } = rpc(t, codex, ["-c", "features.hooks=true", "app-server", "--listen", "stdio://"], { cwd, env });
     await request("initialize", { clientInfo: { name: "taskix-test", version: "1" }, capabilities: { experimentalApi: true } });
     send({ method: "initialized" });
     const { thread } = await request("thread/start", { cwd });
+    const { data: hookEntries } = await request("hooks/list", { threadId: thread.id });
+    const hooks = hookEntries.flatMap(entry => entry.hooks).filter(hook => hook.pluginId === "taskix-manager@agentix");
+    assert.deepEqual(hooks.map(hook => hook.eventName).sort(), [
+        "interrupt", "postToolUse", "preCompact", "preToolUse", "sessionEnd", "sessionStart", "stop", "userPromptSubmit",
+    ]);
+    assert.ok(hooks.every(hook => hook.sourcePath.endsWith("/hooks/codex.json")));
     const { data } = await request("mcpServerStatus/list", { threadId: thread.id });
     const server = data.find(item => Object.values(item.tools).some(tool => tool.name === "taskix"));
     assert.ok(server, JSON.stringify(data));

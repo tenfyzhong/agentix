@@ -785,7 +785,7 @@ for (const host of ["codex", "claude"]) test(`${host} Jev prompt and tool hooks 
     });
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
-    const config = JSON.parse(await readFile(resolve("hooks/hooks.json"), "utf8"));
+    const config = JSON.parse(await readFile(resolve(host === "codex" ? "hooks/codex.json" : "hooks/hooks.json"), "utf8"));
     const env = { TASKIX_DECISION_ENABLED: "true", TASKIX_DECISION_URL: `http://127.0.0.1:${server.address().port}/v1/systemone`, TASKIX_DECISION_API_KEY: "integration-key" };
     await f.restart(env);
     const event = { session_id: "jev-process", cwd: f.dir, ...(host === "codex" ? { turn_id: "turn_1" } : {}) };
@@ -882,7 +882,7 @@ for (const host of ["codex", "claude", "pi", "omp"]) for (const changed of [fals
         const x = await extension(t, f, host);
         content = (await x.handlers.get("before_agent_start")({ prompt: "Create the PR" }, x.ctx)).message.content;
     } else {
-        const hooks = JSON.parse(await readFile("hooks/hooks.json", "utf8"));
+        const hooks = JSON.parse(await readFile(host === "codex" ? "hooks/codex.json" : "hooks/hooks.json", "utf8"));
         const output = await hookProcess({ hook_event_name: "UserPromptSubmit", session_id: ownerOptions.session,
             cwd: f.dir, prompt: "Create the PR", ...(host === "codex" ? { turn_id: "fallback-turn" } : {}),
         }, hooks.hooks.UserPromptSubmit[0].hooks[0].command, host, resolve("."), "/bin/sh", env);

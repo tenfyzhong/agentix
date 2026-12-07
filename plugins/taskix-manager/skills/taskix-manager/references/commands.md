@@ -7,6 +7,9 @@ For example, use
 For discussion selection, pass the single JSON string as the third item of
 `args: ["conversation", "classify", targetJson]` and put `turn_id` alongside
 `args`, `cwd`, and `session_id`. Preserve revision and discussion guards exactly.
+Set `TASKIX_CONFIG` in the Codex environment to select a custom service.
+Use `--` before a positional value that starts with a hyphen. For example,
+`["memory", "search", "--", "--json"]` searches for the literal text `--json`.
 
 Provider identity (`TASKIX_DECISION_PROVIDER`) is separate from protocol (`TASKIX_DECISION_PROTOCOL=typesafe|openai_decisions|gemini`). Built-ins default to their matching protocol; third parties supply protocol, endpoint, key and model. See the [decision configuration guide](https://github.com/tenfyzhong/agentix/blob/main/docs/decision-providers.md).
 
@@ -260,7 +263,8 @@ On `status: selected`, use `args` without removing revision guards and supply no
 
 Before the final Task makes an ACTIVE Job ready, call the shared helper with
 `{"kind":"completion","job_id":"JOB_ID","task_id":"TASK_ID","prompt":"verbatim current request","history":[]}`.
-Use the same shell entry point or Pi/OMP/OpenCode `lifecycle classify` operation above.
+Use the structured `lifecycle classify` operation above on hosts with the
+Taskix tool, including Codex. Use the shell entry point on shell-only hosts.
 The decision service returns `pending_review` (`review_policy: required`) or `completed`
 (`review_policy: none`) based on the entire Job. Execute the returned `task done TASK_ID --review-policy required|none
 --expect-job-revision JOB_REV --expect-revision TASK_REV` arguments with the normal

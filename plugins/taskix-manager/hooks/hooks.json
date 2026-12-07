@@ -1,5 +1,5 @@
 {
-  "description": "Task session recovery, context injection, heartbeat and shutdown for Codex and Claude Code.",
+  "description": "Task session recovery, context injection, heartbeat and shutdown for Claude Code.",
   "hooks": {
     "SessionStart": [
       {

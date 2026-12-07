@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { Server, StdioServerTransport, ListToolsRequestSchema, CallToolRequestSchema } from "../antigravity/vendor/sdk.mjs";
-import { buildArgs, registerExtension } from "../runtime.mjs";
+import { registerExtension } from "../runtime.mjs";
+import { buildArgs, optionEnd } from "../taskix-cli.mjs";
 
 const server = new Server({ name: "taskix-manager", version: "1" }, { capabilities: { tools: {} } });
 const instance = randomUUID();
@@ -10,7 +11,7 @@ const inputSchema = {
     properties: {
         args: {
             type: "array", minItems: 1, items: { type: "string" },
-            description: "Taskix arguments as separate strings, for example ['task', 'list', '--job', 'JOB_ID'].",
+            description: "Start with the subcommand, for example ['task', 'list', '--job', 'JOB_ID']. The host reserves --json, --session, --executor, --lease-token, and --actor. Select configuration with TASKIX_CONFIG.",
         },
         cwd: { type: "string", description: "Absolute path of the current project or worktree." },
         session_id: { type: "string", description: "Current Codex session ID from Taskix hook context." },
@@ -38,7 +39,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { requestId, 
             throw new Error("Taskix requires the current Codex session ID and an absolute worktree path");
         if (!Array.isArray(args) || !args.length) throw new Error("Taskix requires an argument array");
         buildArgs(args);
-        if (args.some(arg => arg === "--config" || arg.startsWith("--config=")))
+        if (args.slice(0, optionEnd(args)).some(arg => arg === "--config" || arg.startsWith("--config=")))
             throw new Error("Select the Taskix configuration with TASKIX_CONFIG in the Codex environment");
         if (args[0] === "conversation" && args[1] === "classify" && (typeof turn_id !== "string" || !turn_id.trim()))
             throw new Error("Conversation classification requires the current discussion turn ID");

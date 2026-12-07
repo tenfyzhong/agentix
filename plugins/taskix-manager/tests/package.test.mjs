@@ -151,14 +151,14 @@ test("repository marketplaces resolve the same complete host plugin", async () =
     assert.equal(codex.plugins[0].category, "Productivity");
 });
 
-test("hosts discover shared hooks once and load only their own interruption events", async () => {
+test("host_manifests_load_each_lifecycle_hook_once", async () => {
     for (const host of ["codex", "claude"]) {
         const manifest = await readJson(`.${host}-plugin/plugin.json`);
         assert.equal(manifest.name, "taskix-manager");
         assert.deepEqual(
             manifest.hooks,
-            host === "codex" ? ["./hooks/hooks.json", "./hooks/codex.json"] : "./hooks/claude.json",
-            "load shared hooks once and keep Codex events out of Claude config",
+            host === "codex" ? ["./hooks/codex.json"] : "./hooks/claude.json",
+            "keep each host's hook commands in its own configuration",
         );
         assert.equal(manifest.skills, "./skills/");
     }
@@ -166,11 +166,6 @@ test("hosts discover shared hooks once and load only their own interruption even
     assert.deepEqual(Object.keys(claude.hooks), ["PostToolUseFailure"]);
     assert.equal(claude.hooks.PostToolUseFailure[0].hooks[0].timeout, 3);
     const codex = await readJson("hooks/codex.json");
-    assert.deepEqual(Object.keys(codex.hooks), ["Interrupt"]);
-    assert.equal(codex.hooks.Interrupt.length, 1);
-    assert.equal(codex.hooks.Interrupt[0].hooks.length, 1);
-    assert.equal(codex.hooks.Interrupt[0].hooks[0].timeout, 3);
-    assert.equal(codex.hooks.Interrupt[0].hooks[0].type, "command");
     const config = await readJson("hooks/hooks.json");
     assert.deepEqual(Object.keys(config.hooks).sort(), [
         "PostToolUse",
@@ -181,13 +176,16 @@ test("hosts discover shared hooks once and load only their own interruption even
         "Stop",
         "UserPromptSubmit",
     ]);
-    for (const [event, groups] of Object.entries(config.hooks)) {
-        assert.equal(groups.length, 1, event);
-        assert.equal(groups[0].hooks.length, 1, event);
-        assert.ok([undefined, "", "*"].includes(groups[0].matcher));
-        const hook = groups[0].hooks[0];
-        assert.equal(hook.type, "command");
-        assert.equal(hook.timeout, ["PreCompact", "SessionEnd"].includes(event) ? 3 : 30);
+    assert.deepEqual(Object.keys(codex.hooks).sort(), ["Interrupt", ...Object.keys(config.hooks)].sort());
+    for (const hooks of [config.hooks, codex.hooks]) {
+        for (const [event, groups] of Object.entries(hooks)) {
+            assert.equal(groups.length, 1, event);
+            assert.equal(groups[0].hooks.length, 1, event);
+            assert.ok([undefined, "", "*"].includes(groups[0].matcher));
+            const hook = groups[0].hooks[0];
+            assert.equal(hook.type, "command");
+            assert.equal(hook.timeout, ["Interrupt", "PreCompact", "SessionEnd"].includes(event) ? 3 : 30);
+        }
     }
 });
 

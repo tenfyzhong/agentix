@@ -8,7 +8,7 @@ import { stageTranscript, discussionNotice, selectDiscussion } from "./discussio
 import { visibleMessage, transcriptConversation, recordMessages } from "./conversation.mjs";
 import { routePrompt, withJevMetrics } from "./jev.mjs";
 import { routingReceipt } from "./routing-state.mjs";
-import { runTaskix, HOOK_IPC_TIMEOUT_MS, isTaskixUnavailable } from "./taskix-cli.mjs";
+import { runTaskix, HOOK_IPC_TIMEOUT_MS, isTaskixUnavailable, optionEnd } from "./taskix-cli.mjs";
 import { agentFallback } from "./routing-context.mjs";
 export { buildArgs, runTaskix } from "./taskix-cli.mjs";
 
@@ -496,7 +496,8 @@ export function registerExtension(
             }
             const context = await commandRunner(["context"], options);
             const currentToken = async () => {
-                const [kind, command, identifier] = params.args;
+                const [kind, command, first, literal] = params.args;
+                const identifier = first === "--" ? literal : first;
                 const current = context.result.task_id;
                 if (
                     !(kind === "plan" || (kind === "task" && command !== "claim")) ||
@@ -540,18 +541,14 @@ export function registerExtension(
                 "depend",
                 "undepend",
             ]);
-            if (
-                writes.has(params.args[1]) &&
-                !params.args.some((a) => a.startsWith("--idempotency-key"))
-            )
-                options.idempotencyKey = `${host}:${options.session}:${toolCallId}`;
             let scopedKey;
             if (writes.has(params.args[1])) {
-                const explicit = params.args.findIndex(
+                const explicit = params.args.slice(0, optionEnd(params.args)).findIndex(
                     (arg) =>
                         arg === "--idempotency-key" ||
                         arg.startsWith("--idempotency-key="),
                 );
+                if (explicit === -1) options.idempotencyKey = `${host}:${options.session}:${toolCallId}`;
                 const key =
                     options.idempotencyKey ??
                     (explicit >= 0

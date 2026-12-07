@@ -10,7 +10,6 @@
   "skills": "./skills/",
   "mcpServers": "./codex/mcp.json",
   "hooks": [
-    "./hooks/hooks.json",
     "./hooks/codex.json"
   ],
   "interface": {

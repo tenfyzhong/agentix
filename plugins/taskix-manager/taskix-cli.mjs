@@ -20,15 +20,25 @@ const reserved = new Set([
     "--json",
 ]);
 
+export function optionEnd(args) {
+    for (let index = 0; index < args.length; index++) {
+        if (args[index] === "--") return index;
+        // The CLI's --body option accepts a dash-prefixed value, including "--".
+        if (args[index] === "--body") index++;
+    }
+    return args.length;
+}
+
 export function buildArgs(args, options = {}) {
     if (!Array.isArray(args) || args.some((arg) => typeof arg !== "string")) {
         throw new Error("taskix args must be an array of strings");
     }
-    for (const arg of args) {
+    const end = optionEnd(args);
+    for (const arg of args.slice(0, end)) {
         if (reserved.has(arg.split("=")[0]))
             throw new Error(`Identity option is managed by the host: ${arg}`);
     }
-    const result = ["--json", ...args];
+    const result = ["--json", ...args.slice(0, end)];
     for (const [flag, value] of [
         ["--session", options.session],
         ["--executor", options.executor],
@@ -37,12 +47,12 @@ export function buildArgs(args, options = {}) {
     ]) {
         if (value) result.push(flag, value);
     }
-    return result;
+    return result.concat(args.slice(end));
 }
 
 export async function runTaskix(args, options = {}) {
     const cwd = resolve(options.cwd || process.cwd());
-    const { config, commandArgs } = connectionOptions(buildArgs(args, options), cwd);
+    const { config, commandArgs } = connectionOptions(buildArgs(args, options));
     try {
         const response = await requestTaskix({ op: "command", cwd, args: commandArgs },
             { cwd, config, signal: options.signal, timeout: options.timeout });
@@ -62,12 +72,12 @@ export async function runTaskix(args, options = {}) {
     }
 }
 
-function connectionOptions(args, cwd) {
+function connectionOptions(args) {
     let config = process.env.TASKIX_CONFIG;
     const commandArgs = [];
-    for (let index = 0; index < args.length; index++) {
+    const end = optionEnd(args);
+    for (let index = 0; index < end; index++) {
         const arg = args[index];
-        if (arg === "--") { commandArgs.push(...args.slice(index)); break; }
         if (arg === "--config") {
             config = args[++index];
             if (!config || config.startsWith("--")) throw new Error("--config requires a file path");
@@ -76,5 +86,5 @@ function connectionOptions(args, cwd) {
             if (!config) throw new Error("--config requires a file path");
         } else commandArgs.push(arg);
     }
-    return { config: config || taskEnvironment().TASKIX_CONFIG, commandArgs };
+    return { config: config || taskEnvironment().TASKIX_CONFIG, commandArgs: commandArgs.concat(args.slice(end)) };
 }
