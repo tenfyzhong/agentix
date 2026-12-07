@@ -184,7 +184,7 @@ Both [pi.ts](../plugins/taskix-manager/extensions/pi.ts) and [omp.ts](../plugins
 | OMP agent_end | Release aborted work when `willContinue` is false; successful final responses leave Issues unchanged for explicit user input |
 | session_before_compact | Run pre-compact to submit staged Memory sources |
 | session_shutdown | Stop lease renewal and run session-end to submit staged Memory sources and release leases |
-| taskix tool | Accept an array of argument strings, invoke the actual taskix process, and return JSON results or errors |
+| taskix tool | Accept an array of argument strings, connect to the Taskix service, and return JSON results or errors |
 
 For example, the agent supplies:
 
@@ -194,11 +194,11 @@ For example, the agent supplies:
 }
 ```
 
-The extension supplies the session and executor from the actual host context and queries the current Task's lease. It automatically attaches the token when the full Task ID in the arguments matches the Task ID in context; do not assume short IDs trigger this behavior. Metadata mutations, including Job/Project delete, also receive an idempotency key derived from the host, session, and tool call ID. Retrying a committed delete returns its original result without duplicate events. Sync and lifecycle heartbeats are not metadata mutation calls with this automatic retry key.
+The extension supplies the session and executor from the host context. For Task writes it resolves the requested Task, including an unambiguous prefix, and attaches a lease held by the current session. The lease lookup uses the same service as the write. Metadata mutations, including Job/Project delete, also receive an idempotency key derived from the host, session, and tool call ID. Retrying a committed delete returns its original result without duplicate events. Sync and lifecycle heartbeats run without this automatic retry key.
 
-The tool invokes a subprocess with an argument array, without interpolating agent-provided content into a shell command. The argument array cannot override managed identity parameters. Ordinary Codex/Claude shell calls do not receive this automatic argument injection; the agent must provide the session and token explicitly.
+The tool sends the argument array over local IPC. It reserves identity options for the host and preserves option-like Plan bodies and positional values after `--`. A policy probe such as `project check` goes directly to the service without reading project context or creating a Project. Shell-only hosts supply their own session and lease token when invoking the CLI.
 
-To retry committed writes whose responses were lost, the extension caches the originally injected tokens for its 512 most recent write requests in the current instance. This cache does not persist across host restarts. New requests must not arbitrarily reuse old idempotency keys.
+For Task writes, the extension scopes cached lease reads by service configuration, session, and idempotency key. Concurrent retries share the original lease lookup, and a retry after a lost response reuses the original token. The cache holds up to 512 writes per extension instance. Use a new idempotency key for a new operation.
 
 Pi/OMP reports periodic heartbeat failures and retries on later ticks. Interruption stops renewal before cleanup, and queued old timer callbacks cannot restart it. Cleanup errors propagate and keep renewal paused; repeated cleanup events can retry. Old-session shutdown and interruption callbacks cannot release the new session’s Tasks. Repeated session_start for the same session does not revoke an active executing lease. Lease expiry remains the fallback if the process exits, pauses for too long, or cannot schedule its timers.
 

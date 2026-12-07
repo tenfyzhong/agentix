@@ -5,11 +5,11 @@ import { realpath } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { classifyLifecycle, withDecisionMetrics } from "./jev.mjs";
 
-export function lifecycleNotice({ structuredTool = false } = {}) {
+export function lifecycleNotice({ structuredTool = false, explicitIdentity = structuredTool } = {}) {
     const input = '{"kind":"recovery|outcome|review_policy|completion","job_id":"JOB_ID","task_id":"TASK_ID","prompt":"current verbatim user request","history":[{"role":"assistant","text":"visible execution evidence"}]}';
     const call = structuredTool
-        ? `call the Taskix tool with args ["lifecycle","classify",JSON.stringify(input)], where input is ${input}. Supply the current session_id and cwd.`
-        : `node ${JSON.stringify(fileURLToPath(import.meta.url))} SESSION_ID with JSON ${input} on stdin. Pi/OMP may use taskix args ["lifecycle","classify",JSON.stringify(input)].`;
+        ? `call the Taskix tool with args ["lifecycle","classify",JSON.stringify(input)], where input is ${input}.${explicitIdentity ? " Supply the current session_id and cwd." : ""}`
+        : `node ${JSON.stringify(fileURLToPath(import.meta.url))} SESSION_ID with JSON ${input} on stdin.`;
     return `Before the final Task completes an ACTIVE Job, classify kind=completion to decide pending_review versus completed from the whole Job. Execute its guarded atomic completion command after acceptance verification. Before Task recovery or outcome transitions, use the read-only decision helper: ${call} Reuse routed review_policy; reassess if scope changes. On status=agent use the existing main-Agent workflow. ready still requires actual acceptance verification; it is never Job approval.`;
 }
 

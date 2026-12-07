@@ -44,20 +44,29 @@ function rpc(t, binary, args, options) {
         child.kill();
         await exited;
     });
-    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    const pending = new Map();
+    const lines = createInterface({ input: child.stdout });
+    lines.on("line", line => {
+        const reply = JSON.parse(line);
+        const waiter = pending.get(reply.id);
+        if (waiter) {
+            pending.delete(reply.id);
+            waiter.resolve(reply);
+        }
+    });
+    lines.on("close", () => {
+        for (const waiter of pending.values()) waiter.reject(new Error("RPC server disconnected"));
+        pending.clear();
+    });
     let id = 0;
     const send = message => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
     const request = async (method, params = {}) => {
         const expected = ++id;
+        const response = new Promise((resolve, reject) => pending.set(expected, { resolve, reject }));
         send({ id: expected, method, params });
-        for (;;) {
-            const { value, done } = await lines.next();
-            assert.ok(!done, "RPC server disconnected");
-            const reply = JSON.parse(value);
-            if (reply.id !== expected) continue;
-            assert.equal(reply.error, undefined, JSON.stringify(reply.error));
-            return reply.result;
-        }
+        const reply = await response;
+        assert.equal(reply.error, undefined, JSON.stringify(reply.error));
+        return reply.result;
     };
     return { send, request };
 }
@@ -100,6 +109,20 @@ test("codex_mcp_preserves_literals_after_the_option_terminator", {
     assert.match(plan.content[0].text, /TASKIX_CONFIG/);
 });
 
+test("codex_mcp_project_check_does_not_read_context", {
+    skip: process.platform === "win32",
+}, async t => {
+    const commands = [];
+    const { root: cwd, config } = await taskService(t, ({ args }) => {
+        commands.push(args.slice(1, 3));
+        return { schema_version: 1, ok: true, result: { tracking: { enabled: true } } };
+    });
+    const call = await connect(t, { ...process.env, HOME: cwd, TASKIX_CONFIG: config });
+    const result = await call({ cwd, session_id: "preflight", args: ["project", "check"] });
+    assert.equal(result.structuredContent.result.tracking.enabled, true);
+    assert.deepEqual(commands, [["project", "check"]]);
+});
+
 test("Codex MCP discovers Taskix, writes with the owned lease and reconnects after restart", {
     skip: !process.env.AGENTIX_TEST_TASKIX, timeout: 15000,
 }, async t => {
@@ -125,6 +148,8 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
         assert.ok(!response.isError, response.content[0].text);
         return JSON.parse(response.content[0].text).result;
     };
+    assert.equal((await run(["project", "check"])).tracking.enabled, true);
+    assert.deepEqual(await run(["project", "list"]), []);
     const project = await run(["project", "register", "--root", cwd, "--name", "Codex MCP"]);
     const target = { title: "MCP job", goal: "Verify Taskix transport", prompt: "Deliver an MCP test" };
     const messages = join(cwd, "messages.json");
@@ -143,8 +168,11 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
     const claimed = await run(["task", "claim", task.id]);
     const rejected = await callArgs(["plan", "create", task.id, "--body", "Wrong session"], { session_id: "another-session" });
     assert.equal(rejected.isError, true);
-    await run(["plan", "create", task.id, "--body", "--", "--expect-revision", String(claimed.revision)]);
-    await run(["task", "start", "--", task.id]);
+    await run(["plan", "create", "--body", "--config", "--expect-revision", String(claimed.revision), task.id]);
+    await run(["plan", "revise", task.id, "--body", "--"]);
+    await run(["plan", "revise", "--body", "--json", task.id]);
+    const prepared = await run(["task", "show", task.id]);
+    await run(["--project", project.id, "task", "--expect-revision", String(prepared.revision), "start", "--", task.id]);
     const context = await run(["context"]);
     assert.equal(context.task.phase, "EXECUTING");
     assert.equal(context.task.last_session, session);
@@ -157,7 +185,10 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
     assert.equal(disconnected.isError, true);
     assert.match(disconnected.content[0].text, /service unavailable/i);
     stop = await startTaskix(binary, config, cwd, env);
-    await run(["task", "done", task.id]);
+    const finishArgs = ["task", "done", "--idempotency-key", "same-finish", task.id];
+    const [finished, replayed] = await Promise.all([run(finishArgs), run(finishArgs)]);
+    assert.equal(finished.status, "DONE");
+    assert.deepEqual(replayed, finished);
     assert.equal((await run(["job", "show", job.id])).status, "COMPLETED");
 });
 

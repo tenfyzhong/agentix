@@ -42,7 +42,10 @@ export async function taskService(t, handle) {
 export function fakeAntigravityTaskix(t, log) {
     return taskService(t, async ({ args }) => {
         await appendFile(log, JSON.stringify(args) + "\n");
-        const result = args.includes("context") ? { task_id: "task_fixture", lease: { token: "lease_fixture" } } : { args };
+        const lease = { token: "lease_fixture", session_ref: args[args.indexOf("--session") + 1] };
+        const result = args[1] === "task" && args[2] === "show"
+            ? { id: "task_fixture", lease }
+            : args[1] === "context" ? { task_id: "task_fixture", lease } : { args };
         return { schema_version: 1, ok: true, result };
     });
 }

@@ -4,13 +4,22 @@ import { memoryContext } from "./memory.mjs";
 import { withDeadline } from "./jev-io.mjs";
 import { assessLifecycle, lifecycleNotice } from "./lifecycle.mjs";
 import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
 import { stageTranscript, discussionNotice, selectDiscussion } from "./discussion.mjs";
 import { visibleMessage, transcriptConversation, recordMessages } from "./conversation.mjs";
 import { routePrompt, withJevMetrics } from "./jev.mjs";
 import { routingReceipt } from "./routing-state.mjs";
-import { runTaskix, HOOK_IPC_TIMEOUT_MS, isTaskixUnavailable, optionEnd } from "./taskix-cli.mjs";
+import { runTaskix, HOOK_IPC_TIMEOUT_MS, isTaskixUnavailable, parseTaskixArgs, validateManagedOptions, selectedTaskixConfig } from "./taskix-cli.mjs";
 import { agentFallback } from "./routing-context.mjs";
 export { buildArgs, runTaskix } from "./taskix-cli.mjs";
+
+const writeActions = new Set([
+    "attach", "add", "create", "update", "register", "mv", "merge", "revise",
+    "claim", "claim-next", "set-status", "start", "done", "cancel", "retry",
+    "reopen", "block", "wait", "fail", "release", "archive", "unarchive",
+    "submit", "approve", "complete", "reject", "followup", "delete", "depend",
+    "undepend",
+]);
 
 function skillContext(context, env = taskEnvironment()) {
     return {
@@ -472,7 +481,7 @@ export function registerExtension(
         return {
             message: {
                 customType: "taskix-context",
-                content: `${state?.turn ? discussionNotice(state.turn) + "\n" : ""}${[content, await memory].filter(Boolean).join("\n")}`,
+                content: `${state?.turn ? discussionNotice(state.turn, { structuredTool: true, explicitIdentity: false }) + "\n" : ""}${[content, await memory].filter(Boolean).join("\n")}`,
                 display: false,
             },
         };
@@ -485,89 +494,58 @@ export function registerExtension(
         parameters,
         async execute(toolCallId, params, signal, _onUpdate, ctx) {
             const options = { ...optionsFor(ctx), signal };
-            if (params.args[0] === "lifecycle" && params.args[1] === "classify") {
-                const result = await assessLifecycle(JSON.parse(params.args[2]), options, commandRunner, routing);
+            const { args } = params;
+            const parsed = parseTaskixArgs(args);
+            validateManagedOptions(args, parsed);
+            const config = parsed.options.findLast(option => option.name === "--config");
+            if (config) {
+                if (!config.value) throw new Error("--config requires a file path");
+                options.config = config.value;
+            }
+            const [kind, command, identifier] = parsed.positional;
+            if (command === "classify" && (kind === "lifecycle" || kind === "conversation")) {
+                if (args.length !== 3 || args[0] !== kind || args[1] !== command)
+                    throw new Error(`${kind} classify requires exactly one JSON argument`);
+                const input = JSON.parse(identifier);
+                const result = kind === "lifecycle"
+                    ? await assessLifecycle(input, options, commandRunner, routing)
+                    : await selectDiscussion({ target: input, current_turn: stateFor(ctx)?.turn ?? ctx.turnId },
+                        options, commandRunner, routing);
                 return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
             }
-            if (params.args[0] === "conversation" && params.args[1] === "classify") {
-                const target = JSON.parse(params.args[2]);
-                const result = await selectDiscussion({target,current_turn:stateFor(ctx)?.turn ?? ctx.turnId},options,commandRunner,routing);
-                return {content:[{type:"text",text:JSON.stringify(result)}],details:result};
+            let key;
+            if (writeActions.has(command)) {
+                const explicit = parsed.options.find(option => option.name === "--idempotency-key");
+                if (!explicit) options.idempotencyKey = `${host}:${options.session}:${toolCallId}`;
+                key = options.idempotencyKey ?? explicit?.value;
             }
-            const context = await commandRunner(["context"], options);
-            const currentToken = async () => {
-                const [kind, command, first, literal] = params.args;
-                const identifier = first === "--" ? literal : first;
-                const current = context.result.task_id;
-                if (
-                    !(kind === "plan" || (kind === "task" && command !== "claim")) ||
-                    !identifier ||
-                    !current ||
-                    !current.startsWith(identifier)
-                )
-                    return undefined;
-                if (identifier !== current) {
-                    const resolved = await commandRunner(["task", "show", identifier], options);
-                    if (resolved.result.id !== current) return undefined;
+            const planWrite = kind === "plan" && ["create", "revise"].includes(command);
+            const taskWrite = kind === "task" && command !== "claim" && (writeActions.has(command) || command === "heartbeat");
+            if (identifier && (planWrite || taskWrite)) {
+                const currentToken = async () => {
+                    const task = await commandRunner(["task", "show", "--", identifier], options);
+                    const lease = task.result.lease;
+                    return lease && lease.session_ref === options.session ? lease.token : undefined;
+                };
+                const selected = selectedTaskixConfig(options.config);
+                const service = selected && (selected.startsWith("~/") ? selected : resolve(options.cwd || process.cwd(), selected));
+                const scopedKey = key && JSON.stringify([service, options.session, key]);
+                let pending = scopedKey && requestTokens.get(scopedKey);
+                if (!pending) {
+                    pending = currentToken();
+                    if (scopedKey) {
+                        requestTokens.set(scopedKey, pending);
+                        if (requestTokens.size > 512) requestTokens.delete(requestTokens.keys().next().value);
+                    }
                 }
-                return context.result.lease?.token;
-            };
-            const writes = new Set([
-                "attach",
-                "add",
-                "create",
-                "update",
-                "register",
-                "revise",
-                "claim",
-                "claim-next",
-                "set-status",
-                "start",
-                "done",
-                "cancel",
-                "retry",
-                "reopen",
-                "block",
-                "wait",
-                "fail",
-                "release",
-                "archive",
-                "unarchive",
-                "submit",
-                "approve",
-                "reject",
-                "followup",
-                "delete",
-                "depend",
-                "undepend",
-            ]);
-            let scopedKey;
-            if (writes.has(params.args[1])) {
-                const explicit = params.args.slice(0, optionEnd(params.args)).findIndex(
-                    (arg) =>
-                        arg === "--idempotency-key" ||
-                        arg.startsWith("--idempotency-key="),
-                );
-                if (explicit === -1) options.idempotencyKey = `${host}:${options.session}:${toolCallId}`;
-                const key =
-                    options.idempotencyKey ??
-                    (explicit >= 0
-                        ? params.args[explicit].split("=").slice(1).join("=") ||
-                          params.args[explicit + 1]
-                        : undefined);
-                if (key) scopedKey = JSON.stringify([options.session, key]);
-            }
-            if (scopedKey && requestTokens.has(scopedKey)) {
-                options.token = requestTokens.get(scopedKey);
-            } else {
-                options.token = await currentToken();
-                if (scopedKey) {
-                    requestTokens.set(scopedKey, options.token);
-                    if (requestTokens.size > 512)
-                        requestTokens.delete(requestTokens.keys().next().value);
+                try {
+                    options.token = await pending;
+                } catch (error) {
+                    if (scopedKey && requestTokens.get(scopedKey) === pending) requestTokens.delete(scopedKey);
+                    throw error;
                 }
             }
-            const result = await commandRunner(params.args, options);
+            const result = await commandRunner(args, options);
             return {
                 content: [{ type: "text", text: JSON.stringify(result) }],
                 details: result,

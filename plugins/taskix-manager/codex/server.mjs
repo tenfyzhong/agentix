@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { Server, StdioServerTransport, ListToolsRequestSchema, CallToolRequestSchema } from "../antigravity/vendor/sdk.mjs";
 import { registerExtension } from "../runtime.mjs";
-import { buildArgs, optionEnd } from "../taskix-cli.mjs";
+import { parseTaskixArgs, validateManagedOptions } from "../taskix-cli.mjs";
 
 const server = new Server({ name: "taskix-manager", version: "1" }, { capabilities: { tools: {} } });
 const instance = randomUUID();
@@ -38,8 +38,9 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { requestId, 
         if (typeof cwd !== "string" || !isAbsolute(cwd) || typeof session_id !== "string" || !session_id.trim())
             throw new Error("Taskix requires the current Codex session ID and an absolute worktree path");
         if (!Array.isArray(args) || !args.length) throw new Error("Taskix requires an argument array");
-        buildArgs(args);
-        if (args.slice(0, optionEnd(args)).some(arg => arg === "--config" || arg.startsWith("--config=")))
+        const parsed = parseTaskixArgs(args);
+        validateManagedOptions(args, parsed);
+        if (parsed.options.some(option => option.name === "--config"))
             throw new Error("Select the Taskix configuration with TASKIX_CONFIG in the Codex environment");
         if (args[0] === "conversation" && args[1] === "classify" && (typeof turn_id !== "string" || !turn_id.trim()))
             throw new Error("Conversation classification requires the current discussion turn ID");

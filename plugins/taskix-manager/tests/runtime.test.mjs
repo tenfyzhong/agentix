@@ -50,6 +50,95 @@ test("task tool passes arguments without shell interpolation and fences identity
     );
 });
 
+test("plan_body_can_contain_a_literal_managed_option", () => {
+    const args = ["plan", "create", "task_one", "--body", "--json"];
+    assert.deepEqual(buildArgs(args), ["--json", ...args]);
+    assert.throws(() => buildArgs([...args, "--session", "other"]), /managed by the host/);
+});
+
+test("task_tool_resolves_lease_and_retry_key_independent_of_option_order", async () => {
+    const calls = [];
+    let tool;
+    registerExtension({ on() {}, registerTool(value) { tool = value; } }, "codex",
+        async (args, options) => {
+            calls.push({ args, options });
+            return { result: { id: "task_one", lease: { token: "owned", session_ref: options.session } } };
+        });
+    const ctx = { cwd: "/work", sessionManager: { getSessionId: () => "session" } };
+    const args = ["--project", "prj_example", "plan", "revise", "--body", "--idempotency-key", "task_one"];
+    await tool.execute("plan-write", { args }, undefined, undefined, ctx);
+    assert.deepEqual(calls.at(-1).args, args);
+    assert.equal(calls.at(-1).options.token, "owned");
+    assert.equal(calls.at(-1).options.idempotencyKey, "codex:session:plan-write");
+});
+
+test("concurrent_task_retries_share_the_original_targeted_lease_read", async () => {
+    let reads = 0;
+    const tokens = [];
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    let tool;
+    registerExtension({ on() {}, registerTool(value) { tool = value; } }, "pi",
+        async (args, options) => {
+            if (args[0] === "context" || args[1] === "show") {
+                const token = `lease-${++reads}`;
+                await gate;
+                return { result: { id: "task_one", task_id: "task_one", lease: { token, session_ref: options.session } } };
+            }
+            tokens.push(options.token);
+            return { result: {} };
+        });
+    const ctx = { cwd: "/work", sessionManager: { getSessionId: () => "session" } };
+    const args = ["task", "done", "task_one", "--idempotency-key", "same-write"];
+    const attempts = ["first", "second"].map(id => tool.execute(id, { args }, undefined, undefined, ctx));
+    release();
+    await Promise.all(attempts);
+    assert.equal(reads, 1);
+    assert.deepEqual(tokens, ["lease-1", "lease-1"]);
+});
+
+test("native_tool_scopes_the_lease_and_retry_to_the_selected_configuration", async () => {
+    let tool;
+    const calls = [];
+    registerExtension({ on() {}, registerTool(value) { tool = value; } }, "pi",
+        async (args, options) => {
+            calls.push({ args, options });
+            return { result: { id: "task_one", task_id: "task_one",
+                lease: { token: `${options.cwd}:${options.config}`, session_ref: options.session } } };
+        });
+    for (const [cwd, config] of [
+        ["/work", "/a/config.toml"], ["/work", "/b/config.toml"],
+        ["/work-a", "taskix.toml"], ["/work-b", "taskix.toml"],
+    ]) {
+        const ctx = { cwd, sessionManager: { getSessionId: () => "session" } };
+        const args = ["--config", config, "task", "done", "task_one", "--idempotency-key", "key"];
+        await tool.execute(config, { args }, undefined, undefined, ctx);
+        assert.equal(calls.at(-2).options.config, config);
+        assert.equal(calls.at(-1).options.token, `${cwd}:${config}`);
+    }
+});
+
+for (const host of ["pi", "omp", "opencode"]) {
+    test(`${host}_discussion_notice_uses_the_native_tool`, async () => {
+        const hooks = new Map();
+        let tool;
+        const timers = { setInterval: () => 0, clearInterval() {} };
+        const ctx = { cwd: "/work", sessionManager: { getSessionId: () => host } };
+        registerExtension({ on: (name, handler) => hooks.set(name, handler), registerTool(value) { tool = value; } },
+            host, async ([command]) => ({ result: command === "conversation"
+                ? { complete: true, revision: 1, turns: [{ turn_id: "turn-1" }] }
+                : { project_id: "prj_example" } }), timers, undefined, { env: {}, turnRegistry: new Map() });
+        await hooks.get("session_start")({}, ctx);
+        const input = { title: "Task", goal: "Verify", prompt: "Continue" };
+        const notice = await hooks.get("before_agent_start")({ prompt: input.prompt, turnId: "turn-1" }, ctx);
+        assert.match(notice.message.content, /"conversation","classify"/);
+        assert.doesNotMatch(notice.message.content, /discussion\.mjs|session_id/);
+        const result = await tool.execute("classify", { args: ["conversation", "classify", JSON.stringify(input)] },
+            undefined, undefined, ctx);
+        assert.equal(result.details.status, "selected");
+    });
+}
+
 test("skill language is injected by hooks and extensions independently of taskix", async (t) => {
     const original = process.env.TASKIX_LANG;
     const legacy = process.env.TASKIX_LANGUAGE;
@@ -128,6 +217,8 @@ test("Pi and OMP tool reuses current lease, injects context and cancels heartbea
     };
     const runner = async (args, options) => {
         calls.push({ args, options });
+        if (args[0] === "task" && args[1] === "show")
+            return { result: { id: "task_one", lease: { token: "lease_one", session_ref: options.session } } };
         if (args[0] === "context")
             return {
                 schema_version: 1,
@@ -204,7 +295,7 @@ test("tool failures propagate instead of appearing as successful completions", a
     );
 });
 
-test("a conflicting explicit lease is not replaced with another task's lease", async () => {
+test("task_tool_does_not_attach_another_sessions_lease", async () => {
     let tool;
     const calls = [];
     const host = {
@@ -218,7 +309,7 @@ test("a conflicting explicit lease is not replaced with another task's lease", a
         return {
             schema_version: 1,
             ok: true,
-            result: { task_id: "task_other", lease: { token: "other_token" } },
+            result: { id: "task_target", lease: { token: "other_token", session_ref: "another-session" } },
         };
     });
     await tool.execute(
@@ -295,7 +386,7 @@ test("heartbeat callbacks serialize renewals, report failure and follow session 
     assert.equal(timers.size, 0);
 });
 
-test("transport failure retries retain the original lease even if current context is gone", async () => {
+test("transport failure retries retain the original lease after a committed write releases it", async () => {
     let tool,
         committed = false;
     const tokens = [];
@@ -308,11 +399,11 @@ test("transport failure retries retain the original lease even if current contex
         },
         "omp",
         async (args, options) => {
-            if (args[0] === "context")
+            if (args[0] === "task" && args[1] === "show")
                 return {
                     result: committed
                         ? {}
-                        : { task_id: "task_one", lease: { token: "original" } },
+                        : { id: "task_one", lease: { token: "original", session_ref: options.session } },
                 };
             tokens.push(options.token);
             if (!committed) {
@@ -359,11 +450,11 @@ test("retry tokens are scoped by the exact session and idempotency key", async (
         },
         "pi",
         async (args, options) => {
-            if (args[0] === "context")
+            if (args[0] === "task" && args[1] === "show")
                 return {
                     result: {
-                        task_id: "task_one",
-                        lease: { token: `token:${session}` },
+                        id: "task_one",
+                        lease: { token: `token:${session}`, session_ref: session },
                     },
                 };
             tokens.push(options.token);
@@ -408,10 +499,11 @@ for (const host of ["pi", "omp"]) {
         const calls = [];
         const runner = async (args, options) => {
             calls.push({ args, options: { ...options } });
-            if (args[0] === "context") return { ok: true, result: { task_id: "task_owned", lease: { token: "lease_owned" } } };
             if (args[1] === "show") {
                 if (ambiguous) throw new Error("ambiguous identifier");
-                return { ok: true, result: { id: "task_owned" } };
+                const owned = args.at(-1) === "task_own";
+                const lease = owned ? { token: "lease_owned", session_ref: "owner" } : null;
+                return { ok: true, result: { id: owned ? "task_owned" : "task_other", lease } };
             }
             return { ok: true, result: {} };
         };
@@ -428,7 +520,7 @@ for (const host of ["pi", "omp"]) {
             await assert.rejects(tool.execute(`${id}-new`, { args }, undefined, undefined, ctx), /ambiguous/);
             ambiguous = false;
         }
-        assert.ok(calls.some(call => JSON.stringify(call.args) === JSON.stringify(["task", "show", "task_own"])));
+        assert.ok(calls.some(call => JSON.stringify(call.args) === JSON.stringify(["task", "show", "--", "task_own"])));
         await tool.execute("other", { args: ["task", "start", "task_other"] }, undefined, undefined, ctx);
         assert.equal(calls.at(-1).options.token, undefined);
     });
