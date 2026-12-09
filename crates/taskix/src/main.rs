@@ -1505,7 +1505,9 @@ async fn plan(cli: &Cli, service: &Service, action: &PlanCommand) -> Result<Valu
     };
     let body = match (&args.body, &args.file) {
         (Some(body), _) => body.clone(),
-        (_, Some(path)) => tokio::fs::read_to_string(cli.resolve_path(path)?).await?,
+        (_, Some(path)) => tokio::fs::read_to_string(cli.resolve_path(path)?)
+            .await
+            .context("Could not read the Plan from --file. Supply an existing file or pass the Plan text with --body")?,
         _ => bail!("Plan body is required"),
     };
     mutate(

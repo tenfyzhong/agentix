@@ -271,10 +271,10 @@ fn register_project(state: &mut Snapshot, request: &Value, now: i64) -> Result<V
     {
         if let Some(remote) = request["remote"].as_str().filter(|v| !v.trim().is_empty()) {
             ensure!(
-                project.remote.as_deref().is_none_or(|old| old == remote),
+                crate::project::compatible_checkout_remote(project.remote.as_deref(), remote),
                 "conflict: registered root belongs to a different Git remote"
             );
-            if project.remote.is_none() {
+            if project.remote.as_deref() != Some(remote) {
                 project.remote = Some(remote.to_owned());
                 project.revision += 1;
             }

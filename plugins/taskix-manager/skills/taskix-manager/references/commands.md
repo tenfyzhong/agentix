@@ -8,6 +8,8 @@ For discussion selection, pass the single JSON string as the third item of
 `args: ["conversation", "classify", targetJson]` and put `turn_id` alongside
 `args`, `cwd`, and `session_id`. Preserve revision and discussion guards exactly.
 Set `TASKIX_CONFIG` in the Codex environment to select a custom service.
+Pass Plan text directly as the value of `--body`, including its line breaks.
+Use `--file` for an existing Plan file. Wait for successful publication before starting the Task.
 Use `--` before a positional value that starts with a hyphen. For example,
 `["memory", "search", "--", "--json"]` searches for the literal text `--json`.
 
@@ -74,7 +76,7 @@ taskix task depend task_SECOND task_FIRST --json
 taskix sync --json
 taskix task list --job job_ID --ready --json
 taskix task claim task_ID --executor agent:HOST:MEMBER --session HOST_SESSION --json
-taskix plan create task_ID --file /absolute/path/to/plan.md --session HOST_SESSION --lease-token lease_TOKEN --json
+taskix plan create task_ID --body 'Implement the change and verify the result.' --session HOST_SESSION --lease-token lease_TOKEN --json
 taskix task start task_ID --session HOST_SESSION --lease-token lease_TOKEN --json
 taskix task heartbeat task_ID --session HOST_SESSION --lease-token lease_TOKEN --json
 taskix task done task_ID --session HOST_SESSION --lease-token lease_TOKEN --json
@@ -114,7 +116,7 @@ Job and Task note filenames receive an automatic `YYMMDD-seq-` prefix (UTC creat
 
 Use `job update --name` and `task update --name` to improve display names, including after completion. Every Task has one note in `Tasks/`, including Tasks without a published Plan. Plan revisions update its body in place, with status, revision, and local lifecycle timestamps in frontmatter. The agent freely chooses the body’s structure and content. Use `project archive PROJECT_ID` after closing all Jobs; `project list --archived` and `project unarchive PROJECT_ID` browse and restore projects. the top-level `language` setting in `config.toml` or `TASKIX_LANG` in the environment configures the skill’s language for task decomposition and authored text. Hooks and extensions expose the service setting as `task_language`.
 
-Git repositories with an unchanged origin are recognized automatically after moving or renaming the workspace; lookup updates the registered root. For non-Git directories or an intentionally changed origin, run `project mv PROJECT_ID
+Git repositories with an unchanged origin are recognized automatically after moving or renaming the workspace; lookup updates the registered root. At the same root, switching between standard HTTPS and Git SSH URLs for the same host and repository path refreshes the existing Project. For a moved non-Git directory or a different repository identity, run `project mv PROJECT_ID
 --root /new/workspace` before starting work there. The ID, its unambiguous prefix,
 or the existing Project name selects the original Project. `--root` defaults to
 the current directory; Git worktrees resolve to their common repository root.

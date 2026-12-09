@@ -99,7 +99,7 @@ test("codex_mcp_preserves_literals_after_the_option_terminator", {
         assert.deepEqual(args.slice(separator), ["--", literal]);
         assert.ok(args.slice(0, separator).includes("codex-literal-test"));
     }
-    for (const flag of ["--json", "--session=example", "--config=example", "--actor=example"]) {
+    for (const flag of ["--json=true", "--session=example", "--config=example", "--actor=example"]) {
         const response = await run(["project", "check", flag]);
         assert.equal(response.isError, true, flag);
         assert.match(response.content[0].text, /managed by the host|TASKIX_CONFIG/);
@@ -107,6 +107,28 @@ test("codex_mcp_preserves_literals_after_the_option_terminator", {
     const plan = await run(["plan", "create", "task_example", "--body", "--", "--config=example"]);
     assert.equal(plan.isError, true);
     assert.match(plan.content[0].text, /TASKIX_CONFIG/);
+});
+
+test("codex_mcp_accepts_redundant_output_and_matching_session_on_preflight", {
+    skip: process.platform === "win32",
+}, async t => {
+    const session = "codex-preflight";
+    const { root: cwd, config } = await taskService(t, ({ args }) => ({
+        schema_version: 1, ok: true, result: args,
+    }));
+    const call = await connect(t, { ...process.env, HOME: cwd, TASKIX_CONFIG: config });
+    for (const args of [
+        ["project", "check", "--json"],
+        ["context", "--session", session, "--json"],
+        ["context", "--session=" + session],
+    ]) {
+        const response = await call({ cwd, session_id: session, args });
+        assert.ok(!response.isError, response.content[0].text);
+        const received = response.structuredContent.result;
+        assert.equal(received.filter(arg => arg === "--json").length, 1);
+        assert.deepEqual(received.filter(arg => arg.startsWith("--session")), ["--session"]);
+        assert.equal(received[received.indexOf("--session") + 1], session);
+    }
 });
 
 test("codex_mcp_project_check_does_not_read_context", {
@@ -128,15 +150,17 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
 }, async t => {
     const binary = process.env.AGENTIX_TEST_TASKIX;
     const cwd = await mkdtemp(join(tmpdir(), "codex-taskix "));
-    t.after(() => rm(cwd, { recursive: true, force: true }));
+    let stop;
+    t.after(async () => {
+        if (stop) await stop();
+        await rm(cwd, { recursive: true, force: true });
+    });
     const config = join(cwd, ".config", "taskix", "config.toml");
     const vault = join(cwd, "vault");
     await mkdir(join(vault, ".obsidian"), { recursive: true });
     const env = { ...process.env, HOME: cwd, USERPROFILE: cwd, TASKIX_DECISION_ENABLED: "false", TASKIX_MEMORY_ENABLED: "false" };
     delete env.TASKIX_CONFIG;
     execFileSync(binary, ["--config", config, "init", "--root", vault, "--database", join(cwd, "tasks.sqlite3")], { cwd, env });
-    let stop;
-    t.after(async () => { if (stop) await stop(); });
     const call = await connect(t, env);
     const session = "codex-test-session";
     const callArgs = (args, scope = {}) => call({ cwd, session_id: session, args, ...scope });
@@ -168,6 +192,10 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
     const claimed = await run(["task", "claim", task.id]);
     const rejected = await callArgs(["plan", "create", task.id, "--body", "Wrong session"], { session_id: "another-session" });
     assert.equal(rejected.isError, true);
+    const missing = await callArgs(["plan", "create", task.id, "--file", "/bin/sh: syntax error"]);
+    assert.equal(missing.isError, true);
+    assert.match(missing.content[0].text, /--file.*--body/);
+    assert.equal((await run(["task", "show", task.id])).current_plan, null);
     await run(["plan", "create", "--body", "--config", "--expect-revision", String(claimed.revision), task.id]);
     await run(["plan", "revise", task.id, "--body", "--"]);
     await run(["plan", "revise", "--body", "--json", task.id]);

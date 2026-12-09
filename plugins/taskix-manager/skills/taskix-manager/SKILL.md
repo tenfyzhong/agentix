@@ -19,6 +19,10 @@ supplies the session, executor, and current lease. Leave `--json`, `--session`,
 `--executor`, `--lease-token`, and `--actor` out of `args`, including their values.
 If the tool or service is unavailable, report the failure to the user.
 
+Publish a drafted Plan directly with `["plan", "create", "TASK_ID", "--body", planText]`.
+Use `--file` only for an existing readable file. After a failed Plan write,
+correct the input and publish successfully before calling `task start`.
+
 On other hosts, use their native `taskix` tool when available. Use the CLI
 examples on shell-only hosts. Read the [command reference](references/commands.md)
 when creating work or changing state.
