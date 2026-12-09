@@ -43,12 +43,17 @@ jobs:
   backup:
     needs: classify
     if: needs.classify.outputs.run-tests == 'true'
-    name: Backup script (${{ matrix.os }})
+    name: Backup script (${{ matrix.check }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+        include:
+          - check: ubuntu-latest
+            runner: ubuntu-latest
+          # Keep the required check name stable when changing the runner image.
+          - check: macos-latest
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
