@@ -101,7 +101,7 @@ export const rpcToolSchema = {
     type: "object",
     properties: {
         method: { type: "string", description: "Taskix method, e.g. project.check, context, task.list, plan.create or task.start." },
-        params: { type: "object", additionalProperties: true, description: "Named JSON parameters. For plan.create use {task, body}; for task.start use {id}. Read the Taskix command reference for other methods." },
+        params: { type: "object", additionalProperties: true, description: "Named JSON parameters. Check task.show {id} for current_plan. Use plan.create {task, body} for the first Plan, plan.show {task} to read an existing Plan, and plan.revise {task, body} to change it. For task.start use {id}. See the Taskix command reference." },
     },
     required: ["method", "params"],
     additionalProperties: false,

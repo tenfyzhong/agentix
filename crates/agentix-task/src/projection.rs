@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
 use crate::{
@@ -458,14 +458,17 @@ impl Service {
         let state = self.store.request_snapshot(&request).await?;
         let task = &state.tasks[state.task_index(required(&request, "task")?)?];
         let command = required(&request, "command")?;
-        ensure!(
-            if command == "plan.create" {
-                task.current_plan.is_none()
-            } else {
-                task.current_plan.is_some()
-            },
-            "conflict: use plan create for first Plan, revise for later versions"
-        );
+        match (command, task.current_plan.is_some()) {
+            ("plan.create", true) => {
+                bail!(
+                    "conflict: Task already has a Plan. Use plan.show to review it or plan.revise to change it"
+                );
+            }
+            ("plan.revise", false) => {
+                bail!("conflict: Task has no Plan. Use plan.create to publish the first version");
+            }
+            _ => {}
+        }
         let body = required(&request, "body")?;
         ensure!(
             !split_properties(body)?.1.trim().is_empty(),

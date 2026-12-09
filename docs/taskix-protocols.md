@@ -119,7 +119,7 @@ Keep `session`, `executor`, `lease_token`, `actor` and configuration selection o
 | JSON-RPC `-32600` | Invalid version, method envelope or ID | Send one identified JSON-RPC 2.0 request. |
 | JSON-RPC `-32601` | Unknown method, group name, hidden operation or CLI-only command | Use a leaf method from the catalogue. Send classifier calls to the manager. |
 | JSON-RPC `-32602` | Invalid context, field name, type, required value or conflicting parameters | Correct the named JSON fields before retrying. |
-| JSON-RPC `-32000` | The service dispatched the operation and it failed. Examples include an invalid transition, stale revision, lease conflict or unreadable Plan file. | Inspect the message and read fresh state. For a failed Plan write, publish successfully before starting the Task. |
+| JSON-RPC `-32000` | The service dispatched the operation and it failed. Examples include an invalid transition, stale revision, lease conflict or unreadable Plan file. | Inspect the message and read fresh state. Before starting the Task, verify that the intended Plan is published. |
 | IPC failure or MCP tool error | Endpoint unavailable, invalid frame, timeout, or adapter rejection | Inspect the error at that boundary. A lost response to a write may follow a successful commit. Use the original retry key when replaying. |
 
 For example, a request for a nonexistent method can return `{"jsonrpc":"2.0","id":"req-1","error":{"code":-32601,"message":"Unknown method task.unknown"}}`. Codex surfaces the message as a tool error. Clients that need the numeric code can read the raw service reply.
@@ -133,11 +133,12 @@ Each row gives the native tool's `method` and `params`. Codex also needs the hos
 | Check tracking policy | `project.check` | `{}` | Automatic tracking proceeds only when `result.tracking.enabled` is true. |
 | Discover current assignment | `context` | `{}` | Read the current Project, Job, Task and lease if present. |
 | Register a missing Git Project | `project.register` | `{}` | Use the Project ID returned for this worktree. A root belonging to a different repository is a registration conflict. |
-| Claim an existing Task | `task.claim` | `{"id":"task_EXAMPLE"}` | The current session owns the planning lease. |
-| Publish the Plan | `plan.create` | `{"task":"task_EXAMPLE","body":"Verify connectivity."}` | The write succeeds. When resuming after an uncertain response, inspect `task.show` and its `current_plan`. |
+| Claim an existing Task | `task.claim` | `{"id":"task_EXAMPLE"}` | The current session owns the planning lease. Check `current_plan` in this result or in `task.show`. |
+| Publish the first Plan | `plan.create` | `{"task":"task_EXAMPLE","body":"Verify connectivity."}` | `current_plan` is null before the write and the write succeeds. |
+| Review a published Plan | `plan.show` | `{"task":"task_EXAMPLE"}` | Reuse the Plan if it still fits. Use `plan.revise` with `task` and the updated `body` to change it. |
 | Start execution | `task.start` | `{"id":"task_EXAMPLE"}` | Verify phase `EXECUTING`. Dependencies must be satisfied. |
 
-`plan.revise` changes an existing Plan. Both Plan writes take exactly one of `body` and `file`. A `file` names an existing readable file. Passing a shell error as the file path yields a read error. For authored text, use `body` directly. The [task state machines](task-state-machines.md) describe transition preconditions.
+After a conflict or uncertain Plan write, inspect `task.show` again. If a Plan exists, review it with `plan.show` before making another write. Both Plan writes take exactly one of `body` and `file`. A `file` names an existing readable file. Passing a shell error as the file path yields a read error. For authored text, use `body` directly. The [task state machines](task-state-machines.md) describe transition preconditions.
 
 ## Manager-only classifiers
 
@@ -236,9 +237,9 @@ Methods below are available at the service JSON-RPC boundary. Required and optio
 | `task.cancel` | `id: string` | `review_policy: string`<br>`expect_job_revision: integer` | Cancel a Task and release its lease. |
 | `task.retry` | `id: string` | — | Return a FAILED Task to TODO so it can be claimed again. |
 | `task.reopen` | `id: string` | — | Return a DONE or CANCELLED Task to TODO so it can be claimed again. |
-| `plan.create` | `task: string` | `body: string`<br>`file: string` | Publish a Plan from `body` or `file` while holding the Task lease. |
-| `plan.revise` | `task: string` | `body: string`<br>`file: string` | Replace the Plan body in the same Task note while holding its lease. |
-| `plan.show` | `task: string` | — | Show the current Plan's metadata and absolute file path for a Task. |
+| `plan.create` | `task: string` | `body: string`<br>`file: string` | Publish the first Plan from `body` or `file` while holding the Task lease. |
+| `plan.revise` | `task: string` | `body: string`<br>`file: string` | Change an existing Plan's body in the same Task note while holding its lease. |
+| `plan.show` | `task: string` | — | Show the current Plan's body, metadata, and absolute file path for a Task. |
 
 ### Conversation and routing
 

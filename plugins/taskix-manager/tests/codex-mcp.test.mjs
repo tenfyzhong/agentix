@@ -182,7 +182,18 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
     assert.equal(missing.isError, true);
     assert.match(missing.content[0].text, /Plan file.*Plan body/);
     assert.equal((await run("task.show", { id: task.id })).current_plan, null);
-    await run("plan.create", { task: task.id, body: "--config", expect_revision: claimed.revision });
+    const premature = await invoke("plan.revise", { task: task.id, body: "No Plan yet" });
+    assert.equal(premature.isError, true);
+    assert.match(premature.content[0].text, /Task has no Plan\. Use plan\.create/);
+
+    const created = await run("plan.create", { task: task.id, body: "--config", expect_revision: claimed.revision });
+    const duplicate = await invoke("plan.create", { task: task.id, body: "Keep the existing Plan" });
+    assert.equal(duplicate.isError, true);
+    assert.match(duplicate.content[0].text, /Task already has a Plan\. Use plan\.show to review it or plan\.revise to change it/);
+    assert.equal((await run("task.show", { id: task.id })).current_plan, created.id);
+    const existing = await run("plan.show", { task: task.id });
+    assert.equal(existing.version, 1);
+    assert.equal(existing.body.trim(), "--config");
     await run("plan.revise", { task: task.id, body: "--" });
     await run("plan.revise", { task: task.id, body: "--json" });
     const prepared = await run("task.show", { id: task.id });
