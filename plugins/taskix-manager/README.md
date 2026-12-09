@@ -26,6 +26,12 @@ does not need a socket address in the plugin manifest or a `taskix` executable
 on its PATH. Requests report a missing service and discover the endpoint again
 on the next call.
 
+When a saved Codex `/btw` side conversation has a parent Job in the same
+tracked Project, Taskix creates a child Job on the first captured question.
+Later turns reuse that child Job. Its Obsidian note links to the parent and
+records the side conversation's questions and answers. If no parent Job can
+be resolved, the turn is staged in the side session as a discussion draft.
+
 ## Decision configuration
 
 Typesafe (Jev), OpenAI Decisions, Google Gemini and third-party services share the same decision pipeline. `TASKIX_DECISION_PROVIDER` identifies the service; `TASKIX_DECISION_PROTOCOL` selects `typesafe`, `openai_decisions` or `gemini`. See [configuration and compatibility](https://github.com/tenfyzhong/agentix/blob/main/docs/decision-providers.md) and the [Wiki](https://github.com/tenfyzhong/agentix/wiki/Taskix-Manager#optional-decision-routing). Metrics v3 preserves historical Typesafe data; upgrade the CLI, service and plugin together.

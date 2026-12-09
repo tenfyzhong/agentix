@@ -89,6 +89,28 @@ function parsed(value) {
     try { return typeof value === "string" ? JSON.parse(value) : value; } catch { return undefined; }
 }
 
+export async function codexSideConversation(path, sessionId) {
+    if (!path) return;
+    try {
+        const file = await open(path, "r");
+        try {
+            // Codex writes session metadata before the conversation records.
+            for await (const line of file.readLines({ end: 256 * 1024 - 1, autoClose: false })) {
+                const row = parsed(line);
+                if (row?.type === "session_meta" && row.payload?.id === sessionId &&
+                    row.payload.thread_source === "tui_side_chat") {
+                    return { parentSessionId: row.payload.forked_from_id };
+                }
+                return;
+            }
+        } finally {
+            await file.close();
+        }
+    } catch {
+        // The rollout may not exist yet on the first hook or on older hosts.
+    }
+}
+
 function turnMessages(rows, turn) {
     const completed = rows.find(row => row.type === "event_msg" && row.payload?.type === "task_complete" && (!row.payload.turn_id || row.payload.turn_id === turn));
     const questions = new Map();

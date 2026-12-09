@@ -430,6 +430,12 @@ impl Store {
             self.now(),
         )
         .await?;
+        let command = if command == "session.record" && request["command"] == "job.create" {
+            result = json!({"job_id":result["id"],"recorded":result["conversation"].as_array().map_or(0, Vec::len)});
+            "job.create".to_owned()
+        } else {
+            command
+        };
         crate::deletion::check_pending_paths(&mut tx, &before, &state).await?;
         if command == "project.merge" {
             crate::project_merge::prepare(&mut tx, &before, &state).await?;

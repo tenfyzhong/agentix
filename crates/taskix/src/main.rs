@@ -1682,7 +1682,7 @@ async fn hook(cli: &Cli, service: &Service, action: &HookCommand) -> Result<Valu
                     request["project_hint"] = json!(project.id);
                 }
             }
-            for key in ["turn_id", "source"] {
+            for key in ["turn_id", "source", "parent_session_id"] {
                 if let Some(value) = capture.get(key) {
                     request[key] = value.clone();
                 }

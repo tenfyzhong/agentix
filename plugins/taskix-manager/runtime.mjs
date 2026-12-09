@@ -6,7 +6,7 @@ import { assessLifecycle, lifecycleNotice } from "./lifecycle.mjs";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { stageTranscript, discussionNotice, selectDiscussion } from "./discussion.mjs";
-import { visibleMessage, transcriptConversation, recordMessages } from "./conversation.mjs";
+import { visibleMessage, transcriptConversation, recordMessages, codexSideConversation } from "./conversation.mjs";
 import { routePrompt, withJevMetrics } from "./jev.mjs";
 import { routingReceipt } from "./routing-state.mjs";
 import { runTaskix, runRpc, rpcToolSchema, HOOK_IPC_TIMEOUT_MS, isTaskixUnavailable, parseTaskixArgs, validateManagedOptions, selectedTaskixConfig } from "./taskix-cli.mjs";
@@ -135,6 +135,23 @@ export async function runHook(event, runner = runTaskix, routing = {}) {
         return {};
     const options = { cwd: event.cwd, session: event.session_id,
         ...(runner === runTaskix ? { timeout: HOOK_IPC_TIMEOUT_MS } : {}) };
+    const sideConversation = routing.structuredTool &&
+        await codexSideConversation(event.transcript_path, event.session_id);
+    if (sideConversation) {
+        const hookEventName = event.hook_event_name;
+        if (sideConversation.parentSessionId &&
+            ["UserPromptSubmit", "PreToolUse", "Stop", "PreCompact", "Interrupt", "PostToolUseFailure", "SessionEnd"].includes(hookEventName) &&
+            await trackingEnabled(options, runner)) {
+            await stageTranscript(event, runner, { ...options, executor: `agent:codex:${event.session_id}` },
+                routing.cacheDir, sideConversation);
+        }
+        if (hookEventName === "SessionStart" || hookEventName === "UserPromptSubmit") {
+            return { hookSpecificOutput: { hookEventName, additionalContext:
+                "This is a Codex side conversation. Answer the side question directly without invoking Taskix or continuing a Job from the parent conversation.",
+            } };
+        }
+        return {};
+    }
     if (event.hook_event_name === "PreCompact") {
         if (await trackingEnabled(options, runner)) {
             try {

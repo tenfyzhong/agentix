@@ -661,6 +661,9 @@ impl Service {
                             .issues
                             .iter()
                             .find(|issue| Some(&issue.id) == job.issue_id.as_ref()),
+                        job.parent_job_id
+                            .as_deref()
+                            .and_then(|id| index.job(id).ok()),
                     )?
                     .as_object()
                     .unwrap()
@@ -1059,6 +1062,7 @@ impl Service {
         job: &crate::Job,
         project: &crate::Project,
         issue: Option<&crate::Issue>,
+        parent: Option<&crate::Job>,
     ) -> Result<Value> {
         let mut properties = serde_json::to_value(job)?;
         for field in [
@@ -1084,6 +1088,11 @@ impl Service {
         properties["issue"] = issue.map_or(Value::Null, |issue| {
             json!(self.link(&issue.document_path, &issue.name))
         });
+        if job.parent_job_id.is_some() {
+            properties["parent_job"] = parent.map_or(Value::Null, |job| {
+                json!(self.link(&job.document_path, &job.name))
+            });
+        }
         properties["archived"] = json!(job.archived_at.is_some() || project.archived_at.is_some());
         Ok(properties)
     }

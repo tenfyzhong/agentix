@@ -18,7 +18,7 @@ export function discussionNotice(turn, { structuredTool = false, explicitIdentit
 }
 
 // Cache only a turn identity after successful staging, never message contents.
-export async function stageTranscript(event, runner, options, directory = join(tmpdir(), `taskix-discussion-${process.getuid?.() ?? "user"}`), noticeOptions) {
+export async function stageTranscript(event, runner, options, directory = join(tmpdir(), `taskix-discussion-${process.getuid?.() ?? "user"}`), captureOptions = {}) {
     if (!event.transcript_path) return;
     const key = createHash("sha256").update(JSON.stringify([options.session,options.cwd,event.transcript_path])).digest("hex");
     const path = join(directory,`${key}.capture.json`);
@@ -28,12 +28,17 @@ export async function stageTranscript(event, runner, options, directory = join(t
     if (initial && event.turn_id && receipt?.turn === event.turn_id && receipt.expires > Date.now()) return;
     const capture = await transcriptConversation(event.transcript_path,{currentOnly:true,sessionId:options.session});
     if (!capture.turn_id || !capture.messages.length) return;
+    const { parentSessionId } = captureOptions;
+    if (parentSessionId && event.turn_id && event.turn_id !== capture.turn_id) return;
     if (initial && receipt?.turn === capture.turn_id && receipt.expires > Date.now()) return;
     const output = capture.messages.findLast(message => message.role === "assistant");
     if (output && Number.isSafeInteger(event.completed_at_ms)) output.completed_at_ms ??= event.completed_at_ms;
     const input = capture.messages.findLast(message => message.role === "user");
     if (input && Number.isSafeInteger(event.submitted_at_ms)) input.completed_at_ms ??= event.submitted_at_ms;
-    await recordMessages(capture.messages,runner,options,undefined,{turn_id:capture.turn_id,source:"transcript"});
+    await recordMessages(capture.messages,runner,options,undefined,{
+        turn_id:capture.turn_id,source:"transcript",
+        ...(parentSessionId ? { parent_session_id: parentSessionId } : {}),
+    });
     if (initial) {
         await mkdir(directory,{recursive:true,mode:0o700});
         const temporary = `${path}.${process.pid}.tmp`;
@@ -41,7 +46,7 @@ export async function stageTranscript(event, runner, options, directory = join(t
             await writeFile(temporary,JSON.stringify({turn:capture.turn_id,expires:Date.now()+3600000}),{mode:0o600});
             await rename(temporary,path);
         } finally { await rm(temporary,{force:true}); }
-        return discussionNotice(capture.turn_id, noticeOptions);
+        if (!parentSessionId) return discussionNotice(capture.turn_id, captureOptions);
     }
 }
 
