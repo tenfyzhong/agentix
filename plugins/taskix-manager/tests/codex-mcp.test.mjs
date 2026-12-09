@@ -104,7 +104,9 @@ test("codex_sends_named_json_rpc_parameters_to_the_service", {
 });
 
 test("codex_rejects_host_settings_and_legacy_args_before_dispatch", async t => {
-    const { root: cwd, config } = await taskService(t, () => assert.fail("unexpected service call"));
+    const cwd = await mkdtemp(join(tmpdir(), "codex-invalid-rpc-"));
+    t.after(() => rm(cwd, { recursive: true, force: true }));
+    const config = join(cwd, "missing-config.toml");
     const call = await connect(t, { ...process.env, HOME: cwd, TASKIX_CONFIG: config });
     for (const input of [
         { args: ["project", "check"] }, { method: "context", params: [] },
@@ -112,6 +114,7 @@ test("codex_rejects_host_settings_and_legacy_args_before_dispatch", async t => {
     ]) {
         const response = await call({ cwd, session_id: "test", ...input });
         assert.equal(response.isError, true);
+        assert.match(response.content[0].text, /named JSON params|managed by the host/);
     }
 });
 

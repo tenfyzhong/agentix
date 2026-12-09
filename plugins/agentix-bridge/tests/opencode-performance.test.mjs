@@ -12,17 +12,15 @@ import { promisify } from 'node:util';
 import { startTaskix } from '../../taskix-manager/tests/support/task-service.mjs';
 
 // Opt-in, isolated measurements. No timing threshold depends on machine load.
-// SDK responses and Taskix runner are deterministic fixtures: CLI counts are
+// SDK responses and Taskix runners are deterministic fixtures: call counts are
 // measured, but subprocess/provider/rendering latency is deliberately excluded.
 // Phase CPU/time include the final GC; RSS is post-GC and max RSS is cumulative.
 // OPENCODE_PERF_TASKIX=/absolute/path/to/taskix adds actual subprocess timings
 // using isolated HOME/config/vault/SQLite and disabled external memory/routing.
-// Direct Taskix context tools include a current-ownership lookup plus the requested
-// operation; their CLI calls are reported separately from setup/session lifecycle.
+// Native context tools make one JSON-RPC call each. Count and time them
+// independently of the CLI runner used for setup and session lifecycle.
 // Event dispatch concurrency is 1 so generator acknowledgements follow completed
 // processing; separate runtime tests exercise production cross-session concurrency.
-// The fixture supplies AbortSignal only on native tool execution, matching the
-// SDK contract, so signal-bearing runner calls identify this tool scope.
 // OPENCODE_PERF_TASKIX_ONLY=1 isolates that scenario's Node RSS from cache stress.
 // OPENCODE_PERF_ROOT selects another checkout's plugins for a paired comparison.
 // Fixtures target OpenCode 2.0.32. Historical 1.19.3 comparisons require their
@@ -109,11 +107,11 @@ async function taskixHost(setup, directory, options) {
             histories.set(sessionID, [...(histories.get(sessionID) ?? []), { id: messageID, type: 'user', text, time: { created: Date.now() } }]);
             await event('session.inbox.delivered', { sessionID, inboxID: messageID });
         },
-        tool: (sessionID, args = ['context']) => {
+        tool: sessionID => {
             const tool = tools.get('taskix');
             assert.equal(typeof tool?.execute, 'function', 'native Taskix tool must be registered');
             toolInvocations++;
-            return tool.execute({ args }, { sessionID, id: 'tool_' + sequence++, signal: new AbortController().signal });
+            return tool.execute({ method: 'context', params: {} }, { sessionID, id: 'tool_' + sequence++, signal: new AbortController().signal });
         },
         event,
         async dispose() {
@@ -219,8 +217,12 @@ async function workload() {
             const shutdowns = [];
             const timers = new Map();
             const hooks = await taskixHost(setupOpenCode, root, {
+                rpcRunner: async method => {
+                    assert.equal(method, 'context');
+                    requestedTools++;
+                    return { result: {} };
+                },
                 runner: async (args, options) => {
-                    if (options.signal) requestedTools++;
                     if (args[0] === 'hook' && args[1] === 'heartbeat') heartbeats++;
                     if (args[0] === 'hook' && args[1] === 'session-end') shutdowns.push(options.session);
                     if (args[0] === 'context') contexts++;
@@ -240,9 +242,8 @@ async function workload() {
                 const counts = {
                     heartbeat_cli_calls: heartbeats,
                     native_tool_invocations: hooks.toolInvocations,
-                    tool_scope_cli_calls: requestedTools,
-                    lifecycle_context_cli_calls: contexts - requestedTools,
-                    context_cli_calls: contexts,
+                    tool_scope_rpc_calls: requestedTools,
+                    lifecycle_context_cli_calls: contexts,
                     idle_timers: timers.size,
                     idle_sessions_shutdown: shutdowns.length,
                 };
@@ -280,9 +281,9 @@ async function workload() {
                 return { owned_heartbeat_calls: ownedHeartbeats, owned_shutdowns_before_dispose: ownedShutdowns, retained_renewal_timers: timers.size };
             } finally { await hooks.dispose(); assert.equal(timers.size, 0); }
         }));
-        if (process.env.OPENCODE_PERF_TASKIX) results.push(await measure('actual_taskix_cli_1_session_40_direct_context_tools', async () => {
+        if (process.env.OPENCODE_PERF_TASKIX) results.push(await measure('actual_taskix_rpc_1_session_40_direct_context_tools', async () => {
             const binary = resolve(process.env.OPENCODE_PERF_TASKIX);
-            const { buildArgs } = await import(pathToFileURL(join(plugins, 'taskix-manager/taskix-cli.mjs')));
+            const { buildArgs, runRpc } = await import(pathToFileURL(join(plugins, 'taskix-manager/taskix-cli.mjs')));
             const directory = join(root, 'actual-taskix'), home = join(directory, 'home'), vault = join(directory, 'vault');
             mkdirSync(join(vault, '.obsidian'), { recursive: true }); mkdirSync(home, { recursive: true });
             const env = { PATH: '/opt/homebrew/bin:/usr/bin:/bin', HOME: home, LANG: 'C',
@@ -292,8 +293,6 @@ async function workload() {
             let calls = 0, heartbeats = 0, contexts = 0, cliElapsed = 0, requestedToolCalls = 0, requestedToolElapsed = 0;
             const runner = async (args, options = {}) => {
                 const start = performance.now(); calls++;
-                const requested = Boolean(options.signal);
-                if (requested) requestedToolCalls++;
                 if (args[0] === 'hook' && args[1] === 'heartbeat') heartbeats++;
                 if (args[0] === 'context') contexts++;
                 try {
@@ -303,7 +302,7 @@ async function workload() {
                     const response = JSON.parse(stdout);
                     assert.equal(response.ok, true, stdout);
                     return response;
-                } finally { const elapsed = performance.now() - start; cliElapsed += elapsed; if (requested) requestedToolElapsed += elapsed; }
+                } finally { cliElapsed += performance.now() - start; }
             };
             await runner(['init', '--root', vault, '--directory', 'Tasks', '--database', join(directory, 'tasks.sqlite3')]);
             stopTaskix = await startTaskix(binary, env.TASKIX_CONFIG, directory, env);
@@ -311,7 +310,15 @@ async function workload() {
             const setupCalls = calls, setupElapsed = cliElapsed;
             const timers = new Set();
             const hooks = await taskixHost(setupOpenCode, directory, {
-                runner, routing: { env: { TASKIX_MEMORY_ENABLED: 'false', TASKIX_DECISION_ENABLED: 'false' } },
+                runner,
+                rpcRunner: async (method, params, options) => {
+                    const start = performance.now();
+                    requestedToolCalls++;
+                    try {
+                        return await runRpc(method, params, { ...options, config: env.TASKIX_CONFIG });
+                    } finally { requestedToolElapsed += performance.now() - start; }
+                },
+                routing: { env: { TASKIX_MEMORY_ENABLED: 'false', TASKIX_DECISION_ENABLED: 'false' } },
                 timers: { setInterval(fn) { timers.add(fn); return fn; }, clearInterval(fn) { timers.delete(fn); } },
             });
             try {
@@ -320,7 +327,8 @@ async function workload() {
                 await hooks.event('session.execution.succeeded', { sessionID: 'ses_actual' });
             } finally { await hooks.dispose(); }
             assert.equal(timers.size, 0);
-            return { cli_binary: binary, cli_invocations: calls, setup_cli_invocations: setupCalls, setup_cli_elapsed_ms: +setupElapsed.toFixed(2), native_tool_invocations: hooks.toolInvocations, requested_operation_cli_invocations: hooks.toolInvocations, tool_scope_cli_invocations: requestedToolCalls, tool_ownership_context_cli_invocations: requestedToolCalls - hooks.toolInvocations, lifecycle_cli_invocations: calls - setupCalls - requestedToolCalls, tool_scope_cli_elapsed_ms: +requestedToolElapsed.toFixed(2), lifecycle_cli_elapsed_ms: +(cliElapsed - setupElapsed - requestedToolElapsed).toFixed(2), heartbeat_cli_calls: heartbeats, context_cli_calls: contexts,
+            return { cli_binary: binary, cli_invocations: calls, setup_cli_invocations: setupCalls, setup_cli_elapsed_ms: +setupElapsed.toFixed(2), native_tool_invocations: hooks.toolInvocations, tool_scope_rpc_invocations: requestedToolCalls, tool_scope_rpc_elapsed_ms: +requestedToolElapsed.toFixed(2),
+                lifecycle_cli_invocations: calls - setupCalls, lifecycle_cli_elapsed_ms: +(cliElapsed - setupElapsed).toFixed(2), heartbeat_cli_calls: heartbeats, context_cli_calls: contexts,
                 cli_total_elapsed_ms: +cliElapsed.toFixed(2), cpu_scope: 'parent_node_only_excludes_taskix_children',
                 isolation: 'temporary_HOME_config_vault_SQLite_no_inherited_credentials' };
         }));
@@ -341,16 +349,18 @@ if (process.env.OPENCODE_PERF_CHILD !== '1') test('performance host executes the
     const calls = [];
     const hooks = await taskixHost(setupOpenCode, directory, {
         runner: async (args, options) => { calls.push({ args, options }); return { result: {} }; },
+        rpcRunner: async (method, params, options) => { calls.push({ method, params, options }); return { result: {} }; },
         routing: { env: {} },
     });
     try {
         await hooks.prompt('ses_contract', 'msg_contract', 'Inspect context');
         calls.length = 0;
-        await hooks.tool('ses_contract', ['context']);
-        const requested = calls.filter(call => Boolean(call.options.signal));
-        assert.equal(requested.length, 2, 'ownership lookup and requested context must both execute');
-        assert.deepEqual(requested[0].args, ['context']);
-        assert.equal(requested[0].options.executor, 'agent:opencode:ses_contract');
+        await hooks.tool('ses_contract');
+        assert.equal(calls.length, 1, 'context must make exactly one service call');
+        assert.equal(calls[0].method, 'context');
+        assert.deepEqual(calls[0].params, {});
+        assert.equal(calls[0].options.executor, 'agent:opencode:ses_contract');
+        assert.equal(calls[0].options.session, 'ses_contract');
     } finally { await hooks.dispose(); rmSync(directory, { recursive: true, force: true }); }
 });
 
@@ -368,7 +378,7 @@ if (process.env.OPENCODE_PERF_CHILD === '1') {
         if (process.env.OPENCODE_PERF_TASKIX_ONLY === '1') {
             assert.equal(report.results.length, 1, 'the isolated CLI scenario requires OPENCODE_PERF_TASKIX');
             assert.equal(report.results[0].native_tool_invocations, 40);
-            assert.equal(report.results[0].tool_scope_cli_invocations, 80);
+            assert.equal(report.results[0].tool_scope_rpc_invocations, 40);
             assert.equal(report.results[0].heartbeat_cli_calls, 0, 'actual CLI verification must eliminate per-tool heartbeats');
             return;
         }
@@ -383,7 +393,7 @@ if (process.env.OPENCODE_PERF_CHILD === '1') {
         assert.ok(journal.checkpoints < 200, 'checkpoint size must not retrigger checkpointing on every state update');
         assert.equal(hooks.heartbeat_cli_calls, 0, 'direct native Taskix tools must not spawn heartbeat subprocesses');
         assert.equal(hooks.native_tool_invocations, 2000);
-        assert.equal(hooks.tool_scope_cli_calls, 4000, 'all requested tools must execute the registered native tool');
+        assert.equal(hooks.tool_scope_rpc_calls, 2000, 'all requested tools must execute the registered native tool');
         assert.ok(hooks.lifecycle_context_cli_calls <= 200, 'duplicate native idle events must share one ownership check per turn');
         assert.equal(hooks.idle_timers, 0, 'idle native sessions must not retain renewal timers');
         assert.ok(hooks.idle_wrappers_evicted >= 36, 'inactive session retention must be bounded across 100 sessions');
@@ -396,7 +406,7 @@ if (process.env.OPENCODE_PERF_CHILD === '1') {
         assert.equal(owned.retained_renewal_timers, 1, 'only the owned lease should retain background renewal');
         if (actual) {
             assert.equal(actual.native_tool_invocations, 40);
-            assert.equal(actual.tool_scope_cli_invocations, 80);
+            assert.equal(actual.tool_scope_rpc_invocations, 40);
             assert.equal(actual.heartbeat_cli_calls, 0, 'direct native tools must not spawn per-tool heartbeats');
         }
     });

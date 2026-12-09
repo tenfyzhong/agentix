@@ -231,6 +231,7 @@ export function registerExtension(
     timers = globalThis,
     parameters = rpcToolSchema,
     routing = {},
+    rpcRunner = runRpc,
 ) {
     let active;
     const runner = (args, options) => commandRunner(args, commandRunner === runTaskix
@@ -531,7 +532,7 @@ export function registerExtension(
                 if (!native && (args.length !== 3 || args[0] !== kind || args[1] !== command))
                     throw new Error(`${kind} classify requires exactly one JSON argument`);
                 const input = native ? fields : JSON.parse(identifier);
-                if (native) options.rpc = true;
+                if (native) options.rpc = rpcRunner;
                 const result = kind === "lifecycle"
                     ? await assessLifecycle(input, options, commandRunner, routing)
                     : await selectDiscussion({ target: input, current_turn: stateFor(ctx)?.turn ?? ctx.turnId },
@@ -547,7 +548,7 @@ export function registerExtension(
             const taskWrite = kind === "task" && command !== "claim" && (writeActions.has(command) || command === "heartbeat");
             if (identifier && (planWrite || taskWrite)) {
                 const currentToken = async () => {
-                    const task = native ? await runRpc("task.show", { id: identifier }, options)
+                    const task = native ? await rpcRunner("task.show", { id: identifier }, options)
                         : await commandRunner(["task", "show", "--", identifier], options);
                     const lease = task.result.lease;
                     return lease && lease.session_ref === options.session ? lease.token : undefined;
@@ -570,7 +571,7 @@ export function registerExtension(
                     throw error;
                 }
             }
-            const result = native ? await runRpc(method, fields, options) : await commandRunner(args, options);
+            const result = native ? await rpcRunner(method, fields, options) : await commandRunner(args, options);
             return {
                 content: [{ type: "text", text: JSON.stringify(result) }],
                 details: result,

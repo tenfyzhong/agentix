@@ -422,8 +422,8 @@ active Taskix context/ownership for compacted-history recovery.
 
 [Three corrected full and actual-CLI samples](benchmarks/opencode-2.0.32-review.json)
 use Node 26.9.0 on macOS ARM64 with source hashes unchanged across all six runs.
-The fixture directly invokes the registered native Taskix tool forty times with
-`args: ["context"]` and verifies forty requested CLI calls. It uses isolated
+The recorded fixture invoked the registered native Taskix tool forty times with
+`args: ["context"]` and verified forty requested CLI calls. The current fixture sends one JSON-RPC request per native context call and reports its timing separately from setup and lifecycle CLI calls. The historical samples used isolated
 Taskix state, with Jev and memory disabled. There is no paired 2.x baseline.
 
 The [earlier 2.x dataset](benchmarks/opencode-2.0.32.json) is retained as historical

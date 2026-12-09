@@ -109,7 +109,7 @@ export const rpcToolSchema = {
 
 // Decision helpers are shared by native RPC tools and older shell hooks.
 export function readDecisionFacts(method, params, options, runner) {
-    if (options.rpc) return runRpc(method, params, options);
+    if (options.rpc) return options.rpc(method, params, options);
     const args = method.split(".");
     if (method === "conversation.list") {
         args.push("--limit", String(params.limit));

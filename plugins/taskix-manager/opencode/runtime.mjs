@@ -41,6 +41,7 @@ export async function setupOpenCode(input, options = {}) {
                     options.timers ?? globalThis,
                     undefined,
                     { ...options.routing, turnRegistry: new Map() },
+                    options.rpcRunner,
                 );
                 const state = {
                     ctx,
