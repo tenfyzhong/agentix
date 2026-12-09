@@ -21,7 +21,7 @@ export function createAntigravityTool(options = {}) {
         undefined, undefined, options.routing);
     return async (requestId, params, identity, signal) => {
         if (!identity?.session_id || !identity.cwd || identity.ready !== true) throw new Error('Antigravity identity is not available yet');
-        buildArgs(params?.args);
+        if (params?.method === undefined) buildArgs(params?.args);
         return tool.execute(requestId, params, signal, undefined, {
             cwd: identity.cwd, turnId: identity.turn_id,
             sessionManager: { getSessionId: () => identity.session_id },

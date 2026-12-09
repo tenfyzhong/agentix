@@ -13,7 +13,8 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteRow},
 };
 
-#[derive(Subcommand)]
+#[derive(Subcommand, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum MetricsCommand {
     /// Show adoption, fallback reasons, reviewed accuracy, and threshold comparisons.
     Report {

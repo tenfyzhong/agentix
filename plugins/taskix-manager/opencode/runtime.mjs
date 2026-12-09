@@ -1,6 +1,6 @@
 import { NativeTurns, promptText } from './turns.mjs';
 import { registerExtension } from '../runtime.mjs';
-import { runTaskix } from '../taskix-cli.mjs';
+import { runTaskix, rpcToolSchema } from '../taskix-cli.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -400,19 +400,7 @@ export async function setupOpenCode(input, options = {}) {
             options: { codemode: false },
             description:
                 'Manage Taskix jobs, tasks, plans, discussions and lifecycle. Identity and lease tokens are supplied by the host.',
-            input: {
-                type: 'object',
-                properties: {
-                    args: {
-                        type: 'array',
-                        items: { type: 'string' },
-                        description:
-                            'Taskix CLI arguments, one string per argument',
-                    },
-                },
-                required: ['args'],
-                additionalProperties: false,
-            },
+            input: rpcToolSchema,
             async execute(params, ctx) {
                 if (!ctx.id)
                     throw new Error(
@@ -428,8 +416,7 @@ export async function setupOpenCode(input, options = {}) {
                 );
                 if (
                     state.restored &&
-                    params.args[0] === 'task' &&
-                    ['claim', 'claim-next'].includes(params.args[1])
+                    (params.method === 'task.claim' || params.args?.[0] === 'task' && ['claim', 'claim-next'].includes(params.args[1]))
                 )
                     state.ownedLease = await state.handlers.get(
                         'agent_restored',

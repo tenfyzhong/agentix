@@ -11,6 +11,15 @@ test("host_instructions_preserve_one_issue_and_require_full_reread_guards", asyn
     assert.doesNotMatch(text,/inbox/i);
 });
 
+test("native_hook_guidance_uses_named_parameters", async () => {
+    const result = await runHook({hook_event_name:"SessionStart",session_id:"s",cwd:"/work"},
+        async () => ({result:{}}), {structuredTool:true,env:{TASKIX_DECISION_ENABLED:"false"}});
+    const text = result.hookSpecificOutput.additionalContext;
+    assert.match(text, /job\.followup/);
+    assert.match(text, /issue_revision/);
+    assert.doesNotMatch(text, /--[a-z]/);
+});
+
 test("host_stops_withdrawn_issue_jobs_at_a_safe_boundary", async () => {
     const result=await runHook({hook_event_name:"PreToolUse",session_id:"s",cwd:"/work"},async()=>({result:{issue_cancellations:[{id:"issue_one",job_id:"job_one"}]}}));
     assert.match(result.hookSpecificOutput.additionalContext,/Issue.*cancelled/);
@@ -131,7 +140,7 @@ for (const host of ["pi", "omp", "opencode"]) {
         await hooks.get("session_start")({}, ctx);
         const input = { title: "Task", goal: "Verify", prompt: "Continue" };
         const notice = await hooks.get("before_agent_start")({ prompt: input.prompt, turnId: "turn-1" }, ctx);
-        assert.match(notice.message.content, /"conversation","classify"/);
+        assert.match(notice.message.content, /"conversation\.classify"/);
         assert.doesNotMatch(notice.message.content, /discussion\.mjs|session_id/);
         const result = await tool.execute("classify", { args: ["conversation", "classify", JSON.stringify(input)] },
             undefined, undefined, ctx);
@@ -553,21 +562,21 @@ test("Pi and OMP explain pending Job followups at each prompt and protect retry 
             });
         const ctx = {cwd:"/work",sessionManager:{getSessionId:()=>"s"}};
         const result = await handlers.get("before_agent_start")({prompt:"Supplement"},ctx);
-        assert.match(result.message.content, /job followup/);
-        assert.match(result.message.content, /review-policy none/);
+        assert.match(result.message.content, /job\.followup/);
+        assert.match(result.message.content, /review_policy to none/);
         await tool.execute("followup-call",{args:["job","followup","job_previous","--prompt","Supplement"]},undefined,undefined,ctx);
         assert.equal(calls.at(-1).options.idempotencyKey, `${host}:s:followup-call`);
         assert.equal(calls.at(-1).options.token, undefined);
     }
 });
 
-function assertGitDeliveryFollowupGuidance(content) {
+function assertGitDeliveryFollowupGuidance(content, native = false) {
     for (const command of ["git commit", "git push", "gh pr create", "gh pr edit"]) {
         assert.ok(content.includes(command), `missing delivery example: ${command}`);
     }
     assert.match(content, /before creating a new Job or choosing.*review policy/i);
-    assert.match(content, /job list --pending-review/);
-    assert.match(content, /job followup/);
+    assert.match(content, native ? /"pending_review":true/ : /job list --pending-review/);
+    assert.match(content, native ? /job\.followup/ : /job followup/);
     assert.match(content, /ACTIVE/);
     assert.match(content, /new Tasks/);
     assert.match(content, /dependencies/);
@@ -597,7 +606,7 @@ for (const previous_job of [null, { id: "job_delivery", status: "PENDING_REVIEW"
             const ctx = { cwd: "/work", sessionManager: { getSessionId: () => "s" } };
             for (const prompt of ["提交之前的改动", "创建 PR", "Push the previous changes", "Commit an unrelated repository"]) {
                 const result = await handlers.get("before_agent_start")({ prompt }, ctx);
-                assertGitDeliveryFollowupGuidance(result.message.content);
+                assertGitDeliveryFollowupGuidance(result.message.content, true);
             }
             assert.ok(calls.every(args => ["hook", "context"].includes(args[0])), "tools alone must not choose a Job");
         });

@@ -185,7 +185,7 @@ test('opencode2 registers prompt context and native JSON schema tool with scoped
     }
     assert.equal(f.timers.size, 2);
     const tool = f.tools.get('taskix');
-    assert.deepEqual(tool.input.required, ['args']);
+    assert.deepEqual(tool.input.required, ['method', 'params']);
     const signal = new AbortController().signal;
     const result = await tool.execute(
         { args: ['job', 'create', '--title', 'Example'] },

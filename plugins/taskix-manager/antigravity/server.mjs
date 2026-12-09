@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Server, StdioServerTransport, ListToolsRequestSchema, CallToolRequestSchema } from './vendor/sdk.mjs';
 import { createAntigravityHooks, createAntigravityTool } from './runtime.mjs';
 import { runHook } from '../runtime.mjs';
-import { runTaskix, HOOK_IPC_TIMEOUT_MS } from '../taskix-cli.mjs';
+import { runTaskix, rpcToolSchema, HOOK_IPC_TIMEOUT_MS } from '../taskix-cli.mjs';
 
 const hooks = createAntigravityHooks(), tool = createAntigravityTool(), instance = randomUUID();
 const mcp = new Server({ name: 'taskix-manager', version: '0.2.2' }, { capabilities: { tools: {} } });
@@ -10,8 +10,8 @@ const report = error => console.error(`Taskix Antigravity: ${error.message}`);
 const active = new Set();
 let closing = false;
 mcp.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [{ name: 'taskix',
-    description: 'Manage Taskix tasks, jobs, plans, issues and discussions. Pass argument strings, not a shell command. Session, executor and lease identity are supplied by the host. Use the taskix-manager skill.',
-    inputSchema: { type: 'object', properties: { args: { type: 'array', items: { type: 'string' } } }, required: ['args'], additionalProperties: false },
+    description: 'Manage Taskix tasks, jobs, plans, issues and discussions. Supply a method and named JSON params. Session, executor and lease identity are supplied by the host. Use the taskix-manager skill.',
+    inputSchema: rpcToolSchema,
 }] }));
 mcp.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     if (closing || request.params.name !== 'taskix') throw new Error('Taskix tool is unavailable');

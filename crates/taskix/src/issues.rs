@@ -4,7 +4,7 @@ use anyhow::Result;
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
 
-#[derive(Args)]
+#[derive(Args, serde::Deserialize)]
 pub struct IssueFields {
     /// Classification label for this Issue.
     #[arg(long = "type", value_parser = ["feature", "bug", "enhancement", "documentation", "question", "refactor"], conflicts_with = "clear_type")]
@@ -51,17 +51,20 @@ impl IssueFields {
     }
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum IssueCommand {
     /// Create a project deliverable using the shared Issue document template.
     Create {
         #[command(flatten)]
+        #[serde(flatten)]
         fields: IssueFields,
     },
     /// Edit requirement, acceptance criteria, notes, or Milestone association.
     Update {
         id: String,
         #[command(flatten)]
+        #[serde(flatten)]
         fields: IssueFields,
     },
     /// List Issues with predicates applied before pagination.
@@ -97,7 +100,7 @@ pub enum IssueCommand {
     Unarchive { id: String },
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Deserialize)]
 pub struct MilestoneFields {
     #[arg(long)]
     title: Option<String>,
@@ -134,17 +137,20 @@ impl MilestoneFields {
     }
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum MilestoneCommand {
     /// Create a basic Project Milestone.
     Create {
         #[command(flatten)]
+        #[serde(flatten)]
         fields: MilestoneFields,
     },
     /// Edit a Milestone's title, goal, order, or optional due date.
     Update {
         id: String,
         #[command(flatten)]
+        #[serde(flatten)]
         fields: MilestoneFields,
     },
     /// List Milestones in Project order.

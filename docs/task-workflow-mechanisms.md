@@ -184,19 +184,20 @@ Both [pi.ts](../plugins/taskix-manager/extensions/pi.ts) and [omp.ts](../plugins
 | OMP agent_end | Release aborted work when `willContinue` is false; successful final responses leave Issues unchanged for explicit user input |
 | session_before_compact | Run pre-compact to submit staged Memory sources |
 | session_shutdown | Stop lease renewal and run session-end to submit staged Memory sources and release leases |
-| taskix tool | Accept an array of argument strings, connect to the Taskix service, and return JSON results or errors |
+| taskix tool | Accept a method and named JSON parameters, connect to the Taskix service, and return JSON results or errors |
 
 For example, the agent supplies:
 
 ```json
 {
-  "args": ["task", "start", "task_ID"]
+  "method": "task.start",
+  "params": { "id": "task_ID" }
 }
 ```
 
 The extension supplies the session and executor from the host context. For Task writes it resolves the requested Task, including an unambiguous prefix, and attaches a lease held by the current session. The lease lookup uses the same service as the write. Metadata mutations, including Job/Project delete, also receive an idempotency key derived from the host, session, and tool call ID. Retrying a committed delete returns its original result without duplicate events. Sync and lifecycle heartbeats run without this automatic retry key.
 
-The tool sends the argument array over local IPC. It reserves identity options for the host and preserves option-like Plan bodies and positional values after `--`. A policy probe such as `project check` goes directly to the service without reading project context or creating a Project. Shell-only hosts supply their own session and lease token when invoking the CLI.
+The tool sends JSON-RPC 2.0 requests over local IPC. Each request has an ID, a dotted method name, named JSON parameters, and a host-supplied `context` containing identity and cwd. Replies echo the ID and carry a Taskix result or a JSON-RPC error. Plan bodies, including newlines and leading hyphens, are plain strings. A policy probe such as `project check` goes directly to the service without reading project context or creating a Project. Shell-only hosts supply their own session and lease token when invoking the CLI.
 
 For Task writes, the extension scopes cached lease reads by service configuration, session, and idempotency key. Concurrent retries share the original lease lookup, and a retry after a lost response reuses the original token. The cache holds up to 512 writes per extension instance. Use a new idempotency key for a new operation.
 

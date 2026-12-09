@@ -1,5 +1,6 @@
 import { taskEnvironment } from "./environment.mjs";
 import { resolve } from "node:path";
+import { randomUUID } from "node:crypto";
 import { requestTaskix } from "./obsidian/taskix-sync/service-client.cjs";
 
 export const HOOK_IPC_TIMEOUT_MS = 1500;
@@ -94,6 +95,48 @@ export function buildArgs(args, options = {}) {
 
 export function selectedTaskixConfig(config) {
     return config || process.env.TASKIX_CONFIG || taskEnvironment().TASKIX_CONFIG;
+}
+
+export const rpcToolSchema = {
+    type: "object",
+    properties: {
+        method: { type: "string", description: "Taskix method, e.g. project.check, context, task.list, plan.create or task.start." },
+        params: { type: "object", additionalProperties: true, description: "Named JSON parameters. For plan.create use {task, body}; for task.start use {id}. Read the Taskix command reference for other methods." },
+    },
+    required: ["method", "params"],
+    additionalProperties: false,
+};
+
+// Decision helpers are shared by native RPC tools and older shell hooks.
+export function readDecisionFacts(method, params, options, runner) {
+    if (options.rpc) return runRpc(method, params, options);
+    const args = method.split(".");
+    if (method === "conversation.list") {
+        args.push("--limit", String(params.limit));
+        if (params.full) args.push("--full");
+    } else {
+        const id = params.id ?? params.job_id ?? params.project_id;
+        if (id !== undefined) args.push(id);
+    }
+    return runner(args, options);
+}
+
+export async function runRpc(method, params, options) {
+    const id = randomUUID();
+    const cwd = resolve(options.cwd || process.cwd());
+    const context = { cwd, session: options.session, executor: options.executor,
+        lease_token: options.token, idempotency_key: options.idempotencyKey };
+    try {
+        const reply = await requestTaskix({ jsonrpc: "2.0", id, method, params, context },
+            { cwd, config: selectedTaskixConfig(options.config), signal: options.signal, timeout: options.timeout });
+        if (reply?.jsonrpc !== "2.0" || reply.id !== id) throw new Error("Invalid Taskix JSON-RPC response");
+        if (reply.error) throw Object.assign(new Error(reply.error.message), { code: reply.error.code });
+        if (reply.result?.schema_version !== 1 || !reply.result.ok) throw new Error("Unsupported Taskix result");
+        return reply.result;
+    } catch (error) {
+        const message = isTaskixUnavailable(error) ? "Taskix service unavailable. Start taskix serve with the selected configuration." : error.message;
+        throw Object.assign(new Error(`${method}: ${message}`, { cause: error }), { code: error.code });
+    }
 }
 
 export async function runTaskix(args, options = {}) {

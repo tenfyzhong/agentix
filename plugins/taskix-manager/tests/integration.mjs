@@ -20,7 +20,7 @@ for (const host of ["codex","claude","pi","omp"]) {
         const f=await fixture(t), session=`issue-route:${host}`;
         const item=await f.run(["issue","create","--project",f.project.id,"--title","Login","--requirement","Allow login","--acceptance","Valid users sign in"]);
         const env={TASKIX_DECISION_ENABLED:"true",TASKIX_DECISION_URL:"https://fixture.test/jev",TASKIX_DECISION_API_KEY:"fixture"};
-        const routing={env,cacheDir:f.dir,fetch:async(_url,init)=>({ok:true,json:async()=>choiceAnswers(JSON.parse(init.body),{intent:"work",route:`resume:${f.job.id}`,issue:item.id})})};
+        const routing={env,structuredTool:host !== "claude",cacheDir:f.dir,fetch:async(_url,init)=>({ok:true,json:async()=>choiceAnswers(JSON.parse(init.body),{intent:"work",route:`resume:${f.job.id}`,issue:item.id})})};
         let content;
         if(["codex","claude"].includes(host)) {
             content=(await runHook({hook_event_name:"UserPromptSubmit",session_id:session,cwd:f.dir,prompt:"Allow login"},runTaskix,routing)).hookSpecificOutput.additionalContext;
@@ -30,7 +30,8 @@ for (const host of ["codex","claude","pi","omp"]) {
             content=(await handlers.get("before_agent_start")({prompt:"Allow login"},{cwd:f.dir,sessionManager:{getSessionId:()=>session}})).message.content;
         }
         assert.match(content,/Taskix route: resume/);
-        assert.match(content,new RegExp(`--issue ${item.id} --issue-revision ${item.revision} --issue-content-hash ${item.content_hash}`));
+        if (host !== "claude") assert.ok(content.includes(JSON.stringify({issue:item.id,issue_revision:item.revision,issue_content_hash:item.content_hash})));
+        else assert.match(content,new RegExp(`--issue ${item.id} --issue-revision ${item.revision} --issue-content-hash ${item.content_hash}`));
         assert.equal((await f.run(["job","show",f.job.id])).issue_id,null,"routing is read-only");
         const current=await f.run(["job","show",f.job.id]);
         const options={session,executor:`agent:${host}`};
@@ -240,8 +241,8 @@ async function extension(t, f, host) {
             tool = value;
         },
     });
-    assert.equal(tool.parameters.properties.args.type, "array");
-    assert.ok(tool.parameters.required.includes("args"));
+    assert.equal(tool.parameters.properties.params.type, "object");
+    assert.ok(tool.parameters.required.includes("method") && tool.parameters.required.includes("params"));
     const ctx = {
         cwd: f.dir,
         sessionManager: { getSessionId: () => `session:${host}` },
@@ -890,7 +891,7 @@ for (const host of ["codex", "claude", "pi", "omp"]) for (const changed of [fals
     }
     assert.equal(requests, 1, "each host tries Jev once before main-Agent fallback");
     assert.match(content, /Decision service deferred to the current Agent/);
-    assert.match(content, /--expect-revision/);
+    assert.match(content, host === "claude" ? /--expect-revision/ : /expect_revision/);
     assert.doesNotMatch(content, /Delegate once|Snapshot:/);
     const facts = JSON.parse(content.slice(content.lastIndexOf("\n") + 1));
     assert.ok(facts.candidate_ids.includes(f.job.id));

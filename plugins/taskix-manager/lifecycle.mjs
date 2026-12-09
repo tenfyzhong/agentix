@@ -1,5 +1,5 @@
 import { decisionConfig, hostEnvironment } from "./decision-provider.mjs";
-import { runTaskix } from "./taskix-cli.mjs";
+import { runTaskix, readDecisionFacts } from "./taskix-cli.mjs";
 import { withDeadline } from "./jev-io.mjs";
 import { realpath } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -8,7 +8,7 @@ import { classifyLifecycle, withDecisionMetrics } from "./jev.mjs";
 export function lifecycleNotice({ structuredTool = false, explicitIdentity = structuredTool } = {}) {
     const input = '{"kind":"recovery|outcome|review_policy|completion","job_id":"JOB_ID","task_id":"TASK_ID","prompt":"current verbatim user request","history":[{"role":"assistant","text":"visible execution evidence"}]}';
     const call = structuredTool
-        ? `call the Taskix tool with args ["lifecycle","classify",JSON.stringify(input)], where input is ${input}.${explicitIdentity ? " Supply the current session_id and cwd." : ""}`
+        ? `call the Taskix tool with {"method":"lifecycle.classify","params":${input}}.${explicitIdentity ? " Supply the current session_id and cwd." : ""}`
         : `node ${JSON.stringify(fileURLToPath(import.meta.url))} SESSION_ID with JSON ${input} on stdin.`;
     return `Before the final Task completes an ACTIVE Job, classify kind=completion to decide pending_review versus completed from the whole Job. Execute its guarded atomic completion command after acceptance verification. Before Task recovery or outcome transitions, use the read-only decision helper: ${call} Reuse routed review_policy; reassess if scope changes. On status=agent use the existing main-Agent workflow. ready still requires actual acceptance verification; it is never Job approval.`;
 }
@@ -37,7 +37,7 @@ async function assessLifecycleMeasured(input, options, runner, settings) {
                 signal.throwIfAborted();
                 return result;
             };
-            const context = (await checkedRunner(["routing", "snapshot"], scoped)).result;
+            const context = (await readDecisionFacts("routing.snapshot", {}, scoped, checkedRunner)).result;
             const target = context?.routing?.candidates?.find(c => c.job.id === input.job_id);
             if (!target || context.routing.complete !== true) return fallback("incomplete_context");
             const transition = input.transition || "done";
@@ -54,7 +54,7 @@ async function assessLifecycleMeasured(input, options, runner, settings) {
                 // Read only an explicitly named target, retaining the same fact fields
                 // and SQL-equivalent text bounds; do not enumerate terminal history.
                 if (!target.tasks.some(t => t.id === input.task_id)) {
-                    const task = (await checkedRunner(["task", "show", input.task_id], scoped)).result;
+                    const task = (await readDecisionFacts("task.show", { id: input.task_id }, scoped, checkedRunner)).result;
                     if (task?.id !== input.task_id || task.job_id !== input.job_id || task.project_id !== context.project_id) return fallback("missing_target");
                     if (task.title.length > 300 || (task.reason?.length || 0) > 1000) return fallback("incomplete_context");
                     target.tasks.push(task);
@@ -66,19 +66,28 @@ async function assessLifecycleMeasured(input, options, runner, settings) {
             const decision = result.decision;
             if (decision.action === "agent") return fallback(decision.reason);
             scoped.signal.throwIfAborted();
-            let args = [];
-            if (input.kind === "review_policy") args = ["job", "update", decision.job_id, "--review-policy", decision.review_policy, "--expect-revision", String(decision.job_revision)];
-            else if (input.kind === "completion") {
-                args = transition === "submit" ? ["job", "submit", decision.job_id] : ["task", transition, input.task_id];
-                args.push("--review-policy", decision.review_policy, "--expect-job-revision", String(decision.job_revision),
-                    "--expect-revision", String(transition === "submit" ? decision.job_revision : completionTask.revision));
+            let method, params;
+            if (input.kind === "review_policy") {
+                method = "job.update";
+                params = { id: decision.job_id, review_policy: decision.review_policy, expect_revision: decision.job_revision };
+            } else if (input.kind === "completion") {
+                const submit = transition === "submit";
+                method = submit ? "job.submit" : `task.${transition}`;
+                params = { id: submit ? decision.job_id : input.task_id, review_policy: decision.review_policy,
+                    expect_job_revision: decision.job_revision, expect_revision: submit ? decision.job_revision : completionTask.revision };
             } else {
                 const command = { resume: "claim", retry: "retry", reopen: "reopen", cancel: "cancel", release: "release", wait: "wait", block: "block", fail: "fail" }[decision.action];
-                if (command) args = ["task", command, decision.task_id, "--expect-revision", String(decision.task_revision)];
+                if (command) {
+                    method = `task.${command}`;
+                    params = { id: decision.task_id, expect_revision: decision.task_revision };
+                }
             }
-            return { status: "selected", decision, args,
+            const required = ["wait", "block", "fail", "release"].includes(decision.action);
+            const output = options.rpc ? { request: method ? { method, params } : null, required_params: required ? ["reason"] : [] }
+                : { args: method ? [...method.split("."), params.id, ...Object.entries(params).filter(([k]) => k !== "id")
+                    .flatMap(([k,v]) => ["--" + k.replaceAll("_","-"), String(v)])] : [], required_arguments: required ? ["--reason"] : [] };
+            return { status: "selected", decision, ...output,
                 ...(input.kind === "completion" ? { instruction: "Verify actual Task acceptance, then execute this atomic completion command with the current lease. On conflict refresh and reassess. This does not approve an already pending Job." } : {}),
-                required_arguments: ["wait", "block", "fail", "release"].includes(decision.action) ? ["--reason"] : [],
                 ...(decision.requires_verification ? { instruction: "Verify all Task acceptance criteria against actual outputs before task done; retain the current lease and expected revision. Do not approve the Job." } : {}) };
         });
     } catch { return fallback("lifecycle_unavailable"); }

@@ -21,6 +21,7 @@ mod decisions;
 pub(crate) mod logging;
 #[cfg(unix)]
 mod login_environment;
+mod rpc;
 
 pub async fn serve(cli: &Cli) -> Result<Value> {
     #[cfg(unix)]
@@ -207,6 +208,9 @@ impl Application {
     }
 
     async fn handle(&self, request: Value) -> Result<Value> {
+        if request.get("jsonrpc").is_some() || request.get("method").is_some() {
+            return Ok(self.rpc(request).await);
+        }
         match request["op"].as_str() {
             Some("command") => self.command(serde_json::from_value(request)?).await,
             Some("status") => Ok(json!({
@@ -274,6 +278,10 @@ impl Application {
                 "select configuration when connecting to the service"
             );
         }
+        self.execute(cli).await
+    }
+
+    async fn execute(&self, mut cli: Cli) -> Result<Value> {
         cli.config = Some(self.path.clone());
         let tasks = self.tasks.read().await.clone();
         if let Some(result) = crate::excluded_context(&cli, &tasks.config().tracking)? {

@@ -51,7 +51,7 @@ test('native_hooks_inject_context_and_capture_only_visible_native_messages', asy
     const first = await f.event('PreInvocation', { invocationNum: 0, initialNumSteps: 1 });
     const notice = first.injectSteps.map(step => step.ephemeralMessage).join('\n');
     assert.match(notice, /native:step:0/);
-    assert.match(notice, /"conversation","classify"/);
+    assert.match(notice, /"conversation\.classify"/);
     assert.doesNotMatch(notice, /discussion\.mjs|Supply the current session_id/);
     assert.equal(f.captures[0].turn_id, 'native:step:0');
     assert.ok(Number.isSafeInteger(f.captures[0].messages[0].completed_at_ms));
@@ -76,7 +76,7 @@ test('native_session_start_advertises_the_lifecycle_tool_without_explicit_identi
     } } });
     const start = await f.event('SessionStart');
     const notice = start.injectSteps[0].ephemeralMessage;
-    assert.match(notice, /"lifecycle","classify"/);
+    assert.match(notice, /"lifecycle\.classify"/);
     assert.doesNotMatch(notice, /lifecycle\.mjs|Supply the current session_id/);
 });
 

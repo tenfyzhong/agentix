@@ -13,15 +13,14 @@ shortened workflow.
 In Codex, use the bundled Taskix MCP tool for all agent Taskix operations. Pass
 the current absolute worktree path as `cwd` and the hook's session ID as
 `session_id`. For discussion selection, also pass the hook's `turn_id` as a
-separate field. Begin `args` with the subcommand and pass each argument as a
-string, for example `"args": ["project", "check"]`. The MCP tool requests JSON and
-supplies the session, executor, and current lease. Leave `--json`, `--session`,
-`--executor`, `--lease-token`, and `--actor` out of `args`, including their values.
-If the tool or service is unavailable, report the failure to the user.
+separate field. Supply a dot-separated `method` and a `params` object, for example
+`{"method":"project.check","params":{},"cwd":"/absolute/worktree","session_id":"HOST_SESSION"}`.
+The host supplies the executor, session and current lease. Pass numbers, arrays,
+booleans and text as JSON values. If the tool or service is unavailable, report the failure to the user.
 
-Publish a drafted Plan directly with `["plan", "create", "TASK_ID", "--body", planText]`.
-Use `--file` only for an existing readable file. After a failed Plan write,
-correct the input and publish successfully before calling `task start`.
+Publish a drafted Plan with `{"method":"plan.create","params":{"task":"TASK_ID","body":"Plan text"}}`.
+Use `file` only for an existing readable file. After publication succeeds, call
+`{"method":"task.start","params":{"id":"TASK_ID"}}`.
 
 On other hosts, use their native `taskix` tool when available. Use the CLI
 examples on shell-only hosts. Read the [command reference](references/commands.md)

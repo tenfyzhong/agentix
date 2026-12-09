@@ -28,11 +28,8 @@ async fn serves_task_transactions_and_resumes_projections_with_memory_disabled()
         .kill_on_drop(true);
     let client = IpcClient::new(&config, ServiceConfig::default()).unwrap();
     let mut server = start(&mut command, &client).await;
+    let project = register_project_over_rpc(&client, dir.path()).await;
     let request = |args: &[&str]| json!({"op":"command","args":args,"cwd":dir.path()});
-    let project = client
-        .call(request(&["project", "register", "--name", "Test Project"]))
-        .await
-        .unwrap();
     let project_id = project["result"]["id"].as_str().unwrap();
     let job = request(&[
         "--project",
@@ -213,6 +210,61 @@ async fn start_decision_fixture() -> DecisionFixture {
         server,
         upstream,
     }
+}
+
+async fn register_project_over_rpc(client: &IpcClient, cwd: &std::path::Path) -> Value {
+    let rpc = |method: &str, params: Value| {
+        json!({
+            "jsonrpc":"2.0", "id":"request-1", "method":method, "params":params,
+            "context":{"cwd":cwd,"session":"rpc-test","executor":"agent:codex:rpc-test"}
+        })
+    };
+    let checked = client.call(rpc("project.check", json!({}))).await.unwrap();
+    assert_eq!(checked["id"], "request-1");
+    assert_eq!(checked["result"]["result"]["tracking"]["enabled"], true);
+    for version in [json!("1.0"), Value::Null] {
+        let mut invalid = rpc("context", json!({}));
+        invalid["jsonrpc"] = version;
+        let reply = client.call(invalid).await.unwrap();
+        assert_eq!(reply["id"], "request-1");
+        assert_eq!(reply["error"]["code"], -32600);
+    }
+    for (method, params, code) in [
+        ("context", json!(["wrong"]), -32602),
+        ("init", json!({}), -32601),
+        (
+            "issue.update",
+            json!({"id":"test","clear_type":true,"issue_type":"bug"}),
+            -32602,
+        ),
+        ("conversation.attach", json!({"job":"j","turns":[]}), -32602),
+        (
+            "job.create",
+            json!({"title":"t","issue_revision":2}),
+            -32602,
+        ),
+        (
+            "task.done",
+            json!({"id":"t","review_policy":"required"}),
+            -32602,
+        ),
+        ("task.unknown", json!({}), -32601),
+        ("task.list", json!({"ready":"true"}), -32602),
+        ("context", json!({"session":"foreign"}), -32602),
+        (
+            "plan.create",
+            json!({"task":"t","body":"hello","file":"other"}),
+            -32602,
+        ),
+    ] {
+        let invalid = client.call(rpc(method, params)).await.unwrap();
+        assert_eq!(invalid["error"]["code"], code, "{invalid}");
+    }
+    let reply = client
+        .call(rpc("project.register", json!({"name":"Test Project"})))
+        .await
+        .unwrap();
+    reply["result"].clone()
 }
 
 #[cfg(unix)]

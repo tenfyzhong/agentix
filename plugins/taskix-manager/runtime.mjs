@@ -9,7 +9,7 @@ import { stageTranscript, discussionNotice, selectDiscussion } from "./discussio
 import { visibleMessage, transcriptConversation, recordMessages } from "./conversation.mjs";
 import { routePrompt, withJevMetrics } from "./jev.mjs";
 import { routingReceipt } from "./routing-state.mjs";
-import { runTaskix, HOOK_IPC_TIMEOUT_MS, isTaskixUnavailable, parseTaskixArgs, validateManagedOptions, selectedTaskixConfig } from "./taskix-cli.mjs";
+import { runTaskix, runRpc, rpcToolSchema, HOOK_IPC_TIMEOUT_MS, isTaskixUnavailable, parseTaskixArgs, validateManagedOptions, selectedTaskixConfig } from "./taskix-cli.mjs";
 import { agentFallback } from "./routing-context.mjs";
 export { buildArgs, runTaskix } from "./taskix-cli.mjs";
 
@@ -28,9 +28,19 @@ function skillContext(context, env = taskEnvironment()) {
     };
 }
 
-function workflowContext(context) {
-    const ownership = "Resolve whether the prompt continues an existing delivery before creating a new Job or choosing its review policy. Git or gh delivery requests such as git commit, git push, gh pr create, and gh pr edit are supplements when they concern a PENDING_REVIEW Job's changes, even when the prompt only says commit or create a PR. Inspect context.previous_job and the conversation/worktree evidence; if no candidate is exposed, inspect this Project's Jobs with job list --pending-review and confirm which delivery the user means. Do not select a Job from tool names alone. For a related pending delivery, run job followup JOB_ID --prompt ORIGINAL_TEXT with the current executor/session before delivery work; this returns the same Job to ACTIVE. Add new Tasks, retaining all old Tasks as dependencies and preserving the original prompt. Do not create a separate operational Job for that supplement. Independent requests and requests after COMPLETED get new Jobs; do not reopen a Job merely because another prompt arrived.";
-    const policy = "Resolve current Job ownership first. Preserve its existing single Issue association; do not replace it from keyword similarity. Otherwise compare the current actionable request semantically against context.issue_candidates (same-Project TODO/ACTIVE summaries), selecting at most one Issue. An explicit requested_issue_id has priority; a conflicting owned Job requires reassessment. Before linking, run obsidian sync ISSUE_ID then issue show ISSUE_ID and read its full requirement, acceptance criteria and Milestone goal. Pass --issue ISSUE_ID --issue-revision REVISION --issue-content-hash HASH on job create/update/followup and the Job --expect-revision for an existing Job. Ambiguous or incomplete evidence needs main-Agent investigation, without a classification subagent. No match means an independent Job. Linking or planning does not start the Issue; the first successful task start activates TODO atomically. Job completion never approves the Issue; submit it separately when all related Jobs are terminal, and leave human Issue acceptance separate.\n" + "For independent investigation-only, document-only, or simple Git operation Jobs, set --review-policy none so finished work completes directly. Review policy applies to the whole Job, including prior implementation and supplements. Do not downgrade required review merely because the latest Task only commits, pushes, or creates/updates a PR. Keep required review for code changes or mixed implementation Jobs.";
+function requestHint(native, method, params) {
+    if (native) return JSON.stringify({ method, params });
+    const args = method.split(".");
+    for (const [name, value] of Object.entries(params)) {
+        if (name !== "id") args.push("--" + name.replaceAll("_", "-"));
+        if (value !== true) args.push(String(value));
+    }
+    return args.join(" ");
+}
+
+function workflowContext(context, native) {
+    const ownership = `Resolve whether the prompt continues an existing delivery before creating a new Job or choosing its review policy. Git or gh delivery requests such as git commit, git push, gh pr create, and gh pr edit are supplements when they concern a PENDING_REVIEW Job's changes, even when the prompt only says commit or create a PR. Inspect context.previous_job and the conversation/worktree evidence; if no candidate is exposed, inspect this Project's Jobs with ${requestHint(native,"job.list",{pending_review:true})} and confirm which delivery the user means. Do not select a Job from tool names alone. For a related pending delivery, run ${requestHint(native,"job.followup",{id:"JOB_ID",prompt:"ORIGINAL_TEXT"})} with the current executor/session before delivery work; this returns the same Job to ACTIVE. Add new Tasks, retaining all old Tasks as dependencies and preserving the original prompt. Do not create a separate operational Job for that supplement. Independent requests and requests after COMPLETED get new Jobs; do not reopen a Job merely because another prompt arrived.`;
+    const policy = `Resolve current Job ownership first. Preserve its existing single Issue association; do not replace it from keyword similarity. Otherwise compare the current actionable request semantically against context.issue_candidates (same-Project TODO/ACTIVE summaries), selecting at most one Issue. An explicit requested_issue_id has priority; a conflicting owned Job requires reassessment. Before linking, run obsidian sync ISSUE_ID then issue show ISSUE_ID and read its full requirement, acceptance criteria and Milestone goal. Pass ${native ? "the issue, numeric issue_revision and issue_content_hash fields" : "--issue ISSUE_ID --issue-revision REVISION --issue-content-hash HASH"} on job create/update/followup and the Job ${native ? "expect_revision" : "--expect-revision"} for an existing Job. Ambiguous or incomplete evidence needs main-Agent investigation, without a classification subagent. No match means an independent Job. Linking or planning does not start the Issue; the first successful task start activates TODO atomically. Job completion never approves the Issue; submit it separately when all related Jobs are terminal, and leave human Issue acceptance separate.\nFor independent investigation-only, document-only, or simple Git operation Jobs, set ${native ? "review_policy to none" : "--review-policy none"} so finished work completes directly. Review policy applies to the whole Job, including prior implementation and supplements. Do not downgrade required review merely because the latest Task only commits, pushes, or creates/updates a PR. Keep required review for code changes or mixed implementation Jobs.`;
     const candidate = context?.previous_job?.status === "PENDING_REVIEW"
         ? "The previous Job is pending review. "
         : "";
@@ -47,26 +57,28 @@ function cancellationContext(context) {
 
 function deferPrompt(context, routed, routing) {
     if (routing.telemetry) routing.telemetry.outcome = { action: "agent", reason: routed.decision.reason };
-    return agentFallback(skillContext(context, routing.env), routed);
+    return agentFallback(skillContext(context, routing.env), routed, routing.structuredTool);
 }
 
 async function promptContext(prompt, context, options, runner, routing, history = []) {
     const routed = await routePrompt({ prompt, context, options, runner, history, ...routing });
-    if (!routed) return `${workflowContext(context)}\n${JSON.stringify(skillContext(context, routing.env))}`;
+    if (!routed) return `${workflowContext(context, routing.structuredTool)}\n${JSON.stringify(skillContext(context, routing.env))}`;
     if (routed.decision.action === "agent") return deferPrompt(context, routed, routing);
     const { action, job_id: jobId, issue_id: issueId } = routed.decision;
+    const native = routing.structuredTool;
+    const guarded = (method, revision) => requestHint(native, method, { id: jobId, expect_revision: revision });
     const instruction = {
-        followup: `Run job followup ${jobId} --expect-revision ${routed.context.job?.revision} with the verbatim current prompt and current executor/session before adding Tasks. Preserve original Prompt, old Task dependencies and required review.`,
+        followup: `Run ${guarded("job.followup", routed.context.job?.revision)} with the verbatim current prompt and current executor/session before adding Tasks. Preserve original Prompt, old Task dependencies and required review.`,
         resume: `Continue ACTIVE Job ${jobId}; inspect its Tasks and reclaim the waiting Task as appropriate. Do not use job followup for ACTIVE Jobs.`,
         new_job: "Create a new Job for this requirement; preserve the verbatim prompt. Review policy: required for code/mixed work, none for independent investigation/docs/operations.",
-        approve: `The user accepts delivery. Run job approve ${jobId} --expect-revision ${routed.decision.job_revision}; this records the user decision, not agent self-approval.`,
-        reject: `The user rejects delivery. Run job reject ${jobId} --expect-revision ${routed.decision.job_revision} with a concrete --reason from the user request. Preserve completed Tasks.`,
-        cancel: `The user abandons this Job. Run job cancel ${jobId} --expect-revision ${routed.decision.job_revision}. Preserve completed results; do not roll back changes automatically.`,
+        approve: `The user accepts delivery. Run ${guarded("job.approve", routed.decision.job_revision)}; this records the user decision, not agent self-approval.`,
+        reject: `The user rejects delivery. Run ${guarded("job.reject", routed.decision.job_revision)} with a concrete ${native ? "reason" : "--reason"} from the user request. Preserve completed Tasks.`,
+        cancel: `The user abandons this Job. Run ${guarded("job.cancel", routed.decision.job_revision)}. Preserve completed results; do not roll back changes automatically.`,
         task_action: `Resolve the exact Task in Job ${jobId} and call the lifecycle recovery helper before retry, reopen, cancel or release. Do not reopen the whole Job as a followup merely for this operation.`,
         discussion: `${jobId ? `Discussion about Job ${jobId}. ` : ""}Answer the user; this prompt does not request a Job lifecycle change.`,
     }[action];
-    const policy = routed.decision.review_policy ? ` Review policy: ${routed.decision.review_policy}. Pass --review-policy ${routed.decision.review_policy} on creation; for existing Jobs preserve required or upgrade none to required with job update and its current --expect-revision before implementation.` : "";
-    const issue = issueId ? ` Preserve or associate this single Issue: --issue ${issueId} --issue-revision ${routed.decision.issue_revision} --issue-content-hash ${routed.decision.issue_content_hash}. Use the current Job --expect-revision for an existing Job. Its complete document was reread; if evidence changes, reread before writing. The first successful task start activates a TODO Issue; Job completion does not complete it.` : "";
+    const policy = routed.decision.review_policy ? ` Review policy: ${routed.decision.review_policy}. Pass ${native ? "review_policy" : "--review-policy"} ${routed.decision.review_policy} on creation; for existing Jobs preserve required or upgrade none to required with job update and its current ${native ? "expect_revision" : "--expect-revision"} before implementation.` : "";
+    const issue = issueId ? ` Preserve or associate this single Issue: ${native ? JSON.stringify({issue:issueId, issue_revision:routed.decision.issue_revision, issue_content_hash:routed.decision.issue_content_hash}) : `--issue ${issueId} --issue-revision ${routed.decision.issue_revision} --issue-content-hash ${routed.decision.issue_content_hash}`}. Use the current Job ${native ? "expect_revision" : "--expect-revision"} for an existing Job. Its complete document was reread; if evidence changes, reread before writing. The first successful task start activates a TODO Issue; Job completion does not complete it.` : "";
     return `Taskix route: ${action}. ${instruction}${policy}${issue} Context excerpts are bounded; use job/task show for full details when needed. Use the taskix-manager skill when executing tracked work. If new evidence contradicts this route, inspect taskix context before any write.\n${JSON.stringify(skillContext(routed.context, routing.env))}`;
 }
 
@@ -183,7 +195,7 @@ export async function runHook(event, runner = runTaskix, routing = {}) {
         return {
             hookSpecificOutput: {
                 hookEventName: "SessionStart",
-                additionalContext: `Task session: ${event.session_id}. Use the taskix-manager skill for tracked work.${toolHint}\n${workflowContext(context.result)}\n${JSON.stringify(skillContext(context.result, routing.env))}`,
+                additionalContext: `Task session: ${event.session_id}. Use the taskix-manager skill for tracked work.${toolHint}\n${workflowContext(context.result, routing.structuredTool)}\n${JSON.stringify(skillContext(context.result, routing.env))}`,
             },
         };
     }
@@ -199,7 +211,7 @@ export async function runHook(event, runner = runTaskix, routing = {}) {
         const context = await runner(["context"], options);
         const notice = [discussion, cancellationContext(context.result) ||
             (event.hook_event_name === "PreToolUse" && !(enabled && await routingReceipt(event, "read", routing.cacheDir)) && (context.result.previous_job?.status === "PENDING_REVIEW" || context.result.issue_candidates?.length)
-                ? `${workflowContext(context.result)}\n${JSON.stringify(skillContext(context.result, routing.env))}`
+                ? `${workflowContext(context.result, routing.structuredTool)}\n${JSON.stringify(skillContext(context.result, routing.env))}`
                 : undefined)].filter(Boolean).join("\n");
         if (notice)
             return {
@@ -217,11 +229,7 @@ export function registerExtension(
     host,
     commandRunner = runTaskix,
     timers = globalThis,
-    parameters = {
-        type: "object",
-        properties: { args: { type: "array", items: { type: "string" } } },
-        required: ["args"],
-    },
+    parameters = rpcToolSchema,
     routing = {},
 ) {
     let active;
@@ -464,8 +472,8 @@ export function registerExtension(
             if (state.prompt) await recordMessages([state.prompt], runner, state.options, undefined, {turn_id:state.turn,source:host});
         }
         const options = optionsFor(ctx);
-        const settings = commandRunner === runTaskix && !routing.env
-            ? { ...routing, env: await hostEnvironment(options) } : routing;
+        const settings = { ...routing, structuredTool: true };
+        if (commandRunner === runTaskix && !settings.env) settings.env = await hostEnvironment(options);
         const memory = memoryContext(event.prompt, state?.turn || event.turnId || event.turn_id, options, runner, { ...settings, requireEnabled: true });
         let content;
         if (decisionConfigured(settings.env)) {
@@ -490,23 +498,40 @@ export function registerExtension(
         name: "taskix",
         label: "Task board",
         description:
-            "Manage Project/Milestone/Issue/Job/Task/Plan through taskix. Pass argument strings, not a shell command. The host supplies session, executor, and the current lease token. Use the taskix-manager skill for workflow and document rules.",
+            "Manage Project/Milestone/Issue/Job/Task/Plan through taskix. Supply a method and named JSON params. The host supplies session, executor, and the current lease token. Use the taskix-manager skill for workflow and document rules.",
         parameters,
         async execute(toolCallId, params, signal, _onUpdate, ctx) {
             const options = { ...optionsFor(ctx), signal };
-            const { args } = params;
-            const parsed = parseTaskixArgs(args);
-            validateManagedOptions(args, parsed);
-            const config = parsed.options.findLast(option => option.name === "--config");
-            if (config) {
-                if (!config.value) throw new Error("--config requires a file path");
-                options.config = config.value;
+            const { method, params: fields, args } = params;
+            const native = method !== undefined;
+            let kind, command, identifier, explicitKey;
+            if (native) {
+                if (typeof method !== "string" || !/^[a-z][a-z-]*(?:\.[a-z][a-z-]*)*$/.test(method)
+                    || !fields || typeof fields !== "object" || Array.isArray(fields) || args !== undefined)
+                    throw new Error("Taskix requires a method and named JSON params");
+                for (const key of ["config", "session", "executor", "lease_token", "actor", "json", "offline"]) {
+                    if (Object.hasOwn(fields, key)) throw new Error(`Parameter managed by the host: ${key}`);
+                }
+                [kind, command] = method.split(".");
+                identifier = kind === "plan" ? fields.task : fields.id;
+                explicitKey = fields.idempotency_key;
+            } else {
+                // Older hosts can finish calls issued against the previous tool schema.
+                const parsed = parseTaskixArgs(args);
+                validateManagedOptions(args, parsed);
+                const config = parsed.options.findLast(option => option.name === "--config");
+                if (config) {
+                    if (!config.value) throw new Error("--config requires a file path");
+                    options.config = config.value;
+                }
+                [kind, command, identifier] = parsed.positional;
+                explicitKey = parsed.options.find(option => option.name === "--idempotency-key")?.value;
             }
-            const [kind, command, identifier] = parsed.positional;
-            if (command === "classify" && (kind === "lifecycle" || kind === "conversation")) {
-                if (args.length !== 3 || args[0] !== kind || args[1] !== command)
+            if (native ? ["lifecycle.classify", "conversation.classify"].includes(method) : command === "classify" && (kind === "lifecycle" || kind === "conversation")) {
+                if (!native && (args.length !== 3 || args[0] !== kind || args[1] !== command))
                     throw new Error(`${kind} classify requires exactly one JSON argument`);
-                const input = JSON.parse(identifier);
+                const input = native ? fields : JSON.parse(identifier);
+                if (native) options.rpc = true;
                 const result = kind === "lifecycle"
                     ? await assessLifecycle(input, options, commandRunner, routing)
                     : await selectDiscussion({ target: input, current_turn: stateFor(ctx)?.turn ?? ctx.turnId },
@@ -515,15 +540,15 @@ export function registerExtension(
             }
             let key;
             if (writeActions.has(command)) {
-                const explicit = parsed.options.find(option => option.name === "--idempotency-key");
-                if (!explicit) options.idempotencyKey = `${host}:${options.session}:${toolCallId}`;
-                key = options.idempotencyKey ?? explicit?.value;
+                if (explicitKey === undefined) options.idempotencyKey = `${host}:${options.session}:${toolCallId}`;
+                key = options.idempotencyKey ?? explicitKey;
             }
             const planWrite = kind === "plan" && ["create", "revise"].includes(command);
             const taskWrite = kind === "task" && command !== "claim" && (writeActions.has(command) || command === "heartbeat");
             if (identifier && (planWrite || taskWrite)) {
                 const currentToken = async () => {
-                    const task = await commandRunner(["task", "show", "--", identifier], options);
+                    const task = native ? await runRpc("task.show", { id: identifier }, options)
+                        : await commandRunner(["task", "show", "--", identifier], options);
                     const lease = task.result.lease;
                     return lease && lease.session_ref === options.session ? lease.token : undefined;
                 };
@@ -545,7 +570,7 @@ export function registerExtension(
                     throw error;
                 }
             }
-            const result = await commandRunner(args, options);
+            const result = native ? await runRpc(method, fields, options) : await commandRunner(args, options);
             return {
                 content: [{ type: "text", text: JSON.stringify(result) }],
                 details: result,

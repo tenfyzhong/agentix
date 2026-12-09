@@ -63,8 +63,8 @@ test("bundled_hooks_select_host_specific_decision_instructions", {
             CLAUDE_PLUGIN_ROOT: host === "claude" ? root : f.dir,
         };
         for (const [event, operation, helper] of [
-            ["SessionStart", /"lifecycle","classify"/, /node .*lifecycle\.mjs/],
-            ["PreToolUse", /"conversation","classify"/, /node .*discussion\.mjs/],
+            ["SessionStart", /"lifecycle\.classify"/, /node .*lifecycle\.mjs/],
+            ["PreToolUse", /"conversation\.classify"/, /node .*discussion\.mjs/],
         ]) {
             const result = await run(f, { hook_event_name: event, session_id: host, cwd: f.dir,
                 turn_id: "turn-1", transcript_path: transcript }, env, hooks[event][0].hooks[0].command);

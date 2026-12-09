@@ -73,9 +73,10 @@ for (const distribution of ["directory", "npm_tarball"]) {
                 install({ on: event => events.push(event), registerTool: tool => tools.push(tool) });
                 assert.equal(events.includes("agent_settled"), host === "pi");
                 assert.equal(tools[0].name, "taskix");
-                assert.deepEqual(tools[0].parameters, {
-                    type: "object", properties: { args: { type: "array", items: { type: "string" } } }, required: ["args"],
-                });
+                assert.deepEqual(tools[0].parameters.required, ["method", "params"]);
+                assert.equal(tools[0].parameters.properties.method.type, "string");
+                assert.equal(tools[0].parameters.properties.params.type, "object");
+                assert.equal(tools[0].parameters.additionalProperties, false);
                 assert.deepEqual(Object.getOwnPropertySymbols(tools[0].parameters), []);
             }
         `;

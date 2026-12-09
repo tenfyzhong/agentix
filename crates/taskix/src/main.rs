@@ -59,9 +59,11 @@ struct Cli {
     command: Command,
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 enum Command {
     /// Print configured environment exports for the calling shell.
+    #[serde(skip)]
     Env {
         /// Override automatic shell detection.
         #[arg(long, value_parser = ["sh", "bash", "zsh", "fish", "powershell", "pwsh"])]
@@ -78,8 +80,10 @@ enum Command {
         action: issues::MilestoneCommand,
     },
     /// Run Taskix services until interrupted.
+    #[serde(skip)]
     Serve,
     /// Reload configuration for future service work.
+    #[serde(skip)]
     Reload,
     /// Maintain and retrieve project memory through a local service.
     Memory {
@@ -92,11 +96,13 @@ enum Command {
         action: ConversationCommand,
     },
     /// Print a shell completion script without loading task configuration.
+    #[serde(skip)]
     Completions {
         #[arg(value_enum)]
         shell: Shell,
     },
     /// Create configuration, initialize `SQLite` storage, and generate task documents.
+    #[serde(skip)]
     Init(Init),
     /// Install and configure Obsidian task views in the configured vault.
     Obsidian {
@@ -104,8 +110,10 @@ enum Command {
         action: ObsidianCommand,
     },
     /// Check service configuration, availability, Plan files and document synchronization.
+    #[serde(skip)]
     Doctor,
     /// Inspect task management, Memory, Decisions and metrics availability.
+    #[serde(skip)]
     Status,
     /// Regenerate task documents from the current database state.
     Sync {
@@ -157,7 +165,8 @@ enum Command {
     },
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 enum ConversationCommand {
     /// Read pending turns in source order, including their selection revision.
     List {
@@ -182,7 +191,8 @@ enum ConversationCommand {
     },
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 enum RoutingCommand {
     /// Inspect optional decision statistics without loading the task database.
     Metrics {
@@ -197,7 +207,8 @@ enum RoutingCommand {
     Revision { job_id: String },
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 enum ObsidianCommand {
     /// Read the Obsidian connection configuration without loading task records.
     Connection,
@@ -208,6 +219,7 @@ enum ObsidianCommand {
     /// Query registered notes and authoritative status properties without lease credentials.
     Snapshot,
     /// Install native Bases task boards (Obsidian 1.14+) and Taskix Sync, then reload the vault.
+    #[serde(skip)]
     Setup {
         /// Skip Obsidian CLI calls; close Obsidian before setup and reopen it afterward.
         #[arg(long)]
@@ -225,7 +237,8 @@ struct Init {
     database: Option<PathBuf>,
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 enum ProjectCommand {
     /// Check automatic tracking policy without opening storage.
     Check {
@@ -274,7 +287,7 @@ enum ProjectCommand {
     Unarchive { id: String },
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Deserialize)]
 #[allow(clippy::struct_excessive_bools)] // Independent clap filter flags with explicit conflicts.
 struct JobList {
     #[arg(long, conflicts_with = "unassociated")]
@@ -296,7 +309,8 @@ struct JobList {
     #[arg(long)]
     created_to: Option<String>,
 }
-#[derive(Subcommand)]
+#[derive(Subcommand, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 enum JobCommand {
     /// Resume a pending Job with a supplemental user prompt.
     Followup {
@@ -395,17 +409,17 @@ enum JobCommand {
     Unarchive { id: String },
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Deserialize)]
 struct Reason {
     id: String,
     #[arg(long)]
     reason: String,
 }
-#[derive(Args)]
+#[derive(Args, serde::Deserialize)]
 struct TaskId {
     id: String,
 }
-#[derive(Args)]
+#[derive(Args, serde::Deserialize)]
 struct CompletionId {
     id: String,
     /// Apply a provider completion decision atomically with this transition.
@@ -425,7 +439,8 @@ impl CompletionId {
         request
     }
 }
-#[derive(Subcommand)]
+#[derive(Subcommand, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 enum TaskCommand {
     /// Add a Task to a Job and create its note without publishing a Plan.
     Add {
@@ -484,7 +499,7 @@ enum TaskCommand {
     /// Return a DONE or CANCELLED Task to TODO so it can be claimed again.
     Reopen(TaskId),
 }
-#[derive(Args)]
+#[derive(Args, serde::Deserialize)]
 struct PlanBody {
     task: String,
     #[arg(
@@ -497,7 +512,8 @@ struct PlanBody {
     #[arg(long, value_hint = clap::ValueHint::FilePath)]
     file: Option<PathBuf>,
 }
-#[derive(Subcommand)]
+#[derive(Subcommand, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 enum PlanCommand {
     /// Publish a Plan from --body or --file while holding the Task lease.
     Create(PlanBody),
@@ -506,7 +522,7 @@ enum PlanCommand {
     /// Show the current Plan's metadata and absolute file path for a Task.
     Show { task: String },
 }
-#[derive(Args)]
+#[derive(Args, serde::Deserialize)]
 struct EventMaintenanceArgs {
     #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(i64).range(1..=36500))]
     retain_days: i64,
@@ -521,7 +537,7 @@ struct EventMaintenanceArgs {
     vacuum: bool,
 }
 
-#[derive(Args)]
+#[derive(Args, serde::Deserialize)]
 struct EventPolicyArgs {
     #[arg(long)]
     enabled: Option<bool>,
@@ -531,10 +547,12 @@ struct EventPolicyArgs {
     interval_seconds: Option<i64>,
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 enum EventCommand {
     /// Drain pending maintenance in a detached Taskix process.
     #[command(hide = true)]
+    #[serde(skip)]
     Worker {
         #[arg(long)]
         database: PathBuf,
@@ -553,7 +571,8 @@ enum EventCommand {
         limit: i64,
     },
 }
-#[derive(Subcommand)]
+#[derive(Subcommand, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 enum HookCommand {
     /// Record visible user/assistant messages from a JSON array in the session Job.
     Record {
@@ -1507,7 +1526,7 @@ async fn plan(cli: &Cli, service: &Service, action: &PlanCommand) -> Result<Valu
         (Some(body), _) => body.clone(),
         (_, Some(path)) => tokio::fs::read_to_string(cli.resolve_path(path)?)
             .await
-            .context("Could not read the Plan from --file. Supply an existing file or pass the Plan text with --body")?,
+            .context("Could not read the Plan file. Supply an existing file or provide the Plan body directly")?,
         _ => bail!("Plan body is required"),
     };
     mutate(
