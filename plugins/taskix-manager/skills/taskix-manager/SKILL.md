@@ -18,9 +18,14 @@ separate field. Supply a dot-separated `method` and a `params` object, for examp
 The host supplies the executor, session and current lease. Pass numbers, arrays,
 booleans and text as JSON values. If the tool or service is unavailable, report the failure to the user.
 
-Publish a drafted Plan with `{"method":"plan.create","params":{"task":"TASK_ID","body":"Plan text"}}`.
-Use `file` only for an existing readable file. After publication succeeds, call
-`{"method":"task.start","params":{"id":"TASK_ID"}}`.
+After claiming a Task, check `current_plan` in the claim result or in
+`task.show`. If it is null, publish the first Plan with
+`{"method":"plan.create","params":{"task":"TASK_ID","body":"Plan text"}}`.
+Otherwise, review the existing Plan with
+`{"method":"plan.show","params":{"task":"TASK_ID"}}`. Reuse it if it still fits,
+or publish changes with `plan.revise` using the same parameters as `plan.create`.
+Use `file` only for an existing readable file. Once the Plan is ready and its
+Task's prerequisites are DONE, call `{"method":"task.start","params":{"id":"TASK_ID"}}`.
 
 On other hosts, use their native `taskix` tool when available. Use the CLI
 examples on shell-only hosts. Read the [command reference](references/commands.md)
