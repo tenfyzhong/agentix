@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { EventEmitter, once } from "node:events";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -9,6 +10,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { discussionNotice } from "../discussion.mjs";
 import { lifecycleNotice } from "../lifecycle.mjs";
+import { runHook } from "../runtime.mjs";
 import { startTaskix, taskService } from "./support/task-service.mjs";
 
 const root = new URL("../", import.meta.url);
@@ -36,6 +38,45 @@ test("Codex checkpoint notices direct the agent to its Taskix tool", () => {
     assert.doesNotMatch(discussion + lifecycle, /node |\.mjs/);
 });
 
+test("Codex /btw skips Taskix routing, discussion capture and lifecycle hooks", async t => {
+    const cwd = await mkdtemp(join(tmpdir(), "codex-side-chat-"));
+    t.after(() => rm(cwd, { recursive: true, force: true }));
+    const transcriptPath = join(cwd, "rollout.jsonl");
+    const meta = {
+        type: "session_meta",
+        payload: { id: "side", forked_from_id: "main", thread_source: "tui_side_chat" },
+    };
+    await writeFile(transcriptPath, JSON.stringify(meta) + "\n");
+    const runner = async args => assert.fail(`The side chat called Taskix with ${args.join(" ")}`);
+    const event = { cwd, session_id: "side", turn_id: "side-turn", transcript_path: transcriptPath, prompt: "How is that job going?" };
+    for (const hookEventName of ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "PreCompact", "Interrupt", "SessionEnd"]) {
+        const result = await runHook({ ...event, hook_event_name: hookEventName }, runner, { structuredTool: true });
+        if (["SessionStart", "UserPromptSubmit"].includes(hookEventName)) {
+            assert.equal(result.hookSpecificOutput?.hookEventName, hookEventName);
+            assert.match(result.hookSpecificOutput.additionalContext, /side conversation.*answer.*without invoking Taskix/i);
+        } else {
+            assert.deepEqual(result, {});
+        }
+    }
+});
+
+test("Codex keeps Taskix enabled for a primary session and regular fork", async t => {
+    const cwd = await mkdtemp(join(tmpdir(), "codex-regular-chat-"));
+    t.after(() => rm(cwd, { recursive: true, force: true }));
+    const transcriptPath = join(cwd, "rollout.jsonl");
+    const runner = async ([kind, operation]) => {
+        if (kind === "project" && operation === "check") return { result: { tracking: { enabled: true } } };
+        assert.ok((kind === "hook" && operation === "session-start") || kind === "context");
+        return { result: {} };
+    };
+    for (const payload of [{ id: "main" }, { id: "regular-fork", forked_from_id: "main" }]) {
+        await writeFile(transcriptPath, JSON.stringify({ type: "session_meta", payload }) + "\n");
+        const output = await runHook({ cwd, session_id: payload.id, transcript_path: transcriptPath,
+            hook_event_name: "SessionStart" }, runner, { structuredTool: true });
+        assert.match(output.hookSpecificOutput.additionalContext, /Use the Taskix MCP tool/);
+    }
+});
+
 function rpc(t, binary, args, options) {
     const child = spawn(binary, args, { ...options, stdio: ["pipe", "pipe", "inherit"] });
     const exited = once(child, "exit");
@@ -45,9 +86,11 @@ function rpc(t, binary, args, options) {
         await exited;
     });
     const pending = new Map();
+    const notifications = new EventEmitter();
     const lines = createInterface({ input: child.stdout });
     lines.on("line", line => {
         const reply = JSON.parse(line);
+        if (reply.id === undefined && reply.method) notifications.emit("notification:" + reply.method, reply.params);
         const waiter = pending.get(reply.id);
         if (waiter) {
             pending.delete(reply.id);
@@ -68,7 +111,7 @@ function rpc(t, binary, args, options) {
         assert.equal(reply.error, undefined, JSON.stringify(reply.error));
         return reply.result;
     };
-    return { send, request };
+    return { send, request, notifications };
 }
 
 async function connect(t, env) {
@@ -173,6 +216,17 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
     assert.deepEqual(await run("job.list", { project: project.id }), []);
     const job = await run("job.create", create);
     assert.equal((await run("conversation.show", { turn: "turn-1" })).job_id, job.id);
+    const otherScope = { session_id: "unrelated-session" };
+    const staged = await invoke("hook.record", { file: messages }, otherScope);
+    assert.ok(!staged.isError, staged.content[0].text);
+    const list = await invoke("conversation.list", {}, otherScope);
+    const { revision: otherRevision } = list.structuredContent.result;
+    const foreignAttach = await invoke("conversation.attach", {
+        job: job.id, expect_revision: job.revision, conversation_revision: otherRevision, turns: ["turn-1"],
+    }, otherScope);
+    assert.equal(foreignAttach.isError, true);
+    assert.match(foreignAttach.content[0].text, /Job belongs to another session/);
+    assert.equal((await run("job.show", { id: job.id })).revision, job.revision);
     const task = await run("task.add", { job: job.id, title: "MCP task" });
     assert.equal((await run("task.list", { job: job.id }))[0].id, task.id);
     const claimed = await run("task.claim", { id: task.id });
@@ -234,21 +288,49 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
     assert.equal((await run("conversation.show", { turn: "turn-2" })).job_id, job.id);
 });
 
-test("installed Codex plugin exposes a callable Taskix tool using a custom service configuration", {
+test("installed Codex plugin tracks the primary thread but skips an attached /btw thread", {
     skip: !process.env.AGENTIX_TEST_CODEX || process.platform === "win32", timeout: 45000,
 }, async t => {
     const codex = process.env.AGENTIX_TEST_CODEX;
-    const { root: cwd, config } = await taskService(t, async ({ id, context }) => ({
-        jsonrpc: "2.0", id, result: { schema_version: 1, ok: true, result: context },
-    }));
-    const env = { ...process.env, HOME: cwd, CODEX_HOME: join(cwd, ".codex"), TASKIX_CONFIG: config };
+    let hookRequests = 0;
+    const { root: cwd, config } = await taskService(t, ({ id, context, op, args }) => {
+        if (op === "host_settings" || args) {
+            hookRequests++;
+            return op === "host_settings" ? {} : { schema_version: 1, ok: true, result: {} };
+        }
+        return { jsonrpc: "2.0", id, result: { schema_version: 1, ok: true, result: context } };
+    });
+    const env = { ...process.env, HOME: cwd, CODEX_HOME: join(cwd, ".codex"), TASKIX_CONFIG: config,
+        XDG_STATE_HOME: join(cwd, "state"), TASKIX_DECISION_ENABLED: "false", TASKIX_MEMORY_ENABLED: "false" };
     await mkdir(env.CODEX_HOME);
+    // Hooks run before inference. End each turn locally without model credentials.
+    const provider = createServer((req, res) => {
+        req.resume();
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "Offline fixture" } }));
+    });
+    provider.listen(0, "127.0.0.1");
+    t.after(() => provider.close());
+    await once(provider, "listening");
+    await writeFile(join(env.CODEX_HOME, "config.toml"), `
+model = "gpt-6-astra"
+model_provider = "fixture"
+[model_providers.fixture]
+name = "Offline fixture"
+base_url = "http://127.0.0.1:${provider.address().port}/v1"
+wire_api = "responses"
+requires_openai_auth = false
+request_max_retries = 0
+stream_max_retries = 0
+[projects.${JSON.stringify(await realpath(cwd))}]
+trust_level = "trusted"
+`);
     const marketplace = fileURLToPath(new URL("../../", root));
     for (const args of [["plugin", "marketplace", "add", marketplace], ["plugin", "add", "taskix-manager@agentix"]]) {
         execFileSync(codex, args, { cwd, env, timeout: 15000 });
     }
 
-    const { send, request } = rpc(t, codex, ["-c", "features.hooks=true", "app-server", "--listen", "stdio://"], { cwd, env });
+    const { send, request, notifications } = rpc(t, codex, ["-c", "features.hooks=true", "app-server", "--listen", "stdio://"], { cwd, env });
     await request("initialize", { clientInfo: { name: "taskix-test", version: "1" }, capabilities: { experimentalApi: true } });
     send({ method: "initialized" });
     const { thread } = await request("thread/start", { cwd });
@@ -258,6 +340,12 @@ test("installed Codex plugin exposes a callable Taskix tool using a custom servi
         "interrupt", "postToolUse", "preCompact", "preToolUse", "sessionEnd", "sessionStart", "stop", "userPromptSubmit",
     ]);
     assert.ok(hooks.every(hook => hook.sourcePath.endsWith("/hooks/codex.json")));
+    await request("config/batchWrite", {
+        edits: [{ keyPath: "hooks.state", mergeStrategy: "upsert", value: Object.fromEntries(
+            hooks.map(hook => [hook.key, { trusted_hash: hook.currentHash }]),
+        ) }],
+        reloadUserConfig: true,
+    });
     const { data } = await request("mcpServerStatus/list", { threadId: thread.id });
     const server = data.find(item => Object.values(item.tools).some(tool => tool.name === "taskix"));
     assert.ok(server, JSON.stringify(data));
@@ -267,4 +355,25 @@ test("installed Codex plugin exposes a callable Taskix tool using a custom servi
     });
     assert.equal(result.structuredContent?.result.cwd, cwd, JSON.stringify(result));
     assert.equal(result.structuredContent.result.session, thread.id);
+
+    async function runTurn(threadId, text) {
+        const finished = once(notifications, "notification:turn/completed", { signal: AbortSignal.timeout(10000) });
+        const [{ turn }, [completion]] = await Promise.all([
+            request("turn/start", { threadId, input: [{ type: "text", text }] }),
+            finished,
+        ]);
+        assert.equal(completion.turn.id, turn.id);
+    }
+    await runTurn(thread.id, "A primary question");
+    assert.ok((await readFile(thread.path, "utf8")).includes("Use the Taskix MCP tool"), "primary thread receives Taskix context");
+    assert.ok(hookRequests > 0);
+    const requestsBeforeFork = hookRequests;
+    const { thread: side } = await request("thread/fork", {
+        threadId: thread.id, threadSource: "tui_side_chat", attachToSource: true, excludeTurns: true,
+    });
+    await runTurn(side.id, "A side question");
+    const sideRollout = await readFile(side.path, "utf8");
+    assert.ok(sideRollout.includes("This is a Codex side conversation"), "side thread receives the side chat notice");
+    assert.ok(!sideRollout.includes("Use the Taskix MCP tool"), "side thread receives no primary Taskix context");
+    assert.equal(hookRequests, requestsBeforeFork, "side thread does not contact Taskix");
 });

@@ -26,6 +26,10 @@ does not need a socket address in the plugin manifest or a `taskix` executable
 on its PATH. Requests report a missing service and discover the endpoint again
 on the next call.
 
+Taskix skips automatic routing, discussion capture, and lifecycle hooks for
+Codex `/btw` side conversations identified by the rollout's `tui_side_chat`
+source. The parent conversation and regular forks are tracked normally.
+
 ## Decision configuration
 
 Typesafe (Jev), OpenAI Decisions, Google Gemini and third-party services share the same decision pipeline. `TASKIX_DECISION_PROVIDER` identifies the service; `TASKIX_DECISION_PROTOCOL` selects `typesafe`, `openai_decisions` or `gemini`. See [configuration and compatibility](https://github.com/tenfyzhong/agentix/blob/main/docs/decision-providers.md) and the [Wiki](https://github.com/tenfyzhong/agentix/wiki/Taskix-Manager#optional-decision-routing). Metrics v3 preserves historical Typesafe data; upgrade the CLI, service and plugin together.
