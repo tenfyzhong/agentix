@@ -122,6 +122,15 @@ fn decode_command(
     leaf: &clap::Command,
     mut params: Map<String, Value>,
 ) -> Result<Command> {
+    if matches!(method, "job.create" | "job.followup")
+        && let Some(turns) = params.remove("conversation_turn")
+    {
+        ensure!(
+            !params.contains_key("conversation_turns"),
+            "Conflicting parameters conversation_turn and conversation_turns"
+        );
+        params.insert("conversation_turns".into(), turns);
+    }
     let fields: Vec<_> = leaf
         .get_arguments()
         .filter(|arg| {

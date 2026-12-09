@@ -158,7 +158,21 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
     assert.equal(storedTurn.turn_id, "turn-1");
     const selection = await invoke("conversation.classify", target, { turn_id: "turn-1" });
     assert.equal(selection.structuredContent.status, "selected");
-    const job = await run("job.create", { project: project.id, ...target, review_policy: "none", ...selection.structuredContent.params });
+    const { conversation_turns, ...guards } = selection.structuredContent.params;
+    assert.deepEqual(conversation_turns, ["turn-1"]);
+    const create = { project: project.id, ...target, ...guards, conversation_turn: conversation_turns };
+    const staleCreate = await invoke("job.create", { ...create, conversation_revision: guards.conversation_revision + 1 });
+    assert.equal(staleCreate.isError, true);
+    assert.match(staleCreate.content[0].text, /discussion candidates changed/);
+    const conflictingCreate = await invoke("job.create", { ...create, conversation_turns: [] });
+    assert.equal(conflictingCreate.isError, true);
+    assert.match(conflictingCreate.content[0].text, /Conflicting parameters conversation_turn and conversation_turns/);
+    const scalarTurn = await invoke("job.create", { ...create, conversation_turn: "turn-1" });
+    assert.equal(scalarTurn.isError, true);
+    assert.match(scalarTurn.content[0].text, /invalid type.*sequence/);
+    assert.deepEqual(await run("job.list", { project: project.id }), []);
+    const job = await run("job.create", create);
+    assert.equal((await run("conversation.show", { turn: "turn-1" })).job_id, job.id);
     const task = await run("task.add", { job: job.id, title: "MCP task" });
     assert.equal((await run("task.list", { job: job.id }))[0].id, task.id);
     const claimed = await run("task.claim", { id: task.id });
@@ -189,7 +203,24 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
     const [finished, replayed] = await Promise.all([finish(), finish()]);
     assert.equal(finished.status, "DONE");
     assert.deepEqual(replayed, finished);
-    assert.equal((await run("job.show", { id: job.id })).status, "COMPLETED");
+    const pending = await run("job.show", { id: job.id });
+    assert.equal(pending.status, "PENDING_REVIEW");
+
+    const prompt = "Verify the supplemental work";
+    await writeFile(messages, JSON.stringify({
+        turn_id: "turn-2", source: "host", messages: [{ id: "user-2", role: "user", text: prompt }],
+    }));
+    await run("hook.record", { file: messages });
+    const revision = (await run("conversation.list")).revision;
+    const followup = {
+        id: job.id, prompt, conversation_turn: ["turn-2"],
+        conversation_revision: revision, expect_revision: pending.revision,
+    };
+    const staleFollowup = await invoke("job.followup", { ...followup, expect_revision: pending.revision + 1 });
+    assert.equal(staleFollowup.isError, true);
+    assert.match(staleFollowup.content[0].text, /revision/);
+    assert.equal((await run("job.followup", followup)).status, "ACTIVE");
+    assert.equal((await run("conversation.show", { turn: "turn-2" })).job_id, job.id);
 });
 
 test("installed Codex plugin exposes a callable Taskix tool using a custom service configuration", {
