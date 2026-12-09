@@ -14,6 +14,8 @@ Method names join the command and action with a dot. Named parameters use
 snake_case. IDs are named too: `task.start` takes `id`, `plan.create` takes
 `task` and `body`, and `conversation.show` takes `turn`. Use `conversation_turns`
 on Job writes and `turns` on `conversation.attach` for arrays of turn IDs.
+The service accepts `conversation_turn` and `turn` as aliases for their
+respective arrays. Supply only one spelling per request.
 Use `issue_type` for an Issue's type. Numbers such as `expect_revision` and
 booleans such as `ready` retain their JSON types. A body or search query may
 contain newlines and leading hyphens. For example,

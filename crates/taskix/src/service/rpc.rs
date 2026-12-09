@@ -99,14 +99,19 @@ fn decode(method: &str, leaf: &clap::Command, request: &Value) -> Result<Cli> {
         .map(serde_json::from_value)
         .transpose()?
         .unwrap_or_default();
-    if matches!(method, "job.create" | "job.followup")
-        && let Some(turns) = parameters.fields.remove("conversation_turn")
+    let turn_alias = match method {
+        "job.create" | "job.followup" => Some(("conversation_turn", "conversation_turns")),
+        "conversation.attach" => Some(("turn", "turns")),
+        _ => None,
+    };
+    if let Some((alias, canonical)) = turn_alias
+        && let Some(turns) = parameters.fields.remove(alias)
     {
         ensure!(
-            !parameters.fields.contains_key("conversation_turns"),
-            "Conflicting parameters conversation_turn and conversation_turns"
+            !parameters.fields.contains_key(canonical),
+            "Conflicting parameters {alias} and {canonical}"
         );
-        parameters.fields.insert("conversation_turns".into(), turns);
+        parameters.fields.insert(canonical.into(), turns);
     }
     let command = decode_command(method, leaf, parameters.fields)?;
     Ok(Cli {

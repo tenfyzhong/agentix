@@ -232,6 +232,45 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
     assert.match(staleFollowup.content[0].text, /revision/);
     assert.equal((await run("job.followup", followup)).status, "ACTIVE");
     assert.equal((await run("conversation.show", { turn: "turn-2" })).job_id, job.id);
+
+    await writeFile(messages, JSON.stringify({
+        turn_id: "turn-3", source: "host", messages: [{ id: "user-3", role: "user", text: "Attach a related turn" }],
+    }));
+    await run("hook.record", { file: messages });
+    const attach = {
+        job: job.id, turn: ["turn-3"],
+        conversation_revision: (await run("conversation.list")).revision,
+        expect_revision: (await run("job.show", { id: job.id })).revision,
+    };
+    const staleDiscussion = await invoke("conversation.attach", { ...attach, conversation_revision: attach.conversation_revision + 1 });
+    assert.equal(staleDiscussion.isError, true);
+    assert.match(staleDiscussion.content[0].text, /discussion candidates changed/);
+    const staleJob = await invoke("conversation.attach", { ...attach, expect_revision: attach.expect_revision + 1 });
+    assert.equal(staleJob.isError, true);
+    assert.match(staleJob.content[0].text, /revision changed/);
+    const foreignSession = await invoke("conversation.attach", attach, { session_id: "another-session" });
+    assert.equal(foreignSession.isError, true);
+    assert.match(foreignSession.content[0].text, /Job belongs to another session/);
+    const conflictingAttach = await invoke("conversation.attach", { ...attach, turns: attach.turn });
+    assert.equal(conflictingAttach.isError, true);
+    assert.match(conflictingAttach.content[0].text, /Conflicting parameters turn and turns/);
+    const scalarAttach = await invoke("conversation.attach", { ...attach, turn: "turn-3" });
+    assert.equal(scalarAttach.isError, true);
+    assert.match(scalarAttach.content[0].text, /invalid type.*sequence/);
+    assert.equal((await run("conversation.show", { turn: "turn-3" })).job_id, null);
+    await run("conversation.attach", attach);
+    assert.equal((await run("conversation.show", { turn: "turn-3" })).job_id, job.id);
+
+    await writeFile(messages, JSON.stringify({
+        turn_id: "turn-4", source: "host", messages: [{ id: "user-4", role: "user", text: "Attach with the canonical field" }],
+    }));
+    await run("hook.record", { file: messages });
+    await run("conversation.attach", {
+        job: job.id, turns: ["turn-4"],
+        conversation_revision: (await run("conversation.list")).revision,
+        expect_revision: (await run("job.show", { id: job.id })).revision,
+    });
+    assert.equal((await run("conversation.show", { turn: "turn-4" })).job_id, job.id);
 });
 
 test("installed Codex plugin exposes a callable Taskix tool using a custom service configuration", {
