@@ -17,11 +17,12 @@ async function fixture(t) {
     return { dir, log: join(dir, "state", "taskix", "hooks.jsonl") };
 }
 
-async function run(f, input, extra = {}) {
-    const child = spawn(process.execPath, [hook], {
+async function run(f, input, extra = {}, command) {
+    const child = spawn(command ?? process.execPath, command ? [] : [hook], {
         env: { ...process.env, TASKIX_CONFIG: join(f.dir, "offline.toml"),
             XDG_STATE_HOME: join(f.dir, "state"), TASKIX_DECISION_ENABLED: "false", ...extra },
         stdio: ["pipe", "pipe", "pipe"],
+        shell: Boolean(command),
     });
     let stdout = "", stderr = "";
     child.stdout.on("data", data => stdout += data);
@@ -33,6 +34,51 @@ async function run(f, input, extra = {}) {
     });
     return { status, stdout, stderr };
 }
+
+test("bundled_hooks_select_host_specific_decision_instructions", {
+    skip: process.platform === "win32",
+}, async t => {
+    const f = await fixture(t);
+    const { config } = await taskService(t, ({ op, args }) => {
+        if (op === "host_settings") {
+            return { decisions: { provider: "typesafe", protocol: "typesafe", model: "fixture", min_confidence: 0.65 } };
+        }
+        return { schema_version: 1, ok: true, result: args.includes("project") ? { tracking: { enabled: true } } : {} };
+    });
+    const root = fileURLToPath(new URL("../", import.meta.url));
+    const readJson = async path => JSON.parse(await readFile(join(root, path), "utf8"));
+    const codex = await readJson(".codex-plugin/plugin.json");
+    const codexHooks = {};
+    for (const path of [codex.hooks].flat()) Object.assign(codexHooks, (await readJson(path)).hooks);
+    const claudeHooks = (await readJson("hooks/hooks.json")).hooks;
+    const transcript = join(f.dir, "session.jsonl");
+    await writeFile(transcript, [
+        { type: "event_msg", payload: { type: "task_started", turn_id: "turn-1" } },
+        { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "A request" }] } },
+    ].map(row => JSON.stringify(row)).join("\n") + "\n");
+    for (const [host, hooks] of [["codex", codexHooks], ["claude", claudeHooks]]) {
+        const env = {
+            TASKIX_CONFIG: config, TMPDIR: f.dir,
+            PLUGIN_ROOT: host === "codex" ? root : f.dir,
+            CLAUDE_PLUGIN_ROOT: host === "claude" ? root : f.dir,
+        };
+        for (const [event, operation, helper] of [
+            ["SessionStart", /"lifecycle\.classify"/, /node .*lifecycle\.mjs/],
+            ["PreToolUse", /"conversation\.classify"/, /node .*discussion\.mjs/],
+        ]) {
+            const result = await run(f, { hook_event_name: event, session_id: host, cwd: f.dir,
+                turn_id: "turn-1", transcript_path: transcript }, env, hooks[event][0].hooks[0].command);
+            assert.equal(result.status, 0, result.stderr);
+            const context = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
+            if (host === "codex") {
+                assert.match(context, operation);
+                assert.doesNotMatch(context, helper);
+            } else {
+                assert.match(context, helper);
+            }
+        }
+    }
+});
 
 test("hook_failure_persists_reason_and_context_without_event_payload", { skip: process.platform === "win32" }, async t => {
     const f = await fixture(t);

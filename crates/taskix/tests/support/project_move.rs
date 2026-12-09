@@ -16,6 +16,44 @@ fn git(root: &std::path::Path, args: &[&str]) {
 }
 
 #[test]
+fn same_checkout_reuses_project_after_git_transport_changes() {
+    let cli = Cli::new();
+    let root = cli.dir.path().join("checkout");
+    std::fs::create_dir(&root).unwrap();
+    let ssh = "git@example.com:team/repository.git";
+    let https = "https://example.com/team/repository.git";
+    git(&root, &["init"]);
+    git(&root, &["remote", "add", "origin", ssh]);
+    let register = ["project", "register", "--root", root.to_str().unwrap()];
+    let original = cli.ok(&register);
+    git(&root, &["remote", "set-url", "origin", https]);
+    let output = cli
+        .command(&["context"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["result"]["project_id"],
+        original["id"]
+    );
+    assert_eq!(cli.ok(&register)["remote"], https);
+    git(&root, &["remote", "set-url", "origin", ssh]);
+    let refreshed = cli.ok(&register);
+    assert_eq!(refreshed["id"], original["id"]);
+    assert_eq!(refreshed["remote"], ssh);
+    assert_eq!(cli.ok(&register)["revision"], refreshed["revision"]);
+    for other in [
+        "https://other.example/team/repository.git",
+        "https://example.com/other/repository.git",
+        "https://example.com:8443/team/repository.git",
+    ] {
+        git(&root, &["remote", "set-url", "origin", other]);
+        assert!(!cli.run(&register).status.success(), "{other}");
+    }
+}
+
+#[test]
 fn project_move_rebinds_renamed_git_repository_and_refreshes_origin() {
     let cli = Cli::new();
     let old = cli.dir.path().join("old");

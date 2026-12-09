@@ -363,12 +363,8 @@ test(
                                 function: {
                                     name: "taskix",
                                     arguments: JSON.stringify({
-                                        args: [
-                                            "job",
-                                            "create",
-                                            "--title",
-                                            "Native fixture",
-                                        ],
+                                        method: "job.create",
+                                        params: { title: "Native fixture" },
                                     }),
                                 },
                             },
@@ -379,12 +375,8 @@ test(
                                 function: {
                                     name: "taskix",
                                     arguments: JSON.stringify({
-                                        args: [
-                                            "job",
-                                            "create",
-                                            "--title",
-                                            "Native fixture second",
-                                        ],
+                                        method: "job.create",
+                                        params: { title: "Native fixture second" },
                                     }),
                                 },
                             },
@@ -560,13 +552,19 @@ test(
         if (process.env.AGENTIX_TEST_NPM_CACHE)
             env.npm_config_cache = process.env.AGENTIX_TEST_NPM_CACHE;
         const taskixRequests = [];
-        const { config: taskixConfig } = await taskService(t, ({ args }) => {
+        const { config: taskixConfig } = await taskService(t, (request) => {
+            const result = { schema_version: 1, ok: true, result: {} };
+            if (request.jsonrpc === "2.0") {
+                taskixRequests.push(request);
+                return { jsonrpc: "2.0", id: request.id, result };
+            }
+            const { args } = request;
             const file = args.indexOf("--file");
             const capture = file === -1
                 ? undefined
                 : JSON.parse(readFileSync(args[file + 1], "utf8"));
             taskixRequests.push({ args, capture });
-            return { schema_version: 1, ok: true, result: {} };
+            return result;
         });
         env.TASKIX_CONFIG = taskixConfig;
         serviceEnvironment = { ...env };
@@ -1055,28 +1053,28 @@ test(
             "Taskix tool completion",
         );
         const write = taskixRequests.find((c) =>
-            c.args.includes("Native fixture"),
+            c.method === "job.create" && c.params.title === "Native fixture",
         );
         assert.ok(write, "Native Taskix tool reached the fixture service");
-        assert.equal(write.args[write.args.indexOf("--session") + 1], initial);
+        assert.equal(write.context.session, initial);
         assert.equal(
-            write.args[write.args.indexOf("--executor") + 1],
+            write.context.executor,
             "agent:opencode:" + initial,
         );
         assert.match(
-            write.args[write.args.indexOf("--idempotency-key") + 1],
+            write.context.idempotency_key,
             new RegExp("^opencode:" + initial + ":"),
         );
         const secondWrite = taskixRequests.find((c) =>
-            c.args.includes("Native fixture second"),
+            c.method === "job.create" && c.params.title === "Native fixture second",
         );
         assert.ok(
             secondWrite,
             "Second Taskix call in the same native turn reached the service",
         );
         assert.notEqual(
-            write.args[write.args.indexOf("--idempotency-key") + 1],
-            secondWrite.args[secondWrite.args.indexOf("--idempotency-key") + 1],
+            write.context.idempotency_key,
+            secondWrite.context.idempotency_key,
             "Distinct direct Taskix calls require distinct native idempotency keys",
         );
         await until(

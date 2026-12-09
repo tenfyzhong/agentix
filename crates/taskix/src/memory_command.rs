@@ -1,7 +1,8 @@
 use clap::Subcommand;
 use std::path::PathBuf;
 
-#[derive(Subcommand)]
+#[derive(Subcommand, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum MemoryCommand {
     // Internal diagnostic actions reused by the top-level service commands.
     /// Inspect queue, index coverage and provider availability.

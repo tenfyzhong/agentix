@@ -100,7 +100,7 @@ const server = http.createServer(async (req, res) => {
             "call_permission",
         );
     else if (!done && input.tools?.length && text.includes("taskix-loop"))
-        call("taskix", { args: ["project", "list"] }, "call_taskix");
+        call("taskix", { method: "project.list", params: {} }, "call_taskix");
     else if (!done && input.tools?.length && text.includes("question-loop"))
         call(
             "question",

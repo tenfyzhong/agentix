@@ -6,14 +6,14 @@ Run `taskix serve` with the same configuration as the plugin. The service owns t
 
 | Host | Plugin configuration | Lifecycle entrypoint |
 | --- | --- | --- |
-| Codex | `.codex-plugin/plugin.json` | Explicit `hooks/hooks.json` and `hooks/codex.json`, plus the bundled `taskix` MCP tool |
+| Codex | `.codex-plugin/plugin.json` | Explicit `hooks/codex.json` and the bundled `taskix` MCP tool |
 | Claude Code | `.claude-plugin/plugin.json` | Default `hooks/hooks.json` plus manifest `hooks/claude.json` |
 | Pi | `package.json` → `pi.extensions` | `extensions/pi.ts` |
 | OMP | `package.json` → `omp.extensions` | `extensions/omp.ts` |
 | Antigravity agy 1.5.5 | `.antigravity-plugin/plugin.json` (packaged as `plugin.json`) | `hooks.json` and `antigravity/server.mjs` |
 | OpenCode 2.0.32+ | Taskix package default export | `opencode/server.mjs` |
 
-Codex and Claude share the common lifecycle hooks. Codex explicitly loads the shared file and a separate Interrupt hook; its manifest replaces default discovery, so each hook loads once. Claude merges default discovery of the shared file with its manifest-selected `hooks/claude.json`, which only adds PostToolUseFailure. Do not repeat the shared file in Claude’s manifest. Pi and OMP each select exactly one extension, so neither loads the other host's entrypoint. Pi declares the shared `skills/` directory in its manifest. OMP installs the marketplace plugin and discovers its shared `skills/` directory. The npm `files` list includes host manifests, hooks, extensions, OpenCode entrypoints, runtime, skills, Taskix Sync and its board styles, and this technical reference.
+Codex loads the lifecycle and Interrupt events from its explicit `hooks/codex.json` configuration. The commands select Codex MCP decision instructions explicitly. Claude discovers `hooks/hooks.json` by default and adds PostToolUseFailure from its manifest-selected `hooks/claude.json`. Both hosts call the same Node runtime. Pi and OMP each select exactly one extension, so neither loads the other host's entrypoint. Pi declares the shared `skills/` directory in its manifest. OMP installs the marketplace plugin and discovers its shared `skills/` directory. The npm `files` list includes host manifests, hooks, extensions, OpenCode entrypoints, runtime, skills, Taskix Sync and its board styles, and this technical reference.
 
 ## Codex Taskix tool
 

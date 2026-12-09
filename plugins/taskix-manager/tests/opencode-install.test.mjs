@@ -506,9 +506,9 @@ test(
             .flatMap((request) => request.tools || [])
             .find((tool) => tool.function?.name === "taskix");
         assert.ok(schema, "Taskix is a direct native tool with its own call ID");
-        assert.equal(schema.function.parameters.properties.args.type, "array");
-        assert.equal(schema.function.parameters.properties.args.items.type, "string");
-        assert.deepEqual(schema.function.parameters.required, ["args"]);
+        assert.equal(schema.function.parameters.properties.method.type, "string");
+        assert.equal(schema.function.parameters.properties.params.type, "object");
+        assert.deepEqual(schema.function.parameters.required, ["method", "params"]);
         assert.ok(
             requests.some((request) =>
                 request.messages.some(

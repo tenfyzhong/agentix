@@ -1,10 +1,23 @@
 # Taskix workflow
 
-In Codex, pass the arguments from these examples to the Taskix MCP tool. Omit
-`taskix`, `--json`, `--session`, `--executor`, and `--lease-token` from the argument
-array. Pass the current worktree and hook session separately. For example, use
-`{"args":["task","list","--job","JOB_ID"],"cwd":"/absolute/worktree","session_id":"HOST_SESSION"}`.
-Preserve revision and discussion guards exactly.
+The shell blocks below use the standalone Taskix CLI syntax. In Codex, use
+the Taskix MCP tool with the [structured argument rules](../SKILL.md).
+Use the same request format on every native host. Codex also takes `cwd` and
+`session_id`, plus `turn_id` for discussion classification. Select the service
+with `TASKIX_CONFIG`. For example:
+
+```json
+{"method":"task.list","params":{"job":"JOB_ID","ready":true},"cwd":"/absolute/worktree","session_id":"HOST_SESSION"}
+```
+
+Method names join the command and action with a dot. Named parameters use
+snake_case. IDs are named too: `task.start` takes `id`, `plan.create` takes
+`task` and `body`, and `conversation.show` takes `turn`. Use `conversation_turns`
+on Job writes and `turns` on `conversation.attach` for arrays of turn IDs.
+Use `issue_type` for an Issue's type. Numbers such as `expect_revision` and
+booleans such as `ready` retain their JSON types. A body or search query may
+contain newlines and leading hyphens. For example,
+`{"method":"memory.search","params":{"query":"--json"}}` searches for literal text.
 
 Provider identity (`TASKIX_DECISION_PROVIDER`) is separate from protocol (`TASKIX_DECISION_PROTOCOL=typesafe|openai_decisions|gemini`). Built-ins default to their matching protocol; third parties supply protocol, endpoint, key and model. See the [decision configuration guide](https://github.com/tenfyzhong/agentix/blob/main/docs/decision-providers.md).
 
@@ -69,7 +82,7 @@ taskix task depend task_SECOND task_FIRST --json
 taskix sync --json
 taskix task list --job job_ID --ready --json
 taskix task claim task_ID --executor agent:HOST:MEMBER --session HOST_SESSION --json
-taskix plan create task_ID --file /absolute/path/to/plan.md --session HOST_SESSION --lease-token lease_TOKEN --json
+taskix plan create task_ID --body 'Implement the change and verify the result.' --session HOST_SESSION --lease-token lease_TOKEN --json
 taskix task start task_ID --session HOST_SESSION --lease-token lease_TOKEN --json
 taskix task heartbeat task_ID --session HOST_SESSION --lease-token lease_TOKEN --json
 taskix task done task_ID --session HOST_SESSION --lease-token lease_TOKEN --json
@@ -88,7 +101,7 @@ Git and gh delivery requests such as `git commit`, `git push`, `gh pr create`, a
 
 Replace `HOST` with `codex`, `claude`, `pi`, `omp`, or `opencode`, and use the actual host session ID. Creation records the Job creator and initial Task provenance in managed `agent` and `session_id` frontmatter; claiming replaces the Task provenance with its latest owner.
 
-The examples include alternative state transitions: after retry/reopen/release, claim again before publishing a Plan or starting. The Pi/OMP/OpenCode taskix tool accepts `{ "args": ["task", "start", "task_ID"] }` or `done`; its adapter supplies session, executor, current lease token, and write idempotency key. Full Task IDs and unambiguous Task prefixes support this automatic token attachment. The adapter resolves prefixes before checking ownership; ambiguous identifiers are rejected. Job/Project deletion through this tool also receives a write idempotency key, so retrying the same host call returns the original result. For shell calls, supply identity and any retry key explicitly. New claims return a new token, including after session resume. Start preserves that token.
+The examples include alternative state transitions: after retry/reopen/release, claim again before publishing a Plan or starting. The Pi/OMP/OpenCode taskix tool accepts `{"method":"task.start","params":{"id":"task_ID"}}` or `done`; its adapter supplies session, executor, current lease token, and write idempotency key. Full Task IDs and unambiguous Task prefixes support this automatic token attachment. The adapter resolves prefixes before checking ownership; ambiguous identifiers are rejected. Job/Project deletion through this tool also receives a write idempotency key, so retrying the same host call returns the original result. For shell calls, supply identity and any retry key explicitly. New claims return a new token, including after session resume. Start preserves that token.
 
 Register the known task graph before implementation. In the example, replace `task_FIRST` and `task_SECOND` with the IDs returned by the two adds; `task depend task_SECOND task_FIRST` makes the second Task wait for the first. Each add creates a note immediately. Dependency commands update its managed `dependencies` frontmatter list; no Plan is published during this decomposition step.
 
@@ -109,7 +122,7 @@ Job and Task note filenames receive an automatic `YYMMDD-seq-` prefix (UTC creat
 
 Use `job update --name` and `task update --name` to improve display names, including after completion. Every Task has one note in `Tasks/`, including Tasks without a published Plan. Plan revisions update its body in place, with status, revision, and local lifecycle timestamps in frontmatter. The agent freely chooses the body’s structure and content. Use `project archive PROJECT_ID` after closing all Jobs; `project list --archived` and `project unarchive PROJECT_ID` browse and restore projects. the top-level `language` setting in `config.toml` or `TASKIX_LANG` in the environment configures the skill’s language for task decomposition and authored text. Hooks and extensions expose the service setting as `task_language`.
 
-Git repositories with an unchanged origin are recognized automatically after moving or renaming the workspace; lookup updates the registered root. For non-Git directories or an intentionally changed origin, run `project mv PROJECT_ID
+Git repositories with an unchanged origin are recognized automatically after moving or renaming the workspace; lookup updates the registered root. At the same root, switching between standard HTTPS and Git SSH URLs for the same host and repository path refreshes the existing Project. For a moved non-Git directory or a different repository identity, run `project mv PROJECT_ID
 --root /new/workspace` before starting work there. The ID, its unambiguous prefix,
 or the existing Project name selects the original Project. `--root` defaults to
 the current directory; Git worktrees resolve to their common repository root.
@@ -185,7 +198,7 @@ taskix conversation attach --job JOB_ID --turn RELATED_TURN --turn CURRENT_TURN 
 
 `list` returns a bounded metadata index by default, including turn IDs, byte sizes, `revision`, `next_cursor`, and `complete`. `--full` includes original visible messages. Follow cursors until complete before concluding which turns are relevant. `show` retrieves one original turn and its binding. All commands require the actual host session. Attachment requires a session-associated ACTIVE Job and does not claim work or change its lifecycle.
 
-Before creation or follow-up, call the Taskix tool with `args: ["conversation", "classify", JSON.stringify(target)]`. Codex takes the current `turn_id` from the hook notice. Pi/OMP/OpenCode supply it through their extensions. On a shell-only host, use the packaged read-only helper from the current-turn notice:
+Before creation or follow-up, call the Taskix tool with `{"method":"conversation.classify","params":target}`. Codex takes the current `turn_id` from the hook notice. Pi/OMP/OpenCode supply it through their extensions. On a shell-only host, use the packaged read-only helper from the current-turn notice:
 
 ```sh
 node /absolute/plugin/path/discussion.mjs HOST_SESSION < selection-request.json
@@ -193,7 +206,7 @@ node /absolute/plugin/path/discussion.mjs HOST_SESSION < selection-request.json
 
 For the helper, wrap the target in `{"current_turn":"TURN_ID","target":{"title":"Final title","goal":"Acceptance goal","prompt":"Verbatim current request"}}`. Add `job_id` to the target for an existing Job.
 
-For `status: selected`, append the returned `args` unchanged to creation/follow-up or ACTIVE attachment as appropriate. For `status: agent`, read all relevant original candidates and decide locally; uncertainty never means attaching every turn. Creation and follow-up accept repeated `--conversation-turn TURN_ID` and `--conversation-revision REV`. ACTIVE attachment uses repeated `--turn TURN_ID`. Existing Job writes also support `--expect-revision`. The helper's `--conversation-target` guards a new delivery's title, goal, and current prompt. Candidate/target conflicts reject the whole write; refresh and reassess. Always include the current implementation turn along with related preceding discussion. A new Prompt is taken from the earliest selected user input; follow-up keeps the original Prompt.
+For `status: selected`, merge the returned `params` unchanged (shell helpers return `args`) to creation/follow-up or ACTIVE attachment as appropriate. For `status: agent`, read all relevant original candidates and decide locally; uncertainty never means attaching every turn. Creation and follow-up accept repeated `--conversation-turn TURN_ID` and `--conversation-revision REV`. ACTIVE attachment uses repeated `--turn TURN_ID`. Existing Job writes also support `--expect-revision`. The helper's `--conversation-target` guards a new delivery's title, goal, and current prompt. Candidate/target conflicts reject the whole write; refresh and reassess. Always include the current implementation turn along with related preceding discussion. A new Prompt is taken from the earliest selected user input; follow-up keeps the original Prompt.
 
 `taskix hook record --session SESSION --file messages.json` accepts `{"turn_id":"native-turn-id","source":"host","messages":[{"id":"stable-message-id","role":"user","text":"visible text"}]}`. Messages may include `completed_at_ms` as Unix milliseconds: user submission completion, or agent turn completion on the last visible reply. Omit it for intermediate replies and unknown historical times. Replays preserve the first captured timestamp. Capture stages unassigned turns without selecting a Job. After explicit attachment, repeated capture updates that Job even if another Job has since become more recent. Stable IDs deduplicate retries and preserve late replies. Drafts survive restart and expire after 30 days of session inactivity; bound history remains. Capture and attachment require no Task lease. Standalone hooks exclude tools, reasoning, and injected context.
 
@@ -235,7 +248,7 @@ are best-effort, so reports describe stored observations, not all host prompts.
 
 ## Optional lifecycle classification
 
-Call the Taskix tool with `args: ["lifecycle", "classify", JSON.stringify(input)]`. On a shell-only host, use the packaged read-only helper:
+Call the Taskix tool with `{"method":"lifecycle.classify","params":input}`. On a shell-only host, use the packaged read-only helper:
 
 ```sh
 node /absolute/plugin/path/lifecycle.mjs HOST_SESSION < assessment.json
@@ -250,15 +263,16 @@ node /absolute/plugin/path/lifecycle.mjs HOST_SESSION < assessment.json
 }
 ```
 
-Use `kind: "outcome"` and an owned `task_id` for execution result assessment, or `kind: "review_policy"` for changed Job scope. An explicit `task_id` also scopes recovery, including terminal Tasks omitted from the normal candidate list. Without one, recovery selects among the existing unfinished candidates. Pi/OMP/OpenCode accept `args: ["lifecycle", "classify", JSON.stringify(input)]`; the standalone CLI has no `lifecycle classify` subcommand.
+Use `kind: "outcome"` and an owned `task_id` for execution result assessment, or `kind: "review_policy"` for changed Job scope. An explicit `task_id` also scopes recovery, including terminal Tasks omitted from the normal candidate list. Without one, recovery selects among the existing unfinished candidates. Pi/OMP/OpenCode accept `{"method":"lifecycle.classify","params":input}`; the standalone CLI has no `lifecycle classify` subcommand.
 
-On `status: selected`, use `args` without removing revision guards and supply normal ownership credentials plus listed `required_arguments`. A `ready` result requires actual acceptance verification and contains no done command. A `status: agent` result uses the existing main-Agent workflow. The same decision enablement, endpoint, threshold, context limits and deadline apply. Assessments are separate from prompt-routing metrics.
+On `status: selected`, submit the returned `request` with its revision guards and any listed `required_params`. Shell helpers return `args` and `required_arguments`. A `ready` result requires actual acceptance verification and contains no done command. A `status: agent` result uses the existing main-Agent workflow. The same decision enablement, endpoint, threshold, context limits and deadline apply. Assessments are separate from prompt-routing metrics.
 
 ### Job completion checkpoint
 
 Before the final Task makes an ACTIVE Job ready, call the shared helper with
 `{"kind":"completion","job_id":"JOB_ID","task_id":"TASK_ID","prompt":"verbatim current request","history":[]}`.
-Use the same shell entry point or Pi/OMP/OpenCode `lifecycle classify` operation above.
+Use the structured `lifecycle classify` operation above on hosts with the
+Taskix tool, including Codex. Use the shell entry point on shell-only hosts.
 The decision service returns `pending_review` (`review_policy: required`) or `completed`
 (`review_policy: none`) based on the entire Job. Execute the returned `task done TASK_ID --review-policy required|none
 --expect-job-revision JOB_REV --expect-revision TASK_REV` arguments with the normal

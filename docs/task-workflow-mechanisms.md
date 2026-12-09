@@ -1,6 +1,6 @@
 # Task Decomposition, Skills, and Hooks
 
-This document explains how the task-management components work together: who breaks down requirements, who decides when work starts or finishes, who maintains session state, and which operations are protected when multiple agents work concurrently. For command arguments and installation instructions, see the [task board guide](https://github.com/tenfyzhong/agentix/wiki/Taskix) and [plugin guide](https://github.com/tenfyzhong/agentix/wiki/Taskix-Manager).
+This document explains how the task-management components work together: who breaks down requirements, who decides when work starts or finishes, who maintains session state, and which operations are protected when multiple agents work concurrently. For command arguments and installation instructions, see the [task board guide](https://github.com/tenfyzhong/agentix/wiki/Taskix) and [plugin guide](https://github.com/tenfyzhong/agentix/wiki/Taskix-Manager). For native method signatures, JSON envelopes and IPC framing, see the [Taskix protocol reference](taskix-protocols.md).
 
 First decompose the requirement into a Task DAG, create or resolve every node’s Task ID, and configure each edge A → B with `task depend B_ID A_ID`. Verify the stored dependencies against the DAG before implementation. Each Task already has a note with managed frontmatter at this point. When taking up a Task, follow `claim → publish Plan in its note → start → execute and verify → done`. The agent makes decisions using the Skill, hooks respond to host events, and taskix validates and persists task state.
 
@@ -150,7 +150,7 @@ This document uses "hook layer" for both host integration mechanisms: Codex/Clau
 
 ### 5.1 Codex / Claude: command hooks
 
-Codex explicitly loads [hooks/hooks.json](../plugins/taskix-manager/hooks/hooks.json) and [hooks/codex.json](../plugins/taskix-manager/hooks/codex.json). Claude discovers the shared file by default and adds only [hooks/claude.json](../plugins/taskix-manager/hooks/claude.json) through its manifest. Repeating the shared file in Claude’s manifest would load it twice. These commands run the Node entrypoint [hooks/run.mjs](../plugins/taskix-manager/hooks/run.mjs), which reads host event JSON from stdin and passes it to the shared runtime.
+Codex loads the lifecycle and Interrupt events from [hooks/codex.json](../plugins/taskix-manager/hooks/codex.json). Claude discovers [hooks/hooks.json](../plugins/taskix-manager/hooks/hooks.json) by default and adds PostToolUseFailure from its manifest-selected [hooks/claude.json](../plugins/taskix-manager/hooks/claude.json). Both hosts run the Node entrypoint [hooks/run.mjs](../plugins/taskix-manager/hooks/run.mjs), which reads host event JSON from stdin and passes it to the shared runtime. The Codex commands explicitly select MCP instructions for discussion and lifecycle decisions.
 
 Codex also loads the bundled [Taskix MCP tool](../plugins/taskix-manager/codex/server.mjs) for explicit agent reads, writes, and decision checkpoints. The tool shares the hook's IPC endpoint discovery. It discovers the private socket or Windows loopback descriptor for `TASKIX_CONFIG` or the default configuration on each request. It uses the current Codex session and worktree for lease and project scope. Service failures reach the tool caller without a CLI fallback.
 
@@ -184,21 +184,22 @@ Both [pi.ts](../plugins/taskix-manager/extensions/pi.ts) and [omp.ts](../plugins
 | OMP agent_end | Release aborted work when `willContinue` is false; successful final responses leave Issues unchanged for explicit user input |
 | session_before_compact | Run pre-compact to submit staged Memory sources |
 | session_shutdown | Stop lease renewal and run session-end to submit staged Memory sources and release leases |
-| taskix tool | Accept an array of argument strings, invoke the actual taskix process, and return JSON results or errors |
+| taskix tool | Accept a method and named JSON parameters, connect to the Taskix service, and return JSON results or errors |
 
 For example, the agent supplies:
 
 ```json
 {
-  "args": ["task", "start", "task_ID"]
+  "method": "task.start",
+  "params": { "id": "task_ID" }
 }
 ```
 
-The extension supplies the session and executor from the actual host context and queries the current Task's lease. It automatically attaches the token when the full Task ID in the arguments matches the Task ID in context; do not assume short IDs trigger this behavior. Metadata mutations, including Job/Project delete, also receive an idempotency key derived from the host, session, and tool call ID. Retrying a committed delete returns its original result without duplicate events. Sync and lifecycle heartbeats are not metadata mutation calls with this automatic retry key.
+The extension supplies the session and executor from the host context. For Task writes it resolves the requested Task, including an unambiguous prefix, and attaches a lease held by the current session. The lease lookup uses the same service as the write. Metadata mutations, including Job/Project delete, also receive an idempotency key derived from the host, session, and tool call ID. Retrying a committed delete returns its original result without duplicate events. Sync and lifecycle heartbeats run without this automatic retry key.
 
-The tool invokes a subprocess with an argument array, without interpolating agent-provided content into a shell command. The argument array cannot override managed identity parameters. Ordinary Codex/Claude shell calls do not receive this automatic argument injection; the agent must provide the session and token explicitly.
+The tool sends JSON-RPC 2.0 requests over local IPC. Each request has an ID, a dotted method name, named JSON parameters, and a host-supplied `context` containing identity and cwd. Replies echo the ID and carry a Taskix result or a JSON-RPC error. Plan bodies, including newlines and leading hyphens, are plain strings. A policy probe such as `project check` goes directly to the service without reading project context or creating a Project. Shell-only hosts supply their own session and lease token when invoking the CLI.
 
-To retry committed writes whose responses were lost, the extension caches the originally injected tokens for its 512 most recent write requests in the current instance. This cache does not persist across host restarts. New requests must not arbitrarily reuse old idempotency keys.
+For Task writes, the extension scopes cached lease reads by service configuration, session, and idempotency key. Concurrent retries share the original lease lookup, and a retry after a lost response reuses the original token. The cache holds up to 512 writes per extension instance. Use a new idempotency key for a new operation.
 
 Pi/OMP reports periodic heartbeat failures and retries on later ticks. Interruption stops renewal before cleanup, and queued old timer callbacks cannot restart it. Cleanup errors propagate and keep renewal paused; repeated cleanup events can retry. Old-session shutdown and interruption callbacks cannot release the new session’s Tasks. Repeated session_start for the same session does not revoke an active executing lease. Lease expiry remains the fallback if the process exits, pauses for too long, or cannot schedule its timers.
 

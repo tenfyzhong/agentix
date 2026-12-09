@@ -1,5 +1,6 @@
 import { taskEnvironment } from "./environment.mjs";
 import { resolve } from "node:path";
+import { randomUUID } from "node:crypto";
 import { requestTaskix } from "./obsidian/taskix-sync/service-client.cjs";
 
 export const HOOK_IPC_TIMEOUT_MS = 1500;
@@ -20,15 +21,67 @@ const reserved = new Set([
     "--json",
 ]);
 
-export function buildArgs(args, options = {}) {
+const globalValueOptions = new Set([
+    "--config", "--project", "--actor", "--executor", "--session", "--delegated-by",
+    "--lease-token", "--expect-revision", "--idempotency-key",
+]);
+
+// Local options that can precede the Task ID. Taskix validates the full CLI grammar.
+const taskValueOptions = new Set([
+    "--name", "--title", "--job", "--status", "--position", "--reason",
+    "--review-policy", "--expect-job-revision",
+]);
+
+export function parseTaskixArgs(args) {
     if (!Array.isArray(args) || args.some((arg) => typeof arg !== "string")) {
         throw new Error("taskix args must be an array of strings");
     }
-    for (const arg of args) {
-        if (reserved.has(arg.split("=")[0]))
-            throw new Error(`Identity option is managed by the host: ${arg}`);
+    const options = [];
+    const positional = [];
+    let end = args.length;
+    for (let index = 0; index < args.length; index++) {
+        const arg = args[index];
+        if (arg === "--") {
+            end = index;
+            positional.push(...args.slice(index + 1));
+            break;
+        }
+        if (!arg.startsWith("-") || arg === "-") {
+            positional.push(arg);
+            continue;
+        }
+        const equals = arg.indexOf("=");
+        const name = equals < 0 ? arg : arg.slice(0, equals);
+        const start = index;
+        const [kind, action] = positional;
+        const planWrite = kind === "plan" && (action === "create" || action === "revise");
+        const body = planWrite && name === "--body";
+        const takesValue = globalValueOptions.has(name)
+            || (kind === "task" && taskValueOptions.has(name))
+            || (planWrite && (body || name === "--file"));
+        const next = args[index + 1];
+        let value;
+        if (equals >= 0) value = arg.slice(equals + 1);
+        else if (takesValue && next !== undefined && (body || !next.startsWith("-") || next === "-")) {
+            value = next;
+            index++;
+        }
+        options.push({ name, value, start, end: index + 1 });
     }
-    const result = ["--json", ...args];
+    return { options, positional, end };
+}
+
+export function validateManagedOptions(args, parsed) {
+    for (const option of parsed.options) {
+        if (reserved.has(option.name))
+            throw new Error(`Identity option is managed by the host: ${args[option.start]}`);
+    }
+}
+
+export function buildArgs(args, options = {}) {
+    const parsed = parseTaskixArgs(args);
+    validateManagedOptions(args, parsed);
+    const result = ["--json", ...args.slice(0, parsed.end)];
     for (const [flag, value] of [
         ["--session", options.session],
         ["--executor", options.executor],
@@ -37,12 +90,58 @@ export function buildArgs(args, options = {}) {
     ]) {
         if (value) result.push(flag, value);
     }
-    return result;
+    return result.concat(args.slice(parsed.end));
+}
+
+export function selectedTaskixConfig(config) {
+    return config || process.env.TASKIX_CONFIG || taskEnvironment().TASKIX_CONFIG;
+}
+
+export const rpcToolSchema = {
+    type: "object",
+    properties: {
+        method: { type: "string", description: "Taskix method, e.g. project.check, context, task.list, plan.create or task.start." },
+        params: { type: "object", additionalProperties: true, description: "Named JSON parameters. For plan.create use {task, body}; for task.start use {id}. Read the Taskix command reference for other methods." },
+    },
+    required: ["method", "params"],
+    additionalProperties: false,
+};
+
+// Decision helpers are shared by native RPC tools and older shell hooks.
+export function readDecisionFacts(method, params, options, runner) {
+    if (options.rpc) return options.rpc(method, params, options);
+    const args = method.split(".");
+    if (method === "conversation.list") {
+        args.push("--limit", String(params.limit));
+        if (params.full) args.push("--full");
+    } else {
+        const id = params.id ?? params.job_id ?? params.project_id;
+        if (id !== undefined) args.push(id);
+    }
+    return runner(args, options);
+}
+
+export async function runRpc(method, params, options) {
+    const id = randomUUID();
+    const cwd = resolve(options.cwd || process.cwd());
+    const context = { cwd, session: options.session, executor: options.executor,
+        lease_token: options.token, idempotency_key: options.idempotencyKey };
+    try {
+        const reply = await requestTaskix({ jsonrpc: "2.0", id, method, params, context },
+            { cwd, config: selectedTaskixConfig(options.config), signal: options.signal, timeout: options.timeout });
+        if (reply?.jsonrpc !== "2.0" || reply.id !== id) throw new Error("Invalid Taskix JSON-RPC response");
+        if (reply.error) throw Object.assign(new Error(reply.error.message), { code: reply.error.code });
+        if (reply.result?.schema_version !== 1 || !reply.result.ok) throw new Error("Unsupported Taskix result");
+        return reply.result;
+    } catch (error) {
+        const message = isTaskixUnavailable(error) ? "Taskix service unavailable. Start taskix serve with the selected configuration." : error.message;
+        throw Object.assign(new Error(`${method}: ${message}`, { cause: error }), { code: error.code });
+    }
 }
 
 export async function runTaskix(args, options = {}) {
     const cwd = resolve(options.cwd || process.cwd());
-    const { config, commandArgs } = connectionOptions(buildArgs(args, options), cwd);
+    const { config, commandArgs } = connectionOptions(buildArgs(args, options), options.config);
     try {
         const response = await requestTaskix({ op: "command", cwd, args: commandArgs },
             { cwd, config, signal: options.signal, timeout: options.timeout });
@@ -62,19 +161,15 @@ export async function runTaskix(args, options = {}) {
     }
 }
 
-function connectionOptions(args, cwd) {
-    let config = process.env.TASKIX_CONFIG;
+function connectionOptions(args, config) {
     const commandArgs = [];
-    for (let index = 0; index < args.length; index++) {
-        const arg = args[index];
-        if (arg === "--") { commandArgs.push(...args.slice(index)); break; }
-        if (arg === "--config") {
-            config = args[++index];
-            if (!config || config.startsWith("--")) throw new Error("--config requires a file path");
-        } else if (arg.startsWith("--config=")) {
-            config = arg.slice(9);
-            if (!config) throw new Error("--config requires a file path");
-        } else commandArgs.push(arg);
+    let cursor = 0;
+    for (const option of parseTaskixArgs(args).options) {
+        if (option.name !== "--config") continue;
+        if (!option.value) throw new Error("--config requires a file path");
+        config = option.value;
+        commandArgs.push(...args.slice(cursor, option.start));
+        cursor = option.end;
     }
-    return { config: config || taskEnvironment().TASKIX_CONFIG, commandArgs };
+    return { config: selectedTaskixConfig(config), commandArgs: commandArgs.concat(args.slice(cursor)) };
 }

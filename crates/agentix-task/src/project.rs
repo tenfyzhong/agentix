@@ -69,6 +69,44 @@ pub fn git_identity(root: &Path) -> Result<(PathBuf, Option<String>)> {
     Ok((directory.root, directory.remote))
 }
 
+fn hosted_path(remote: &str) -> Option<(&str, &str)> {
+    let (host, path) = if let Some(address) = remote.strip_prefix("git@") {
+        address.split_once(':')?
+    } else {
+        remote
+            .strip_prefix("https://")
+            .or_else(|| remote.strip_prefix("ssh://git@"))?
+            .split_once('/')?
+    };
+    let plain_host = !host.is_empty()
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'));
+    let plain_path = path.split('/').all(|part| {
+        !matches!(part, "" | "." | "..")
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
+    });
+    (plain_host && plain_path).then_some((host, path))
+}
+
+// Within one checkout, a hosted repository can switch between its HTTPS and
+// Git SSH clone URLs. Keep nonstandard ports, accounts and paths distinct.
+pub(crate) fn compatible_checkout_remote(previous: Option<&str>, remote: &str) -> bool {
+    let Some(previous) = previous else {
+        return true;
+    };
+    if previous == remote {
+        return true;
+    }
+    let Some((old_host, old_path)) = hosted_path(previous) else {
+        return false;
+    };
+    hosted_path(remote)
+        .is_some_and(|(host, path)| host.eq_ignore_ascii_case(old_host) && path == old_path)
+}
+
 impl Service {
     /// Resolve remote first and refresh a moved repository root.
     pub async fn project_for_directory(
@@ -83,12 +121,12 @@ impl Service {
                 }
                 return Ok(Some(project));
             }
-            // A registered path with a different origin is a different repository.
+            // Recheck the stored origin inside the registration transaction.
             if let Some(project) = self
                 .store()
                 .project_by_root(&directory.root.to_string_lossy())
                 .await?
-                && project.remote.is_none()
+                && compatible_checkout_remote(project.remote.as_deref(), remote)
             {
                 let outcome=self.execute(json!({"command":"project.register","root":directory.root,"remote":remote,"name":project.name}),WriteOptions::default()).await?;
                 return Ok(Some(serde_json::from_value(outcome.result)?));

@@ -1,3 +1,4 @@
+import { readDecisionFacts } from "./taskix-cli.mjs";
 import { taskEnvironment } from "./environment.mjs";
 import { withDeadline, requestDecisionJson } from "./jev-io.mjs";
 // Host-side routing only. All lifecycle writes remain guarded by taskix.
@@ -154,7 +155,7 @@ async function evaluate(config, body, signal, fetch, env) {
 
 async function unchangedJob(job, project, runner, options) {
     options.signal.throwIfAborted();
-    const fresh = (await runner(["routing", "revision", job.id], options)).result;
+    const fresh = (await readDecisionFacts("routing.revision", { job_id: job.id }, options, runner)).result;
     options.signal.throwIfAborted();
     return fresh && fresh.revision === job.revision && fresh.status === job.status &&
         !fresh.archived_at && fresh.project_id === project && (fresh.issue_id ?? null) === (job.issue_id ?? null);
@@ -230,7 +231,7 @@ async function classifyPrompt({ prompt, context, options, runner, history = [], 
         return await withDeadline(options.signal, async signal => {
             const scoped = { ...options, signal };
             signal.throwIfAborted();
-            const snapshot = context.routing ?? (await runner(["routing", "candidates", context.project_id], scoped)).result;
+            const snapshot = context.routing ?? (await readDecisionFacts("routing.candidates", { project_id: context.project_id }, scoped, runner)).result;
             if (!Array.isArray(snapshot?.candidates)) return fallback("invalid_snapshot");
             candidates = snapshot.candidates.filter(c => c.job?.project_id === context.project_id &&
                 !c.job.archived_at && ["ACTIVE", "PENDING_REVIEW"].includes(c.job.status))
@@ -371,10 +372,10 @@ async function classifyPrompt({ prompt, context, options, runner, history = [], 
                 if (issueId) {
                     const summary = issues.find(i => i.id === issueId);
                     if (!summary && !selected?.job.issue_id && !context.requested_issue_id) return fallback("invalid_snapshot");
-                    const synchronized = await runner(["obsidian", "sync", issueId], scoped);
+                    const synchronized = await readDecisionFacts("obsidian.sync", { id: issueId }, scoped, runner);
                     signal.throwIfAborted();
                     if (synchronized.projection_pending) return fallback("issue_changed");
-                    issueDetail = (await runner(["issue", "show", issueId], scoped)).result;
+                    issueDetail = (await readDecisionFacts("issue.show", { id: issueId }, scoped, runner)).result;
                     signal.throwIfAborted();
                     const fresh = issueDetail?.issue;
                     if (!fresh || fresh.id !== issueId || fresh.project_id !== context.project_id || fresh.archived_at ||

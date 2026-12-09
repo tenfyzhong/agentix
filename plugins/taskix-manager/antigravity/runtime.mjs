@@ -21,7 +21,7 @@ export function createAntigravityTool(options = {}) {
         undefined, undefined, options.routing);
     return async (requestId, params, identity, signal) => {
         if (!identity?.session_id || !identity.cwd || identity.ready !== true) throw new Error('Antigravity identity is not available yet');
-        buildArgs(params?.args);
+        if (params?.method === undefined) buildArgs(params?.args);
         return tool.execute(requestId, params, signal, undefined, {
             cwd: identity.cwd, turnId: identity.turn_id,
             sessionManager: { getSessionId: () => identity.session_id },
@@ -83,7 +83,7 @@ export function createAntigravityHooks(options = {}) {
         // Allow delegates to native permission policy; it does not auto-approve tools.
         let decision = value.hookEventName === 'PreToolUse' ? { decision: 'allow' } : undefined;
         if (!event.cwd) return decision ?? {};
-        const routing = env ? { ...options.routing, env } : options.routing;
+        const routing = { ...options.routing, ...(env && { env }), structuredTool: true, explicitIdentity: false };
         const invoke = (name, extra = {}) => hookRunner({ ...event, hook_event_name: name, ...extra }, scopedRunner, routing);
         const collect = result => {
             const content = result?.hookSpecificOutput?.additionalContext;

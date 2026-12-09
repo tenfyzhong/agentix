@@ -1,5 +1,5 @@
 import { decisionConfig, hostEnvironment } from "./decision-provider.mjs";
-import { runTaskix } from "./taskix-cli.mjs";
+import { runTaskix, readDecisionFacts } from "./taskix-cli.mjs";
 import { withDeadline } from "./jev-io.mjs";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, rename, rm, realpath } from "node:fs/promises";
@@ -9,12 +9,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { classifyDiscussionTurns, withDecisionMetrics } from "./jev.mjs";
 import { transcriptConversation, recordMessages } from "./conversation.mjs";
 
-export function discussionNotice(turn, { structuredTool = false } = {}) {
+export function discussionNotice(turn, { structuredTool = false, explicitIdentity = structuredTool } = {}) {
     const target = '{"title":"delivery title","goal":"acceptance goal","prompt":"current verbatim prompt","job_id":"existing Job only"}';
     const call = structuredTool
-        ? `call the Taskix tool with args ["conversation","classify",JSON.stringify(target)], where target is ${target}. Supply the current session_id, cwd, and turn_id`
-        : `node ${JSON.stringify(fileURLToPath(import.meta.url))} SESSION_ID, with JSON {"current_turn":TURN_ID,"target":${target}} on stdin`;
-    return `Current discussion turn: ${JSON.stringify(turn)}. Before creating, following up, or continuing a Job, select its related pending turns using the taskix-manager discussion workflow. Decision service first: ${call}. This helper only classifies; use its guarded arguments for the actual write. If it returns status=agent, read pending turns and decide their ownership. Always include the current turn.`;
+        ? `call the Taskix tool with {"method":"conversation.classify","params":${target}}.${explicitIdentity ? " Supply the current session_id, cwd, and turn_id." : ""}`
+        : `node ${JSON.stringify(fileURLToPath(import.meta.url))} SESSION_ID, with JSON {"current_turn":TURN_ID,"target":${target}} on stdin.`;
+    return `Current discussion turn: ${JSON.stringify(turn)}. Before creating, following up, or continuing a Job, select its related pending turns using the taskix-manager discussion workflow. Decision service first: ${call} This operation only classifies; use its guarded arguments for the actual write. If it returns status=agent, read pending turns and decide their ownership. Always include the current turn.`;
 }
 
 // Cache only a turn identity after successful staging, never message contents.
@@ -58,18 +58,18 @@ async function selectDiscussionMeasured({target,current_turn:currentTurn}, optio
     try {
         return await withDeadline(options.signal, async signal => {
             const scoped = {...options, signal};
-            const checkedRunner = async (args, opts) => {
+            const read = async (method, params) => {
                 signal.throwIfAborted();
-                const result = await runner(args, opts);
+                const { result } = await readDecisionFacts(method, params, scoped, runner);
                 signal.throwIfAborted();
                 return result;
             };
             let job;
             if (target.job_id) {
-                job = (await checkedRunner(["job","show",target.job_id],scoped)).result;
+                job = await read("job.show", { id: target.job_id });
                 if (!job || !["ACTIVE","PENDING_REVIEW"].includes(job.status) || job.archived_at) return {status:"agent",reason:"invalid_target"};
             }
-            const pending = (await checkedRunner(["conversation","list","--limit","100"],scoped)).result;
+            const pending = await read("conversation.list", { limit: 100 });
             let result;
             if (pending?.complete !== true || !Number.isSafeInteger(pending.revision) || !pending.turns?.some(turn=>turn.turn_id===currentTurn)) {
                 result = {status:"agent",reason:"incomplete_context"};
@@ -80,20 +80,26 @@ async function selectDiscussionMeasured({target,current_turn:currentTurn}, optio
             } else if (pending.turns.reduce((sum,turn)=>sum+(turn.bytes || 0),0)>24000) {
                 result = {status:"agent",reason:"context_too_large"};
             } else {
-                const full = (await checkedRunner(["conversation","list","--limit","100","--full"],scoped)).result;
+                const full = await read("conversation.list", { limit: 100, full: true });
                 result = full.revision !== pending.revision ? {status:"agent",reason:"candidates_changed"}
                     : await classifyDiscussionTurns({target:job ? {...target,job} : target,pending:full,currentTurn,...settings,signal:scoped.signal});
             }
-            if (result.status !== "selected") return {...result,revision:pending?.revision,read_args:["conversation","list","--limit","100"]};
+            if (result.status !== "selected") return {...result,revision:pending?.revision,...(options.rpc ? {read_request:{method:"conversation.list",params:{limit:100}}} : {read_args:["conversation","list","--limit","100"]})};
             // Classification cannot authorize stale draft ownership or a changed Job.
-            const fresh = (await checkedRunner(["conversation","list","--limit","1"],scoped)).result;
+            const fresh = await read("conversation.list", { limit: 1 });
             if (fresh.revision !== result.revision) return {status:"agent",reason:"candidates_changed"};
             if (job) {
-                const current = (await checkedRunner(["routing","revision",job.id],scoped)).result;
+                const current = await read("routing.revision", { job_id: job.id });
                 if (current?.revision !== job.revision || current.status !== job.status || current.archived_at) return {status:"agent",reason:"target_changed"};
             }
+            const fingerprint = !job && createHash("sha256").update(JSON.stringify([target.title,target.goal || "",target.prompt])).digest("hex");
+            if (options.rpc) return { ...result, target, job_revision: job?.revision, params: {
+                conversation_revision: result.revision,
+                ...(job ? { expect_revision: job.revision } : { conversation_target: fingerprint }),
+                [job?.status === "ACTIVE" ? "turns" : "conversation_turns"]: result.turn_ids,
+            } };
             const flag = job?.status === "ACTIVE" ? "--turn" : "--conversation-turn";
-            const targetGuard = !job ? ["--conversation-target",createHash("sha256").update(JSON.stringify([target.title,target.goal || "",target.prompt])).digest("hex")] : [];
+            const targetGuard = !job ? ["--conversation-target",fingerprint] : [];
             return {...result,target,job_revision:job?.revision,
                 args:[...targetGuard,"--conversation-revision",String(result.revision),...(job?["--expect-revision",String(job.revision)]:[]),...result.turn_ids.flatMap(id=>[flag,id])]};
         });
