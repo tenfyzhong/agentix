@@ -88,6 +88,7 @@ pub(crate) async fn enqueue_changes(
                 keys.insert(format!("task:{task}"));
             }
             dependents.extend(tasks);
+            enqueue_child_jobs(conn, &mut keys, &job.id).await?;
         }
     }
     for task in &after.tasks {
@@ -169,6 +170,7 @@ pub(crate) async fn enqueue_changes(
     for job in before.jobs.iter().filter(|j| !jobs.contains(&j.id)) {
         keys.insert(format!("job:{}", job.id));
         keys.insert(format!("board:{}", job.project_id));
+        enqueue_child_jobs(conn, &mut keys, &job.id).await?;
     }
     for task in before.tasks.iter().filter(|t| !tasks.contains(&t.id)) {
         keys.insert(format!("task:{}", task.id));
@@ -202,6 +204,24 @@ pub(crate) async fn enqueue_changes(
         sqlx::query("INSERT INTO pending_documents(key,generation) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET generation=excluded.generation")
             .bind(key).bind(new_id("publication")).execute(&mut *conn).await?;
     }
+    Ok(())
+}
+
+async fn enqueue_child_jobs(
+    conn: &mut SqliteConnection,
+    keys: &mut BTreeSet<String>,
+    parent: &str,
+) -> Result<()> {
+    keys.extend(
+        ids(
+            conn,
+            "SELECT id FROM jobs WHERE json_extract(data,'$.parent_job_id')=?",
+            parent,
+        )
+        .await?
+        .into_iter()
+        .map(|id| format!("job:{id}")),
+    );
     Ok(())
 }
 
@@ -337,6 +357,10 @@ impl Store {
                 scope.jobs.insert(id.into());
                 scope.job_tasks(&mut tx).await?;
                 scope.tasks.extend(ids(&mut tx,"SELECT dependency_id FROM task_dependencies WHERE task_id IN (SELECT value FROM json_each(?))",&json!(scope.tasks).to_string()).await?);
+                scope.jobs.extend(ids(&mut tx,
+                    "SELECT p.id FROM jobs j JOIN jobs p ON p.id=json_extract(j.data,'$.parent_job_id') WHERE j.id=?",
+                    id,
+                ).await?);
             }
             Some(("board" | "issue-base" | "milestone-base", id)) => {
                 scope.projects.insert(id.into());

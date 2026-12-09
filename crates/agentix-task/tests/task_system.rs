@@ -72,6 +72,161 @@ struct Fixture {
     job: String,
 }
 
+#[tokio::test]
+async fn codex_side_chat_records_into_one_linked_job() {
+    let f = Fixture::new().await;
+    let parent = f
+        .service
+        .execute(
+            json!({"command":"job.create","project":f.project,"title":"Main Job"}),
+            WriteOptions {
+                session_ref: Some("main-chat".into()),
+                ..WriteOptions::default()
+            },
+        )
+        .await
+        .unwrap()
+        .result;
+    let parent_id = parent["id"].as_str().unwrap();
+    let options = WriteOptions {
+        session_ref: Some("side-chat".into()),
+        ..WriteOptions::default()
+    };
+    let capture = |turn: &str, prompt: &str, answer: Option<&str>| {
+        let mut messages = vec![json!({"id":format!("{turn}:user"),"role":"user","text":prompt})];
+        if let Some(answer) = answer {
+            messages
+                .push(json!({"id":format!("{turn}:assistant"),"role":"assistant","text":answer}));
+        }
+        json!({"command":"session.record","session":"side-chat","project_hint":f.project,
+            "parent_session_id":"main-chat","turn_id":turn,"messages":messages})
+    };
+    let first = capture("turn-1", "Why do we need this?", None);
+    // Concurrent callbacks for one turn must create a single child.
+    let (a, b) = tokio::join!(
+        f.service.execute(first.clone(), options.clone()),
+        f.service.execute(first, options.clone()),
+    );
+    let a = a.unwrap().result;
+    let b = b.unwrap().result;
+    let child_id = a["job_id"].as_str().expect("side chat gets a Job");
+    assert_eq!(b["job_id"], child_id);
+    assert_ne!(child_id, parent_id);
+
+    for message in [
+        capture("turn-1", "Why do we need this?", Some("The side answer.")),
+        capture(
+            "turn-2",
+            "What happens next?",
+            Some("The follow-up answer."),
+        ),
+    ] {
+        let result = f
+            .service
+            .execute(message, options.clone())
+            .await
+            .unwrap()
+            .result;
+        assert_eq!(result["job_id"], child_id);
+    }
+    let child = f.service.store().job_record(child_id).await.unwrap();
+    let persisted = serde_json::to_value(&child).unwrap();
+    assert_eq!(persisted["parent_job_id"], parent_id);
+    assert_eq!(child.prompt, "Why do we need this?");
+    assert_eq!(child.conversation.len(), 4);
+    assert!(
+        child
+            .conversation
+            .iter()
+            .all(|message| message.session_id == "side-chat")
+    );
+    assert_eq!(
+        f.service
+            .store()
+            .job_record(parent_id)
+            .await
+            .unwrap()
+            .revision,
+        parent["revision"].as_i64().unwrap()
+    );
+    let note = std::fs::read_to_string(
+        f.service
+            .config()
+            .document_path(std::path::Path::new(&child.document_path))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(note.contains("parent_job_id:"));
+    assert!(note.contains("|Main Job]]"));
+    assert!(note.contains("The follow-up answer."));
+
+    f.service
+        .execute(
+            json!({"command":"job.update","job":parent_id,"name":"Renamed parent"}),
+            WriteOptions::default(),
+        )
+        .await
+        .unwrap();
+    let path = f
+        .service
+        .config()
+        .document_path(std::path::Path::new(&child.document_path))
+        .unwrap();
+    let renamed = std::fs::read_to_string(&path).unwrap();
+    assert!(renamed.contains("|Renamed parent]]"));
+    assert!(!renamed.contains("|Main Job]]"));
+}
+
+#[tokio::test]
+async fn codex_side_chat_without_a_parent_job_stays_a_draft() {
+    let f = Fixture::new().await;
+    let other = tempfile::tempdir().unwrap();
+    let other = f
+        .service
+        .execute(
+            json!({"command":"project.register","name":"Other","root":other.path()}),
+            WriteOptions::default(),
+        )
+        .await
+        .unwrap()
+        .result;
+    f.service
+        .execute(
+            json!({"command":"job.create","project":other["id"],"title":"Unrelated"}),
+            WriteOptions {
+                session_ref: Some("different-project".into()),
+                ..WriteOptions::default()
+            },
+        )
+        .await
+        .unwrap();
+    let options = WriteOptions {
+        session_ref: Some("side-chat".into()),
+        ..WriteOptions::default()
+    };
+    for parent_session in ["no-job", "different-project"] {
+        let outcome = f
+            .service
+            .execute(
+                json!({"command":"session.record","session":"side-chat","project_hint":f.project,
+                "parent_session_id":parent_session,"turn_id":parent_session,
+                "messages":[{"id":parent_session,"role":"user","text":"Side question"}]}),
+                options.clone(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome.result["staged"], true);
+        assert!(outcome.result["job_id"].is_null());
+    }
+    let drafts = f
+        .service
+        .store()
+        .discussion_list("side-chat", 0, 10)
+        .await
+        .unwrap();
+    assert_eq!(drafts["turns"].as_array().unwrap().len(), 2);
+}
+
 impl Fixture {
     async fn approve(&self) {
         self.service

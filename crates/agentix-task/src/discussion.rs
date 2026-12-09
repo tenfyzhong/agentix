@@ -84,24 +84,119 @@ pub(crate) async fn prepare(
             request["recorded_job"] = json!(job);
             return Ok(());
         }
-        request["job"] = json!(job);
-        request["messages"] = json!(messages);
-        // Only the current turn body is needed. One later-turn identity anchors
-        // late replies without reading and replaying every historical draft.
         let position: i64 = existing.as_ref().unwrap().get("position");
-        let before: Option<String> = sqlx::query_scalar("SELECT json_extract(messages,'$[0].id') FROM discussion_turns WHERE session_id=? AND job_id=? AND position>? AND json_array_length(messages)>0 ORDER BY position LIMIT 1")
-            .bind(&session).bind(&job).bind(position).fetch_optional(&mut *conn).await?.flatten();
-        request["before_message"] = json!(before);
-        request["ordered"] = json!(true);
+        prepare_bound_turn(conn, request, &job, position, messages).await?;
     } else {
-        // Association is an explicit lifecycle/attach decision, never latest-Job inference.
+        // A normal draft needs an explicit attachment. A side chat can bind only to its own Job.
         ensure!(
             request["job"].is_null(),
             "conflict: bind the turn before recording into a Job"
         );
-        request["command"] = json!("session.stage");
+        if !prepare_side_chat(conn, request, messages, now).await? {
+            request["command"] = json!("session.stage");
+        }
     }
     Ok(())
+}
+
+async fn prepare_bound_turn(
+    conn: &mut SqliteConnection,
+    request: &mut Value,
+    job: &str,
+    position: i64,
+    messages: Vec<Value>,
+) -> Result<()> {
+    let session = required(request, "session")?;
+    // Anchor late replies without reading and replaying every historical draft.
+    let before: Option<String> = sqlx::query_scalar("SELECT json_extract(messages,'$[0].id') FROM discussion_turns WHERE session_id=? AND job_id=? AND position>? AND json_array_length(messages)>0 ORDER BY position LIMIT 1")
+        .bind(session).bind(job).bind(position).fetch_optional(conn).await?.flatten();
+    request["job"] = json!(job);
+    request["messages"] = json!(messages);
+    request["before_message"] = json!(before);
+    request["ordered"] = json!(true);
+    Ok(())
+}
+
+async fn prepare_side_chat(
+    conn: &mut SqliteConnection,
+    request: &mut Value,
+    messages: Vec<Value>,
+    now: i64,
+) -> Result<bool> {
+    let (Some(parent_session), Some(project)) = (
+        request["parent_session_id"].as_str(),
+        request["project"]
+            .as_str()
+            .or(request["project_hint"].as_str()),
+    ) else {
+        return Ok(false);
+    };
+    let session = required(request, "session")?;
+    let turn = required(request, "turn_id")?;
+    if parent_session.is_empty() || parent_session == session {
+        return Ok(false);
+    }
+    // Resolve an existing child first so subsequent parent activity cannot
+    // move an ongoing side conversation to a different Job.
+    let existing: Option<(String, bool)> = sqlx::query_as(
+        "SELECT id,json_extract(data,'$.status')='ACTIVE' AND json_extract(data,'$.archived_at') IS NULL
+         FROM jobs WHERE json_extract(data,'$.session_id')=? AND project_id=?
+           AND json_extract(data,'$.parent_job_id') IS NOT NULL ORDER BY rowid LIMIT 1",
+    )
+    .bind(session).bind(project).fetch_optional(&mut *conn).await?;
+    if let Some((job, active)) = existing {
+        if !active {
+            return Ok(false);
+        }
+        let position = bind_turn(conn, session, turn, &job, project).await?;
+        sqlx::query("UPDATE discussion_sessions SET revision=revision+1 WHERE session_id=?")
+            .bind(session)
+            .execute(&mut *conn)
+            .await?;
+        prepare_bound_turn(conn, request, &job, position, messages).await?;
+        return Ok(true);
+    }
+    let Some(prompt) = messages
+        .iter()
+        .find(|m| m["role"] == "user")
+        .and_then(|m| m["text"].as_str())
+    else {
+        return Ok(false);
+    };
+    let Some(parent) = crate::scoped::side_chat_parent(conn, project, parent_session, now).await?
+    else {
+        return Ok(false);
+    };
+    let title: String = prompt
+        .lines()
+        .next()
+        .unwrap_or(prompt)
+        .trim()
+        .chars()
+        .take(60)
+        .collect();
+    *request = json!({"command":"job.create","project":project,"parent_job":parent,
+        "title":format!("BTW {title}"),"prompt":prompt,"review_policy":"none","conversation_turns":[turn]});
+    Ok(true)
+}
+
+async fn bind_turn(
+    conn: &mut SqliteConnection,
+    session: &str,
+    turn: &str,
+    job: &str,
+    project: &str,
+) -> Result<i64> {
+    crate::memory_source::stage(conn, session, turn, Some(project), None, Some(job)).await?;
+    crate::memory_source::bind_published_turn(conn, session, turn, job).await?;
+    Ok(sqlx::query_scalar(
+        "UPDATE discussion_turns SET job_id=? WHERE session_id=? AND turn_id=? RETURNING position",
+    )
+    .bind(job)
+    .bind(session)
+    .bind(turn)
+    .fetch_one(conn)
+    .await?)
 }
 
 fn merge_turn_messages(messages: &mut Vec<Value>, incoming: &[Value]) -> Result<bool> {
@@ -264,18 +359,7 @@ pub(crate) async fn attach(
             bound.as_deref().is_none_or(|id| id == job_id),
             "conflict: turn belongs to another Job"
         );
-        crate::memory_source::stage(
-            conn,
-            session,
-            turn,
-            Some(&state.jobs[index].project_id),
-            None,
-            Some(&job_id),
-        )
-        .await?;
-        crate::memory_source::bind_published_turn(conn, session, turn, &job_id).await?;
-        sqlx::query("UPDATE discussion_turns SET job_id=? WHERE session_id=? AND turn_id=? AND job_id IS NULL")
-            .bind(&job_id).bind(session).bind(turn).execute(&mut *conn).await?;
+        bind_turn(conn, session, turn, &job_id, &state.jobs[index].project_id).await?;
     }
     sqlx::query("UPDATE discussion_sessions SET revision=revision+1 WHERE session_id=?")
         .bind(session)

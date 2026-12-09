@@ -26,9 +26,11 @@ does not need a socket address in the plugin manifest or a `taskix` executable
 on its PATH. Requests report a missing service and discover the endpoint again
 on the next call.
 
-Taskix skips automatic routing, discussion capture, and lifecycle hooks for
-Codex `/btw` side conversations identified by the rollout's `tui_side_chat`
-source. The parent conversation and regular forks are tracked normally.
+When a saved Codex `/btw` side conversation has a parent Job in the same
+tracked Project, Taskix creates a child Job on the first captured question.
+Later turns reuse that child Job. Its Obsidian note links to the parent and
+records the side conversation's questions and answers. If no parent Job can
+be resolved, the turn is staged in the side session as a discussion draft.
 
 ## Decision configuration
 

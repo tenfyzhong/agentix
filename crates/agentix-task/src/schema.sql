@@ -56,6 +56,7 @@ CREATE INDEX IF NOT EXISTS issues_by_project_status ON issues(project_id, json_e
 CREATE INDEX IF NOT EXISTS issues_by_milestone ON issues(json_extract(data, '$.milestone_id'), id);
 CREATE INDEX IF NOT EXISTS milestones_by_project_order ON milestones(project_id, json_extract(data, '$.order'), id);
 CREATE INDEX IF NOT EXISTS jobs_by_issue ON jobs(json_extract(data, '$.issue_id'), id);
+CREATE INDEX IF NOT EXISTS jobs_by_parent ON jobs(json_extract(data, '$.parent_job_id'), id);
 CREATE TABLE IF NOT EXISTS idempotency_keys (
     key TEXT PRIMARY KEY,
     fingerprint TEXT NOT NULL,

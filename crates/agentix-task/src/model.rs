@@ -152,6 +152,8 @@ pub enum ReviewPolicy {
 pub struct Job {
     pub id: String,
     pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_job_id: Option<String>,
     #[serde(default)]
     pub issue_id: Option<String>,
     pub title: String,

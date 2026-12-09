@@ -105,6 +105,17 @@ pub(crate) fn create_job(
 ) -> Result<Value> {
     let project_index = state.project_index(required(request, "project")?)?;
     let project = &state.projects[project_index];
+    let parent_job_id = request["parent_job"]
+        .as_str()
+        .map(|id| -> Result<_> {
+            let parent = &state.jobs[state.job_index(id)?];
+            ensure!(
+                parent.project_id == project.id,
+                "invalid: parent Job belongs to another Project"
+            );
+            Ok(parent.id.clone())
+        })
+        .transpose()?;
     let id = new_id("job");
     let title = required(request, "title")?;
     let name = entity_name(
@@ -144,6 +155,7 @@ pub(crate) fn create_job(
         name,
         id,
         project_id: project.id.clone(),
+        parent_job_id,
         issue_id: None,
         title: required(request, "title")?.into(),
         goal: request["goal"].as_str().unwrap_or_default().into(),

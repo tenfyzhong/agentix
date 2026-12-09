@@ -188,6 +188,7 @@ pub(crate) async fn request_scope(conn: &mut SqliteConnection, request: &Value) 
     for (field, table) in [
         ("project", "projects"),
         ("job", "jobs"),
+        ("parent_job", "jobs"),
         ("task", "tasks"),
         ("dependency", "tasks"),
         ("issue", "issues"),
@@ -199,7 +200,7 @@ pub(crate) async fn request_scope(conn: &mut SqliteConnection, request: &Value) 
                 "project" => {
                     scope.projects.insert(id);
                 }
-                "job" => {
+                "job" | "parent_job" => {
                     scope.jobs.insert(id);
                 }
                 "issue" => {
@@ -324,6 +325,44 @@ pub(crate) async fn request_scope(conn: &mut SqliteConnection, request: &Value) 
     Ok(scope)
 }
 
+const RECENT_SESSION_JOB: &str = "WITH activity(job_id,stamp,token) AS (
+    SELECT id,json_extract(data,'$.created_at'),substr(id,instr(id,'_')+1)
+    FROM jobs WHERE json_extract(data,'$.session_id')=?1
+    UNION ALL SELECT id,json_extract(data,'$.followup_at'),
+        substr(COALESCE(json_extract(data,'$.followup_id'),id),instr(COALESCE(json_extract(data,'$.followup_id'),id),'_')+1)
+    FROM jobs WHERE json_extract(data,'$.followup_session_id')=?1
+    UNION ALL SELECT job_id,json_extract(data,'$.updated_at'),substr(id,instr(id,'_')+1)
+    FROM tasks WHERE json_extract(data,'$.last_session')=?1
+) SELECT jobs.id FROM activity JOIN jobs ON jobs.id=activity.job_id
+WHERE json_extract(jobs.data,'$.archived_at') IS NULL AND (?2 IS NULL OR jobs.project_id=?2)
+ORDER BY MAX(stamp,json_extract(jobs.data,'$.created_at')) DESC,token DESC,jobs.id DESC LIMIT 1";
+
+pub(crate) async fn side_chat_parent(
+    conn: &mut SqliteConnection,
+    project: &str,
+    session: &str,
+    now: i64,
+) -> Result<Option<String>> {
+    let active: Option<String> = sqlx::query_scalar(
+        "SELECT j.id FROM task_leases l JOIN tasks t ON t.id=l.id JOIN jobs j ON j.id=t.job_id
+         WHERE l.session_ref=? AND j.project_id=? AND json_extract(l.data,'$.lease_expires_at')>?
+           AND json_extract(j.data,'$.archived_at') IS NULL ORDER BY l.rowid LIMIT 1",
+    )
+    .bind(session)
+    .bind(project)
+    .bind(now)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if active.is_some() {
+        return Ok(active);
+    }
+    Ok(sqlx::query_scalar(RECENT_SESSION_JOB)
+        .bind(session)
+        .bind(project)
+        .fetch_optional(conn)
+        .await?)
+}
+
 async fn session_scope(
     conn: &mut SqliteConnection,
     scope: &mut Scope,
@@ -340,7 +379,12 @@ async fn session_scope(
     }
     if command == "session.record" {
         if scope.jobs.is_empty() {
-            scope.jobs.extend(ids(conn,"WITH activity(job_id,stamp,token) AS (SELECT id,json_extract(data,'$.created_at'),substr(id,instr(id,'_')+1) FROM jobs WHERE json_extract(data,'$.session_id')=?1 UNION ALL SELECT id,json_extract(data,'$.followup_at'),substr(COALESCE(json_extract(data,'$.followup_id'),id),instr(COALESCE(json_extract(data,'$.followup_id'),id),'_')+1) FROM jobs WHERE json_extract(data,'$.followup_session_id')=?1 UNION ALL SELECT job_id,json_extract(data,'$.updated_at'),substr(id,instr(id,'_')+1) FROM tasks WHERE json_extract(data,'$.last_session')=?1) SELECT jobs.id FROM activity JOIN jobs ON jobs.id=activity.job_id WHERE json_extract(jobs.data,'$.archived_at') IS NULL ORDER BY MAX(stamp,json_extract(jobs.data,'$.created_at')) DESC,token DESC,jobs.id DESC LIMIT 1",session).await?);
+            let job: Option<String> = sqlx::query_scalar(RECENT_SESSION_JOB)
+                .bind(session)
+                .bind(None::<&str>)
+                .fetch_optional(&mut *conn)
+                .await?;
+            scope.jobs.extend(job);
         }
         for job in &scope.jobs {
             let task: Option<String>=sqlx::query_scalar("SELECT id FROM tasks WHERE json_extract(data,'$.last_session')=? AND job_id=? ORDER BY json_extract(data,'$.updated_at') DESC,rowid DESC LIMIT 1")
