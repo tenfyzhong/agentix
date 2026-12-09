@@ -32,7 +32,7 @@ The following is the complete **tool argument** for publishing a Plan. Supply th
   "method": "plan.create",
   "params": {
     "task": "task_EXAMPLE",
-    "body": "检查节点间的连通性。\n验证 systemd 服务。"
+    "body": "Check connectivity between nodes.\nVerify the systemd services."
   },
   "cwd": "/absolute/worktree",
   "session_id": "SESSION"
