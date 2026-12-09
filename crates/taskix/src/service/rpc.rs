@@ -93,12 +93,21 @@ fn decode(method: &str, leaf: &clap::Command, request: &Value) -> Result<Cli> {
         request.get("params").is_none_or(Value::is_object),
         "Expected named JSON parameters"
     );
-    let parameters: Parameters = request
+    let mut parameters: Parameters = request
         .get("params")
         .cloned()
         .map(serde_json::from_value)
         .transpose()?
         .unwrap_or_default();
+    if matches!(method, "job.create" | "job.followup")
+        && let Some(turns) = parameters.fields.remove("conversation_turn")
+    {
+        ensure!(
+            !parameters.fields.contains_key("conversation_turns"),
+            "Conflicting parameters conversation_turn and conversation_turns"
+        );
+        parameters.fields.insert("conversation_turns".into(), turns);
+    }
     let command = decode_command(method, leaf, parameters.fields)?;
     Ok(Cli {
         command,

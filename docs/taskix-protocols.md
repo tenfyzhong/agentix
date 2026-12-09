@@ -148,7 +148,7 @@ These two read-only methods use the native tool envelope. They produce a decisio
 | `conversation.classify` | `title` and verbatim `prompt` strings, optional `goal` and existing `job_id`. Supply the current turn through the host. | On `status:"selected"`, merge the returned `params` into `job.create`, `job.followup` or `conversation.attach` as appropriate. They carry the selected turns and revision or target guards. On `status:"agent"`, inspect `reason` and any `read_request`. |
 | `lifecycle.classify` | `kind` is `recovery`, `outcome`, `review_policy` or `completion`. Supply `job_id` and verbatim `prompt`. Optional `history` contains visible role/text records. `outcome` requires `task_id`. For completion use `task_id` with `done` or `cancel`, or omit it for `submit`. | A selected result includes `decision`, `request` (possibly null) and `required_params`. Fill any required fields, such as `reason`, and verify acceptance before a completion write. A fallback returns `status:"agent"` and `reason`. |
 
-For creation and follow-up, selected turn IDs travel in a `conversation_turns` array. Active Job attachment uses `turns`. Treat the classifier's revision fields as integers and forward its fingerprint unchanged. See the [lifecycle assessments](decision-lifecycle-assessments.md).
+For creation and follow-up, selected turn IDs travel in a `conversation_turns` array. The service also accepts `conversation_turn` as an alias for that array on `job.create` and `job.followup`. Supply only one spelling. Active Job attachment uses `turns`. Treat the classifier's revision fields as integers and forward its fingerprint unchanged. See the [lifecycle assessments](decision-lifecycle-assessments.md).
 
 ## Service method catalogue
 
