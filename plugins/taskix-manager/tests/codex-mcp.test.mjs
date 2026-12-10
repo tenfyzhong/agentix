@@ -282,6 +282,13 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
     assert.deepEqual(replayed, finished);
     const pending = await run("job.show", { id: job.id });
     assert.equal(pending.status, "PENDING_REVIEW");
+    const pendingJobs = { project: project.id, pending_review: true };
+    assert.deepEqual((await run("job.list", { ...pendingJobs, limit: 12 })).map(job => job.id), [job.id]);
+    for (const limit of [-1, 1.5, "12"]) {
+        const invalidLimit = await invoke("job.list", { ...pendingJobs, limit });
+        assert.equal(invalidLimit.isError, true);
+        assert.match(invalidLimit.content[0].text, /invalid (type|value)/);
+    }
 
     const prompt = "Verify the supplemental work";
     await writeFile(messages, JSON.stringify({

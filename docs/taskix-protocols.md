@@ -210,7 +210,7 @@ Methods below are available at the service JSON-RPC boundary. Required and optio
 | `job.delete` | `id: string` | — | Delete the Job, its Tasks, and their Plan documents. |
 | `job.create` | `title: string` | `issue: string`<br>`issue_revision: integer`<br>`issue_content_hash: string`<br>`name: string`<br>`goal: string=""`<br>`prompt: string=""`<br>`conversation_turns: string[]=[]`<br>`conversation_revision: integer`<br>`conversation_target: string`<br>`review_policy: string="required"` | Create a Job with a title and acceptance goal in the selected Project. |
 | `job.update` | `id: string` | `issue: string`<br>`issue_revision: integer`<br>`issue_content_hash: string`<br>`unlink_issue: boolean=false`<br>`name: string`<br>`title: string`<br>`goal: string`<br>`prompt: string`<br>`review_policy: string` | Change a Job's display name, title, acceptance goal, or original prompt. |
-| `job.list` | — | `issue: string`<br>`unassociated: boolean=false`<br>`active: boolean=false`<br>`pending_review: boolean=false`<br>`completed: boolean=false`<br>`archived: boolean=false`<br>`period: string`<br>`created_from: string`<br>`created_to: string` | List Jobs, optionally filtered by Project, status, or date. |
+| `job.list` | — | `issue: string`<br>`unassociated: boolean=false`<br>`active: boolean=false`<br>`pending_review: boolean=false`<br>`completed: boolean=false`<br>`archived: boolean=false`<br>`period: string`<br>`created_from: string`<br>`created_to: string`<br>`limit: integer` | List Jobs in insertion order with filters and an optional result limit. Omit `limit` to return all matches. |
 | `job.show` | `id: string` | — | Show a Job's goal, status, and lifecycle metadata. |
 | `job.cancel` | `id: string` | — | Cancel a Job and its unfinished Tasks after their leases have been released. |
 | `job.archive` | `id: string` | — | Archive a closed Job and move its document to the archive. |
@@ -313,6 +313,8 @@ Methods below are available at the service JSON-RPC boundary. Required and optio
 **Write guards.** On Job creation, update or follow-up, `issue_revision` and `issue_content_hash` require `issue`. A selected conversation can also carry `conversation_revision`, `conversation_target` and `expect_revision`. For `task.done`, `task.cancel` and `job.submit`, provide both `review_policy` and `expect_job_revision` to apply an assessed completion policy, or omit both. The policy values are `required` and `none`. For `project.merge`, `expect_revision` guards the first Project and `second_revision` guards the second.
 
 **Filter and edit constraints.** `job.list` accepts one of the status switches `active`, `pending_review`, `completed` or `archived`. Its `issue` and `unassociated` filters conflict. `period` is a month (`YYYY-MM`), and date bounds use `YYYY-MM-DD`. A set field and its clear/unlink switch conflict when declared as alternatives, for example `issue_type` and `clear_type`, or `due_date` and `clear_due_date`. Issue types are `feature`, `bug`, `enhancement`, `documentation`, `question` and `refactor`. `issue.list.status` accepts `TODO`, `ACTIVE`, `PENDING_REVIEW`, `COMPLETED`, `CANCELLED` or `ALL`.
+
+`job.list` applies `limit` after filtering and ordering. The range is 0 through 4,294,967,295. A limit of 0 returns an empty list.
 
 **Maintenance.** Event retention accepts 1–36,500 days, and the policy interval accepts 60–31,536,000 seconds. Event maintenance previews by default. `vacuum:true` requires `apply:true`. Routing metrics list limits are 1–1,000 and a review label is `correct` or `incorrect`.
 

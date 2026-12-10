@@ -77,6 +77,7 @@ taskix project register --json
 taskix project mv PROJECT_ID --root /new/workspace --json
 taskix job list --active --json
 taskix job list --pending-review --json
+taskix job list --project prj_ID --pending-review --limit 12 --json
 taskix job create --project prj_ID --title 'Requirement' --goal 'Acceptance checks' --prompt 'Original user request' --executor agent:HOST --session HOST_SESSION --json
 taskix task add --job job_ID --title 'Deliver the interface with passing unit tests' --name 'Build interface' --executor agent:HOST --session HOST_SESSION --json
 taskix task add --job job_ID --title 'Integrate the interface with passing end-to-end checks' --name 'Integrate interface' --executor agent:HOST --session HOST_SESSION --json

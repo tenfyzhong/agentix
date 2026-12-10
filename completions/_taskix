@@ -2018,6 +2018,7 @@ _arguments "${_arguments_options[@]}" : \
 '--period=[]:PERIOD:_default' \
 '--created-from=[]:CREATED_FROM:_default' \
 '--created-to=[]:CREATED_TO:_default' \
+'--limit=[Maximum number of matching Jobs to return]:LIMIT:_default' \
 '--config=[]:CONFIG:_files' \
 '--project=[]:PROJECT:_default' \
 '--actor=[]:ACTOR:_default' \

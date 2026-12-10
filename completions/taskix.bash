@@ -6513,7 +6513,7 @@ _taskix() {
             return 0
             ;;
         taskix__subcmd__job__subcmd__list)
-            opts="-h --issue --unassociated --active --pending-review --completed --archived --period --created-from --created-to --config --json --offline --project --actor --executor --session --delegated-by --lease-token --expect-revision --idempotency-key --help"
+            opts="-h --issue --unassociated --active --pending-review --completed --archived --period --created-from --created-to --limit --config --json --offline --project --actor --executor --session --delegated-by --lease-token --expect-revision --idempotency-key --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -6532,6 +6532,10 @@ _taskix() {
                     return 0
                     ;;
                 --created-to)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --limit)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;

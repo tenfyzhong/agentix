@@ -22,6 +22,7 @@ pub struct JobFilter {
     pub created_before: Option<i64>,
     pub archived_from: Option<i64>,
     pub archived_before: Option<i64>,
+    pub limit: Option<u32>,
 }
 
 /// Session routing metadata for a Job notification.
@@ -707,7 +708,7 @@ impl Store {
         self.filtered_jobs(project, &JobFilter::default()).await
     }
 
-    /// Filter Jobs in `SQLite` while retaining insertion order and full results.
+    /// Filter Jobs in `SQLite` and return full records in insertion order.
     pub async fn filtered_jobs(
         &self,
         project: Option<&str>,
@@ -762,6 +763,9 @@ impl Store {
             }
         }
         query.push(" ORDER BY rowid");
+        if let Some(limit) = filter.limit {
+            query.push(" LIMIT ").push_bind(i64::from(limit));
+        }
         let rows: Vec<String> = query.build_query_scalar().fetch_all(&mut *tx).await?;
         rows.into_iter()
             .map(|row| serde_json::from_str(&row).map_err(Into::into))
@@ -980,6 +984,7 @@ mod tests {
             created_before: Some(101),
             archived_from: Some(200),
             archived_before: Some(201),
+            limit: None,
         };
         assert_eq!(
             store
