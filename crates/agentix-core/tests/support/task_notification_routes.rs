@@ -7,6 +7,55 @@ const FOLLOWUP_SESSION: &str = "thr_followup";
 const EVENT_SESSION: &str = "thr_event";
 
 #[tokio::test]
+async fn task_and_job_updates_prefer_a_matching_topic_over_the_live_parent_chat() {
+    for (command, expected_body) in [
+        ("task.wait", "**Task:** Implement task board"),
+        ("task.done", "**Job:** Task board"),
+    ] {
+        for topic_session in [None, Some("thr_b"), Some("thr_a")] {
+            let (_directory, service, task) = task_fixture().await;
+            let state = SqliteState::in_memory().await.unwrap();
+            let parent = feishu("oc_group");
+            let topic = parent.with_topic_root("om_existing");
+            state
+                .save_conversation_owner(&parent, "owner")
+                .await
+                .unwrap();
+            state
+                .attach(&parent, &SessionId::new("thr_a"))
+                .await
+                .unwrap();
+            if let Some(session) = topic_session {
+                state
+                    .save_session_topic(&parent, &SessionId::new(session), "om_existing")
+                    .await
+                    .unwrap();
+            }
+            let channel = feishu_channel();
+            let engine = task_engine(&state, &channel, &service);
+            assert_eq!(engine.restore_bindings().await.unwrap(), 1);
+
+            ignore_previous_task_events(&state, &service).await;
+            service
+                .execute(
+                    json!({"command": command, "task": task, "reason": "Ready for review"}),
+                    task_write_options(&service, &task).await,
+                )
+                .await
+                .unwrap();
+            refresh_and_deliver_tasks(&engine).await.unwrap();
+
+            let destination = if topic_session == Some("thr_a") {
+                topic
+            } else {
+                parent
+            };
+            assert_task_update(&channel, &[destination], expected_body);
+        }
+    }
+}
+
+#[tokio::test]
 async fn task_update_prefers_the_events_persisted_topic_over_job_sessions_and_dm() {
     let (directory, service, task) = task_fixture_in_session(Some(ORIGINAL_SESSION)).await;
     let job = prepare_followup(&service, &task).await;

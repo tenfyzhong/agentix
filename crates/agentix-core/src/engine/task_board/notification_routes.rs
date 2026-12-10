@@ -144,11 +144,15 @@ impl Engine {
         session: &SessionId,
         actor: Option<&str>,
     ) -> Result<Vec<(ConversationRef, Option<String>)>, EngineError> {
+        let mut live_flat = None;
         if let Some(live) = self.sessions.bound_conversation(session).await
             && let Some(owner) = self.authorized_task_destination(&live, actor, true).await?
             && self.sessions.current(&live).await.as_ref() == Some(session)
         {
-            return Ok(vec![(live, owner)]);
+            if live.topic_parts().is_some() {
+                return Ok(vec![(live, owner)]);
+            }
+            live_flat = Some((live, owner));
         }
         let mut routes = Vec::new();
         for stored in self.state.session_topics_for_session(session).await? {
@@ -165,8 +169,13 @@ impl Engine {
                 routes.push((topic, owner));
             }
         }
-        if routes.is_empty()
-            && let Some(flat) = self.state.saved_session_binding(session).await?
+        if !routes.is_empty() {
+            return Ok(routes);
+        }
+        if let Some(route) = live_flat {
+            return Ok(vec![route]);
+        }
+        if let Some(flat) = self.state.saved_session_binding(session).await?
             && flat.topic_parts().is_none()
             && let Some(owner) = self.authorized_task_destination(&flat, actor, true).await?
             && self.state.current_session(&flat).await?.as_ref() == Some(session)
