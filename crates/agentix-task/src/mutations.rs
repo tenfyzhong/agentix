@@ -1,5 +1,6 @@
 use crate::naming::{next_sequence, numbered_name, unique_name};
 use anyhow::{Context, Result, bail, ensure};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
@@ -13,6 +14,16 @@ pub(crate) fn required<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty())
         .with_context(|| format!("invalid: {key} must not be blank"))
+}
+
+pub(crate) fn task_dependency_ids(request: &Value) -> Result<Vec<&str>> {
+    request.get("dependencies").map_or_else(
+        || Ok(Vec::new()),
+        |value| {
+            Vec::<&str>::deserialize(value)
+                .context("invalid: dependencies must be an array of Task IDs")
+        },
+    )
 }
 
 pub(crate) fn check_revision(revision: i64, options: &WriteOptions) -> Result<()> {
@@ -210,6 +221,13 @@ fn add_task(
         job.status == JobStatus::Active && job.archived_at.is_none(),
         "conflict: Job is closed or archived; create a new Job for new scope"
     );
+    let mut dependencies = job.followup_task_ids.clone();
+    for id in task_dependency_ids(request)? {
+        let dependency = dependency_task(state, &job.project_id, id)?;
+        if !dependencies.contains(&dependency.id) {
+            dependencies.push(dependency.id.clone());
+        }
+    }
     let task = Task {
         sequence: next_sequence(
             now,
@@ -259,7 +277,7 @@ fn add_task(
         started_at: None,
         completed_at: None,
         reason: None,
-        dependencies: job.followup_task_ids.clone(),
+        dependencies,
         current_plan: None,
         last_executor: crate::model::agent_name(&options.actor_ref)
             .map(|_| options.actor_ref.clone()),
@@ -650,25 +668,23 @@ fn update_task(
                 "conflict: dependencies cannot change after Task starts"
             );
             let dependency =
-                state.tasks[state.task_index(required(request, "dependency")?)?].clone();
+                dependency_task(state, &task.project_id, required(request, "dependency")?)?
+                    .id
+                    .clone();
             ensure!(
-                dependency.project_id == task.project_id,
-                "invalid: dependency must belong to the same Project"
-            );
-            ensure!(
-                dependency.id != task.id,
+                dependency != task.id,
                 "invalid: Task cannot depend on itself"
             );
             if command == "task.depend" {
                 ensure!(
-                    !depends_on(state, &dependency.id, &task.id),
+                    !depends_on(state, &dependency, &task.id),
                     "invalid: dependency cycle"
                 );
-                if !state.tasks[i].dependencies.contains(&dependency.id) {
-                    state.tasks[i].dependencies.push(dependency.id);
+                if !state.tasks[i].dependencies.contains(&dependency) {
+                    state.tasks[i].dependencies.push(dependency);
                 }
             } else {
-                state.tasks[i].dependencies.retain(|d| *d != dependency.id);
+                state.tasks[i].dependencies.retain(|d| *d != dependency);
             }
         }
         "plan.register" => {
@@ -801,6 +817,15 @@ fn claim(state: &mut Snapshot, i: usize, request: &Value, now: i64) -> Result<()
     task.last_session = Some(session.into());
     task.delegated_by = delegated_by;
     Ok(())
+}
+
+fn dependency_task<'a>(state: &'a Snapshot, project_id: &str, id: &str) -> Result<&'a Task> {
+    let dependency = &state.tasks[state.task_index(id)?];
+    ensure!(
+        dependency.project_id == project_id,
+        "invalid: dependency must belong to the same Project"
+    );
+    Ok(dependency)
 }
 
 fn depends_on(state: &Snapshot, source: &str, target: &str) -> bool {

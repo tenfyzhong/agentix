@@ -386,14 +386,27 @@ async fn followup_preserves_job_and_snapshots_previous_dependencies() {
         "Also handle this\nverbatim"
     );
     let a = f.task("First followup").await;
-    let b = f.task("Second followup").await;
+    let b = f
+        .service
+        .execute(
+            json!({
+                "command":"task.add","job":f.job,"title":"Second followup","dependencies":[&a,&old]
+            }),
+            WriteOptions::default(),
+        )
+        .await
+        .unwrap()
+        .result;
+    let b = b["id"].as_str().unwrap().to_owned();
     let state = f.service.store().snapshot().await.unwrap();
-    for id in [&a, &b] {
-        assert_eq!(
-            state.tasks[state.task_index(id).unwrap()].dependencies,
-            vec![old.clone()]
-        );
-    }
+    assert_eq!(
+        state.tasks[state.task_index(&a).unwrap()].dependencies,
+        vec![old.clone()]
+    );
+    assert_eq!(
+        state.tasks[state.task_index(&b).unwrap()].dependencies,
+        vec![old.clone(), a.clone()]
+    );
     finish(&f, &a).await;
     assert_eq!(job(&f).await["status"], "ACTIVE");
     finish(&f, &b).await;

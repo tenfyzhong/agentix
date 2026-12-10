@@ -109,7 +109,12 @@ The examples include alternative state transitions: after retry/reopen/release, 
 
 Register the known task graph before implementation. In the example, replace `task_FIRST` and `task_SECOND` with the IDs returned by the two adds; `task depend task_SECOND task_FIRST` makes the second Task wait for the first. Each add creates a note immediately. Dependency commands update its managed `dependencies` frontmatter list; no Plan is published during this decomposition step.
 
-For a DAG with A → C and B → C, create or resolve all three Task IDs first, then configure both incoming edges:
+When creating C and its prerequisite Tasks A and B already exist, use the
+native tool with `{"method":"task.add","params":{"job":"job_ID","title":"Integrate both prerequisites","dependencies":["task_A","task_B"]}}`.
+In the CLI, pass `--dependency task_A --dependency task_B` to `task add`.
+Task creation fails if a prerequisite is invalid.
+
+If C already exists, configure its incoming edges using the three Task IDs:
 
 ```sh
 taskix task depend task_C task_A --json

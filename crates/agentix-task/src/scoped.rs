@@ -8,7 +8,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sqlx::{Row, SqliteConnection};
 
-use crate::{Snapshot, Store, mutations::required};
+use crate::{
+    Snapshot, Store,
+    mutations::{required, task_dependency_ids},
+};
 
 /// Optional Job predicates, applied before loading authored content.
 /// Timestamp lower bounds are inclusive; upper bounds are exclusive.
@@ -214,6 +217,11 @@ pub(crate) async fn request_scope(conn: &mut SqliteConnection, request: &Value) 
                     scope.tasks.insert(id);
                 }
             }
+        }
+    }
+    if command == "task.add" {
+        for id in task_dependency_ids(request)? {
+            scope.tasks.insert(resolve(conn, "tasks", id).await?);
         }
     }
     if command == "project.merge" {

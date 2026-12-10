@@ -1236,15 +1236,22 @@ async fn concurrent_jobs_are_independent_and_cross_project_dependencies_are_reje
         .await
         .unwrap()
         .result;
-    assert!(
-        f.service
-            .execute(
-                json!({"command":"task.depend","task":task["id"],"dependency":a}),
-                WriteOptions::default()
-            )
+    for request in [
+        json!({"command":"task.depend","task":task["id"],"dependency":a}),
+        json!({"command":"task.add","job":job["id"],"title":"Rejected","dependencies":[a]}),
+    ] {
+        let error = f
+            .service
+            .execute(request, WriteOptions::default())
             .await
-            .is_err()
-    );
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("dependency must belong to the same Project"),
+            "{error}"
+        );
+    }
 }
 
 #[tokio::test]
