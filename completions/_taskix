@@ -2213,6 +2213,7 @@ _arguments "${_arguments_options[@]}" : \
 '--name=[]:NAME:_default' \
 '--job=[]:JOB:_default' \
 '--title=[]:TITLE:_default' \
+'*--dependency=[ID of an existing prerequisite Task (repeat for multiple prerequisites)]:TASK_ID:_default' \
 '--config=[]:CONFIG:_files' \
 '--project=[]:PROJECT:_default' \
 '--actor=[]:ACTOR:_default' \

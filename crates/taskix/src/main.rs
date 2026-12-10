@@ -453,6 +453,9 @@ enum TaskCommand {
         job: String,
         #[arg(long)]
         title: String,
+        /// ID of an existing prerequisite Task (repeat for multiple prerequisites).
+        #[arg(long = "dependency", value_name = "TASK_ID")]
+        dependencies: Vec<String>,
     },
     /// Change a Task's display name, title, or board position.
     Update {
@@ -1453,8 +1456,17 @@ async fn list_jobs(cli: &Cli, service: &Service, filters: &JobList) -> Result<Va
 
 async fn task(cli: &Cli, service: &Service, action: &TaskCommand) -> Result<Value> {
     let request = match action {
-        TaskCommand::Add { job, title, name } => {
-            json!({"command":"task.add","job":job,"title":title,"name":name})
+        TaskCommand::Add {
+            job,
+            title,
+            name,
+            dependencies,
+        } => {
+            let mut request = json!({"command":"task.add","job":job,"title":title,"name":name});
+            if !dependencies.is_empty() {
+                request["dependencies"] = json!(dependencies);
+            }
+            request
         }
         TaskCommand::Update {
             id,

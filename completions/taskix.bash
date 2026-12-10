@@ -12110,7 +12110,7 @@ _taskix() {
             return 0
             ;;
         taskix__subcmd__task__subcmd__add)
-            opts="-h --name --job --title --config --json --offline --project --actor --executor --session --delegated-by --lease-token --expect-revision --idempotency-key --help"
+            opts="-h --name --job --title --dependency --config --json --offline --project --actor --executor --session --delegated-by --lease-token --expect-revision --idempotency-key --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -12125,6 +12125,10 @@ _taskix() {
                     return 0
                     ;;
                 --title)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --dependency)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;

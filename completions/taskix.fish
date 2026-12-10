@@ -1423,6 +1423,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand task; and not __fish_seen_
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from add" -l name -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from add" -l job -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from add" -l title -r
+complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from add" -l dependency -d 'ID of an existing prerequisite Task (repeat for multiple prerequisites)' -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from add" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from add" -l project -r
 complete -c taskix -n "__fish_taskix_using_subcommand task; and __fish_seen_subcommand_from add" -l actor -r

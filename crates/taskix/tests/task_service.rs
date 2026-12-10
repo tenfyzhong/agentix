@@ -104,6 +104,110 @@ async fn serves_task_transactions_and_resumes_projections_with_memory_disabled()
     server.kill().await.unwrap();
 }
 
+#[tokio::test]
+async fn task_add_rpc_creates_dependencies_atomically() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    let database = dir.path().join("tasks.db");
+    let vault = dir.path().join("vault");
+    std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+    agentix_task::Store::open(&database).await.unwrap();
+    std::fs::write(
+        &config,
+        format!("schema_version=1\n[storage]\npath={database:?}\n[documents]\nroot={vault:?}\ndirectory='Work'\n[memory]\nenabled=false\n"),
+    )
+    .unwrap();
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_taskix"));
+    command
+        .args(["--config", config.to_str().unwrap(), "serve"])
+        .env_remove("TASKIX_MEMORY_ENABLED")
+        .env("TASKIX_DECISION_ENABLED", "false")
+        .kill_on_drop(true);
+    let client = IpcClient::new(&config, ServiceConfig::default()).unwrap();
+    let mut server = start(&mut command, &client).await;
+    let call =
+        async |method: &str, params: Value| {
+            client.call(json!({
+            "jsonrpc":"2.0", "id":1, "method":method, "params":params,
+            "context":{"cwd":dir.path(),"session":"rpc-test","executor":"agent:codex:rpc-test"}
+        })).await.unwrap()
+        };
+    let project = call("project.register", json!({"name":"Dependencies"})).await;
+    let project = &project["result"]["result"]["id"];
+    let job = call(
+        "job.create",
+        json!({"project":project,"title":"Check dependencies"}),
+    )
+    .await;
+    let job = &job["result"]["result"]["id"];
+    let first = call("task.add", json!({"job":job,"title":"First"})).await;
+    assert_eq!(
+        first["result"]["result"]["dependencies"],
+        json!([]),
+        "{first}"
+    );
+    let first = &first["result"]["result"]["id"];
+    let second = call(
+        "task.add",
+        json!({"job":job,"title":"Second","dependencies":[]}),
+    )
+    .await;
+    assert!(second["error"].is_null(), "{second}");
+    let second = &second["result"]["result"]["id"];
+    let first_id = first.as_str().unwrap();
+    let prefix = &first_id[..first_id.len() - 1];
+    let created = call("task.add", json!({
+        "job":job,"name":"dependent-task","title":"Dependent","dependencies":[prefix,second,first]
+    })).await;
+    let expected = json!([first, second]);
+    assert_eq!(
+        created["result"]["result"]["dependencies"], expected,
+        "{created}"
+    );
+    let id = &created["result"]["result"]["id"];
+    let shown = call("task.show", json!({"id":id})).await;
+    assert_eq!(
+        shown["result"]["result"]["dependencies"], expected,
+        "{shown}"
+    );
+
+    let before = call("job.show", json!({"id":job})).await;
+    let rejected = call(
+        "task.add",
+        json!({
+            "job":job,"title":"Rejected","dependencies":[first,"task_missing"]
+        }),
+    )
+    .await;
+    assert_eq!(rejected["error"]["code"], -32000, "{rejected}");
+    assert!(
+        rejected["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("task_missing")
+    );
+    let after = call("job.show", json!({"id":job})).await;
+    assert_eq!(
+        after["result"]["result"]["revision"],
+        before["result"]["result"]["revision"]
+    );
+    let tasks = call("task.list", json!({"job":job})).await;
+    assert_eq!(tasks["result"]["result"].as_array().unwrap().len(), 3);
+    let ready = call("task.list", json!({"job":job,"ready":true})).await;
+    assert_eq!(ready["result"]["result"].as_array().unwrap().len(), 2);
+
+    let cli = client
+        .call(json!({
+            "op":"command","cwd":dir.path(),
+            "args":["task","add","--job",job,"--title","CLI task",
+                    "--dependency",first,"--dependency",second]
+        }))
+        .await
+        .unwrap();
+    assert_eq!(cli["result"]["dependencies"], expected, "{cli}");
+    server.kill().await.unwrap();
+}
+
 async fn start(command: &mut tokio::process::Command, client: &IpcClient) -> tokio::process::Child {
     let mut server = command.spawn().unwrap();
     tokio::time::timeout(Duration::from_secs(5), async {

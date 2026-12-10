@@ -220,7 +220,7 @@ Methods below are available at the service JSON-RPC boundary. Required and optio
 
 | Method | Required | Optional | Operation |
 | --- | --- | --- | --- |
-| `task.add` | `job: string`<br>`title: string` | `name: string` | Add a Task to a Job and create its note without publishing a Plan. |
+| `task.add` | `job: string`<br>`title: string` | `name: string`<br>`dependencies: string[]=[]` | Create a Task with its dependency links in one transaction and generate its note without publishing a Plan. |
 | `task.update` | `id: string` | `name: string`<br>`title: string`<br>`position: integer` | Change a Task's display name, title, or board position. |
 | `task.list` | — | `job: string`<br>`ready: boolean=false`<br>`status: string` | List Tasks, optionally filtered by Job, Project, status, or readiness. |
 | `task.show` | `id: string` | — | Show a Task's status, dependencies, Plan reference, and current lease. |
@@ -240,6 +240,11 @@ Methods below are available at the service JSON-RPC boundary. Required and optio
 | `plan.create` | `task: string` | `body: string`<br>`file: string` | Publish the first Plan from `body` or `file` while holding the Task lease. |
 | `plan.revise` | `task: string` | `body: string`<br>`file: string` | Change an existing Plan's body in the same Task note while holding its lease. |
 | `plan.show` | `task: string` | — | Show the current Plan's body, metadata, and absolute file path for a Task. |
+
+The optional `task.add` dependency array accepts existing Task IDs or unambiguous
+prefixes in the same Project. Taskix deduplicates entries and adds them to any
+prerequisites inherited from a Job follow-up. An invalid prerequisite rejects
+the entire creation request.
 
 ### Conversation and routing
 
