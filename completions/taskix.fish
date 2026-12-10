@@ -1311,6 +1311,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subco
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from list" -l period -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from list" -l created-from -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from list" -l created-to -r
+complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from list" -l limit -d 'Maximum number of matching Jobs to return' -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from list" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from list" -l project -r
 complete -c taskix -n "__fish_taskix_using_subcommand job; and __fish_seen_subcommand_from list" -l actor -r

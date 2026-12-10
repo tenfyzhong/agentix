@@ -308,6 +308,9 @@ struct JobList {
     created_from: Option<String>,
     #[arg(long)]
     created_to: Option<String>,
+    /// Maximum number of matching Jobs to return.
+    #[arg(long)]
+    limit: Option<u32>,
 }
 #[derive(Subcommand, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -1439,6 +1442,7 @@ async fn list_jobs(cli: &Cli, service: &Service, filters: &JobList) -> Result<Va
         created_before: to.map(|timestamp| timestamp + 86400),
         archived_from,
         archived_before,
+        limit: filters.limit,
     };
     let jobs = service
         .store()

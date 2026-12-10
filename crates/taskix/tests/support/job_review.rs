@@ -129,6 +129,36 @@ async fn job_list_filters_before_reading_excluded_bodies() {
 }
 
 #[test]
+fn job_list_limit_applies_to_filtered_jobs_in_existing_order() {
+    let cli = Cli::new();
+    cli.job("Excluded active job");
+    let first = cli.job("First pending job");
+    let second = cli.job("Second pending job");
+    for job in [&first, &second] {
+        let task = cli.task(job, "Deliver the job");
+        let claim = cli.claim(&task, job);
+        cli.owned(
+            &["plan", "create", &task, "--body", "Deliver and verify"],
+            &claim,
+        );
+        cli.owned(&["task", "start", &task], &claim);
+        cli.owned(&["task", "done", &task], &claim);
+    }
+    let pending = cli.ok(&["job", "list", "--pending-review"]);
+    assert_eq!(pending[0]["id"], first);
+    assert_eq!(pending[1]["id"], second);
+    assert_eq!(
+        cli.ok(&["job", "list", "--pending-review", "--limit", "1"]),
+        json!([pending[0]])
+    );
+    assert_eq!(
+        cli.ok(&["job", "list", "--pending-review", "--limit", "12"]),
+        pending
+    );
+    assert_eq!(cli.ok(&["job", "list", "--limit", "0"]), json!([]));
+}
+
+#[test]
 fn job_review_cli_routes_decisions_and_filters_pending_jobs() {
     let cli = Cli::new();
     let job = cli.job("Review lifecycle");
