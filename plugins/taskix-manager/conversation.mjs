@@ -89,7 +89,7 @@ function parsed(value) {
     try { return typeof value === "string" ? JSON.parse(value) : value; } catch { return undefined; }
 }
 
-export async function codexSideConversation(path, sessionId) {
+export async function codexSessionMetadata(path, sessionId) {
     if (!path) return;
     try {
         const file = await open(path, "r");
@@ -97,10 +97,7 @@ export async function codexSideConversation(path, sessionId) {
             // Codex writes session metadata before the conversation records.
             for await (const line of file.readLines({ end: 256 * 1024 - 1, autoClose: false })) {
                 const row = parsed(line);
-                if (row?.type === "session_meta" && row.payload?.id === sessionId &&
-                    row.payload.thread_source === "tui_side_chat") {
-                    return { parentSessionId: row.payload.forked_from_id };
-                }
+                if (row?.type === "session_meta" && row.payload?.id === sessionId) return row.payload;
                 return;
             }
         } finally {
@@ -109,6 +106,11 @@ export async function codexSideConversation(path, sessionId) {
     } catch {
         // The rollout may not exist yet on the first hook or on older hosts.
     }
+}
+
+export async function codexSideConversation(path, sessionId) {
+    const metadata = await codexSessionMetadata(path, sessionId);
+    if (metadata?.thread_source === "tui_side_chat") return { parentSessionId: metadata.forked_from_id };
 }
 
 function turnMessages(rows, turn) {

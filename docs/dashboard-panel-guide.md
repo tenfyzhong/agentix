@@ -2,7 +2,7 @@
 
 > Unreleased: this guide describes the dashboard and collector in the application-metrics feature build.
 
-This guide covers all **78 panels in eight rows** of **Agentix · Applications**,
+This guide covers all **83 panels in nine rows** of **Agentix · Applications**,
 including the matching P99 panels and Decision P95/P99. Titles below exactly match the
 dashboard. It explains the configured queries; it is not a live health assessment.
 
@@ -18,6 +18,12 @@ dashboard. It explains the configured queries; it is not a live health assessmen
 - Different operations can describe nested stages of the same request. Adding all operation rates or in-flight gauges does not yield a unique request count.
 - Token usage is partial observed usage, not billing. Agent sources cover Codex, Pi, OMP, Claude and OpenCode; Memory stays separate. Native input/output semantics differ by host. Codex cached input is a subset of its input; other hosts may report cache reads separately. Do not combine these series with an OTLP pipeline covering the same requests.
 - The process start-time and uptime stat panels display a value from the selected range. When investigating current health, include the present time rather than an old historical range.
+
+## Taskix client latency
+
+- **Taskix client latency p50 / p95 / p99** shows estimated percentiles for Taskix prompt, tool and session hooks, MCP handlers, and paired skill reads.
+- **Taskix client observations / second** shows how many samples contribute for each client and operation.
+- **Taskix client cumulative duration** sums the observed durations in the selected range. Concurrent and nested work may overlap.
 
 ## Application overview
 

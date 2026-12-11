@@ -17,6 +17,9 @@ const operationPanels = (service, filter) => [
   panel('Operation latency p99', quantile(service, filter, 0.99), 's'),
   panel('Operations in flight', select(`${service}_operations_in_flight`, filter)),
 ];
+const taskixClientSelector = 'component=~"codex_cli|codex_app|antigravity_app",operation=~"hook_prompt|hook_tool|hook_session|mcp|skill_read"';
+const taskixClientGroups = 'instance,component,operation';
+const taskixClientLegend = '{{component}} · {{operation}} · {{instance}}';
 const specs = [
   ['overview', 'Application overview', [
     panel('Agentix build', select('agentix_build_info'), 'short', 'A missing series means application data is unavailable; it does not identify a host or collector failure.'),
@@ -93,6 +96,17 @@ const specs = [
     panel('Reviewed accuracy', `(sum by (instance,provider,protocol,kind) (${select('taskix_decision_reviewed','result="correct"')}) or (0 * sum by (instance,provider,protocol,kind) (${select('taskix_decision_reviewed','result=~"correct|incorrect"')}))) / sum by (instance,provider,protocol,kind) (${select('taskix_decision_reviewed','result=~"correct|incorrect"')})`, 'percentunit', 'Only the reviewed subset. No reviews means no data.'),
   ].map(p => ({...p, legend: '{{provider}} / {{protocol}} · {{kind}} · {{instance}}' +
     (p.title === 'Decisions / second' ? ' · {{outcome}}' : p.title === 'Fallback reasons' ? ' · {{reason}}' : p.title === 'Human review counts' ? ' · {{result}}' : '')}))],
+  ['taskix-client', 'Taskix client latency', [
+    ...[0.50, 0.95, 0.99].map(q => panel('Taskix client latency p' + Math.round(q * 100),
+      `histogram_quantile(${q}, sum by (${taskixClientGroups},le) (rate(${select('taskix_operation_duration_seconds_bucket', taskixClientSelector)}[$__rate_interval])))`,
+      's', 'Completed Taskix hook and MCP handlers plus paired skill reads. Read spans include host scheduling.')),
+    panel('Taskix client observations / second',
+      rate('taskix_operation_duration_seconds_count', taskixClientSelector, taskixClientGroups),
+      'ops', 'Observed completed samples. Unsupported or unpaired events leave no sample.'),
+    panel('Taskix client cumulative duration',
+      `sum by (${taskixClientGroups}) (increase(${select('taskix_operation_duration_seconds_sum', taskixClientSelector)}[$__range]))`,
+      's', 'Observed duration in the selected range. Tool and hook spans can overlap.'),
+  ].map(p => ({...p, legend: taskixClientLegend}))],
 ];
 let nextId = 1;
 let rowY = 0;

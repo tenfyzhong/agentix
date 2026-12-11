@@ -3,6 +3,7 @@ import { Server, StdioServerTransport, ListToolsRequestSchema, CallToolRequestSc
 import { createAntigravityHooks, createAntigravityTool } from './runtime.mjs';
 import { runHook } from '../runtime.mjs';
 import { runTaskix, rpcToolSchema, HOOK_IPC_TIMEOUT_MS } from '../taskix-cli.mjs';
+import { reportClientLatency } from '../client-latency.mjs';
 
 const hooks = createAntigravityHooks(), tool = createAntigravityTool(), instance = randomUUID();
 const mcp = new Server({ name: 'taskix-manager', version: '0.2.2' }, { capabilities: { tools: {} } });
@@ -16,8 +17,17 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [{ name: 'ta
 mcp.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     if (closing || request.params.name !== 'taskix') throw new Error('Taskix tool is unavailable');
     const work = (async () => {
-        const result = await tool(`${instance}:${extra.requestId}`, request.params.arguments, await hooks.identity(), extra.signal);
-        return { content: result.content };
+        const started = performance.now();
+        const identity = await hooks.identity();
+        let outcome = 'error';
+        try {
+            const result = await tool(`${instance}:${extra.requestId}`, request.params.arguments, identity, extra.signal);
+            outcome = result.details?.ok === false ? 'error' : 'success';
+            return { content: result.content };
+        } finally {
+            void reportClientLatency({ client: identity?.client, activity: 'mcp',
+                duration_ms: performance.now() - started, outcome }, identity?.cwd);
+        }
     })();
     active.add(work);
     try { return await work; }

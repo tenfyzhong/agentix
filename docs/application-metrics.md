@@ -75,7 +75,7 @@ Do not put self-monitoring into this application's remote-write branch.
 
 Import the single [agentix-applications.json](../monitoring/dashboards/agentix-applications.json)
 using Grafana's **Dashboards → New → Import** and select your Grafana Cloud Metrics
-Prometheus data source. This dashboard has eight expandable rows, a shared data
+Prometheus data source. This dashboard has nine expandable rows, a shared data
 source and application instance selector, one-minute refresh, units and metric
 semantics. Missing data stays missing rather than being substituted with zero.
 The previous seven JSON files are retired; existing imported dashboards are not
@@ -90,7 +90,8 @@ automatically deleted from Grafana Cloud.
 | Workflow | Task/Job/Issue states, age, transitions, expired leases and projection backlog |
 | Memory | API/retrieval/work/provider latency and outcomes, queues, retries, projection, embedding and lifecycle |
 | Observed token usage | Codex, Pi, OMP, Claude and OpenCode input/output/cache-read usage by source, plus Memory usage |
-| Jev decisions | Decisions, adoption, mean/P95/P99 latency, mean confidence, fallbacks and human-reviewed accuracy |
+| Decisions | Decisions, adoption, mean/P95/P99 latency, mean confidence, fallbacks and human-reviewed accuracy |
+| Taskix client latency | Hook, MCP and skill-read P50/P95/P99, observation rate and cumulative duration by client |
 
 [alerts.yaml](../monitoring/alerts.yaml) contains 14 Prometheus-compatible alerts.
 Import these as data source-managed rules into Grafana Cloud Metrics using its
@@ -196,6 +197,31 @@ supported. Startup, detected source replacement and retention gaps establish a
 new baseline rather than replaying historical traffic. Incremental reads process
 at most 1,000 new records per cycle; bursts can lag beyond one cycle.
 
+### Taskix client latency
+
+These observations use the existing Taskix operation metric families with
+`component` set to `codex_cli`, `codex_app` or `antigravity_app`. Codex
+uses the native session originator. Antigravity uses the App hook envelope;
+unidentified clients are omitted. Install the matching Taskix service and host
+plugins. The current Alloy metric-name allowlist already passes these families.
+
+| Operation | Timing boundary |
+| --- | --- |
+| `hook_prompt` | Taskix prompt or pre-invocation hook handler |
+| `hook_tool` | Taskix pre- or post-tool hook handler |
+| `hook_session` | Other Taskix native hooks, including session and invocation lifecycle |
+| `mcp` | Taskix MCP handler from request entry through result preparation |
+| `skill_read` | Time between matching host pre/post tool hooks for a dedicated read of the Taskix skill or workflow documents |
+
+Hook and MCP samples include their own Taskix work and exclude the reporting
+request. Skill reads include tool scheduling and host work between the hooks.
+Automatic skill injection, model reasoning, and tool reads without matching
+events have no skill duration. The durations can overlap and cumulative
+duration is not a share of user-turn wall time. Collection is live only.
+Observations are sent best effort over the private Taskix IPC connection with
+a short timeout. Pairing is bounded and reset on service restart. Session IDs,
+tool IDs, file paths, parameters and errors are not metric labels.
+
 ## Performance and failure isolation
 
 Disabled recording avoids metric allocation and clock reads. Enabled recording
@@ -226,9 +252,9 @@ collector health/error metrics are uploaded. Reads still consume some database
 I/O and CPU; the mechanism does not promise zero overhead.
 
 The finite full operation space plus snapshot/queue/event/token allowance stays
-under 2,200 application series per installation with six agent backends.
-The finite-operation test measures 1,636 operation series and reserves another
-450 for snapshots, queues, events and tokens. Build changes create historical
+under 2,400 application series per installation with six agent backends and
+three Taskix clients. The finite-operation test reserves 450 series for
+snapshots, queues, events and tokens. Build changes create historical
 version series; multiple installations multiply the budget. Existing OTLP series
 are separate from this budget.
 

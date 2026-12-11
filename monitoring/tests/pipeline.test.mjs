@@ -75,6 +75,11 @@ test('real Alloy remote-write sends application samples and drops all other seri
     assert.ok(result.data.result.length > 0);
     assert.ok(result.data.result.every(series => Number.isFinite(Number(series.value[1]))));
   }
+  if (payload.includes('component="codex_cli"')) {
+    const { data } = await query('taskix_operation_duration_seconds_count{component=~"codex_cli|codex_app|antigravity_app",operation=~"hook_prompt|mcp|skill_read"}');
+    assert.deepEqual([...new Set(data.result.map(series => series.metric.component))].sort(),
+      ['antigravity_app', 'codex_app', 'codex_cli']);
+  }
   // Ask the actual PromQL engine to parse and evaluate every dashboard expression.
   for (const dashboard of dashboards) for (const panel of dashboard.panels) for (const target of panel.targets ?? []) {
     const expression = target.expr.replaceAll('$instance', '.*').replaceAll('$__rate_interval', '5m').replaceAll('$__range', '1h');

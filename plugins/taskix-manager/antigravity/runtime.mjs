@@ -69,7 +69,7 @@ export function createAntigravityHooks(options = {}) {
         const path = join(root, name);
         const previous = await readIdentity(path);
         const same = previous?.session_id === event.session_id;
-        const state = { ...(same ? previous : {}), ...event, ready: false };
+        const state = { ...(same ? previous : {}), ...event, ...(options.client && { client: options.client }), ready: false };
         if (previous && (!same || !event.cwd)) state.previous_session = {
             session_id: previous.session_id, cwd: previous.cwd, transcript_path: previous.transcript_path,
         };

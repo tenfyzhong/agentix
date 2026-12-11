@@ -3,6 +3,7 @@ import { isAbsolute } from "node:path";
 import { Server, StdioServerTransport, ListToolsRequestSchema, CallToolRequestSchema } from "../antigravity/vendor/sdk.mjs";
 import { registerExtension } from "../runtime.mjs";
 import { rpcToolSchema } from "../taskix-cli.mjs";
+import { codexMcpClient, reportClientLatency } from "../client-latency.mjs";
 
 const server = new Server({ name: "taskix-manager", version: "1" }, { capabilities: { tools: {} } });
 const instance = randomUUID();
@@ -29,9 +30,11 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     }],
 }));
 server.setRequestHandler(CallToolRequestSchema, async ({ params }, { requestId, signal }) => {
+    const started = performance.now();
+    const { cwd, session_id, turn_id, method, params: fields } = params.arguments ?? {};
+    let outcome = "error";
     try {
         if (params.name !== tool.name) throw new Error("Unknown Taskix tool");
-        const { cwd, session_id, turn_id, method, params: fields } = params.arguments ?? {};
         if (typeof cwd !== "string" || !isAbsolute(cwd) || typeof session_id !== "string" || !session_id.trim())
             throw new Error("Taskix requires the current Codex session ID and an absolute worktree path");
         if (!method || Object.hasOwn(params.arguments, "args")) throw new Error("Taskix requires a method and named JSON params");
@@ -40,9 +43,16 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { requestId, 
         const result = await tool.execute(`${instance}:${requestId}`, { method, params: fields }, signal, undefined, {
             cwd, turnId: turn_id, sessionManager: { getSessionId: () => session_id },
         });
+        outcome = result.details?.ok === false ? "error" : "success";
         return { content: result.content, structuredContent: result.details };
     } catch (error) {
         return { isError: true, content: [{ type: "text", text: error.message }] };
+    } finally {
+        const duration_ms = performance.now() - started;
+        if (params.name === tool.name && typeof cwd === "string" && isAbsolute(cwd) && typeof session_id === "string") {
+            void codexMcpClient(session_id).then(client =>
+                reportClientLatency({ client, activity: "mcp", duration_ms, outcome }, cwd));
+        }
     }
 });
 

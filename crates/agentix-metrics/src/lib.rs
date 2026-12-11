@@ -81,7 +81,13 @@ operations! {
     CodexFirstOutput=>("codex","first_output"), PiFirstOutput=>("pi","first_output"), OmpFirstOutput=>("omp","first_output"), ClaudeFirstOutput=>("claude","first_output"), OpencodeFirstOutput=>("opencode","first_output"), AntigravityFirstOutput=>("antigravity","first_output"),
     MemoryApi=>("memory","api"), MemoryQuery=>("memory","query"), MemoryDeep=>("memory","deep_query"), MemoryExtract=>("memory","extract"), MemoryConsolidate=>("memory","consolidate"), MemoryEmbedding=>("memory","embedding"), MemoryProjection=>("memory","projection"),
     ModelRequest=>("model","request"), EmbeddingRequest=>("embedding","request"), ProviderWait=>("provider","wait"),
-    JevRouting=>("jev","routing"), JevDiscussion=>("jev","discussion"), JevRecovery=>("jev","recovery"), JevOutcome=>("jev","outcome"), JevReview=>("jev","review_policy"), JevCompletion=>("jev","completion"), JevTriage=>("jev","memory_triage")
+    JevRouting=>("jev","routing"), JevDiscussion=>("jev","discussion"), JevRecovery=>("jev","recovery"), JevOutcome=>("jev","outcome"), JevReview=>("jev","review_policy"), JevCompletion=>("jev","completion"), JevTriage=>("jev","memory_triage"),
+    CodexCliHookPrompt=>("codex_cli","hook_prompt"), CodexCliHookTool=>("codex_cli","hook_tool"),
+    CodexCliHookSession=>("codex_cli","hook_session"), CodexCliMcp=>("codex_cli","mcp"), CodexCliSkillRead=>("codex_cli","skill_read"),
+    CodexAppHookPrompt=>("codex_app","hook_prompt"), CodexAppHookTool=>("codex_app","hook_tool"),
+    CodexAppHookSession=>("codex_app","hook_session"), CodexAppMcp=>("codex_app","mcp"), CodexAppSkillRead=>("codex_app","skill_read"),
+    AntigravityAppHookPrompt=>("antigravity_app","hook_prompt"), AntigravityAppHookTool=>("antigravity_app","hook_tool"),
+    AntigravityAppHookSession=>("antigravity_app","hook_session"), AntigravityAppMcp=>("antigravity_app","mcp"), AntigravityAppSkillRead=>("antigravity_app","skill_read"),
 }
 impl Operation {
     #[must_use]
@@ -294,8 +300,16 @@ impl Metrics {
     }
     fn operation(&self, op: Operation) -> Option<&Arc<OpData>> {
         let inner = self.0.as_ref()?;
+        let labels = op.labels();
+        if matches!(inner.service, Service::Agentix)
+            && matches!(
+                labels.component,
+                "codex_cli" | "codex_app" | "antigravity_app"
+            )
+        {
+            return None;
+        }
         Some(inner.operations[op as usize].get_or_init(|| {
-            let labels = op.labels();
             Arc::new(OpData {
                 counts: Outcome::ALL.map(|outcome| {
                     inner

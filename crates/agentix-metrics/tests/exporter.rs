@@ -181,7 +181,7 @@ fn complete_finite_operation_space_stays_below_machine_series_budget() {
     // Reserve 450 series for all finite snapshot, queue, event and token dimensions.
     // Six native backends add three operations (RPC, turn, first output) per host.
     assert!(
-        series + 450 <= 2200,
+        series + 450 <= 2400,
         "operation series={series}, snapshots reserve=450"
     );
 }
