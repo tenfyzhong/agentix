@@ -475,6 +475,14 @@ async function hookProcess(event, command, host, root, shell, extraEnv = {}) {
     return JSON.parse(Buffer.concat(out).toString());
 }
 
+async function installPlugin(root) {
+    await mkdir(root);
+    const pkg = JSON.parse(await readFile("package.json", "utf8"));
+    for (const path of ["package.json", ...pkg.files]) {
+        await cp(resolve(path), join(root, path), { recursive: true });
+    }
+}
+
 for (const host of ["codex", "claude"]) {
     for (const shell of new Set(
         ["/bin/sh", process.env.TASKIX_TEST_HOOK_SHELL].filter(Boolean),
@@ -483,10 +491,7 @@ for (const host of ["codex", "claude"]) {
             taskLanguage(t, "ja");
             const f = await fixture(t);
             const root = join(f.dir, "installed plugin \u{2603}");
-            await mkdir(root);
-            for (const path of ["hooks", "runtime.mjs", "environment.mjs", "memory.mjs", "taskix-cli.mjs", "obsidian", "routing-context.mjs", "conversation.mjs", "discussion.mjs", "lifecycle.mjs", "jev.mjs", "decision-provider.mjs", "jev-io.mjs", "routing-state.mjs", "jev-metrics.mjs", "jev-metrics-worker.mjs", "metrics-schema.sql", `.${host}-plugin`]) {
-                await cp(resolve(path), join(root, path), { recursive: true });
-            }
+            await installPlugin(root);
             const task = await f.run([
                 "task",
                 "add",
@@ -1022,12 +1027,7 @@ test("packaged_discussion_cli_returns_guarded_arguments_and_attaches_the_origina
     ] }));
     await f.run(["hook", "record", "--file", transcript], options);
     const packaged = join(f.dir, "packaged plugin");
-    await mkdir(packaged);
-    const pkg = JSON.parse(await readFile("package.json", "utf8"));
-    await cp(resolve("obsidian"), join(packaged, "obsidian"), { recursive: true });
-    for (const file of ["package.json", ...pkg.files.filter(file => file.endsWith(".mjs"))]) {
-        await cp(resolve(file), join(packaged, file));
-    }
+    await installPlugin(packaged);
     const child = spawn(process.execPath, [join(packaged, "discussion.mjs"), session], {
         cwd: f.dir, env: { ...process.env, TASKIX_DECISION_ENABLED: "false" }, stdio: ["pipe", "pipe", "pipe"],
     });
