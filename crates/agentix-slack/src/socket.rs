@@ -92,7 +92,9 @@ async fn connection(api: &Api, events: &mpsc::Sender<Value>) -> Result<(), Chann
     let url = response["url"]
         .as_str()
         .ok_or_else(|| ChannelError::InvalidPayload("missing Slack socket URL".into()))?;
-    let mut socket = connect(api, url).await?;
+    let mut socket = agentix_metrics::global()
+        .track(agentix_metrics::Operation::SlackConnect, connect(api, url))
+        .await?;
     loop {
         let frame = tokio::time::timeout(Duration::from_secs(90), socket.next())
             .await

@@ -46,7 +46,7 @@ impl Config {
         Ok(())
     }
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Service {
     Agentix,
     Taskix,
@@ -62,26 +62,50 @@ impl Service {
 }
 
 macro_rules! operations {
-    ($($variant:ident => ($component:literal, $operation:literal)),+ $(,)?) => {
+    ($($service:ident { $($variant:ident => ($component:literal, $operation:literal)),+ $(,)? })+) => {
         #[derive(Clone, Copy, Debug)]
         #[repr(usize)]
-        pub enum Operation { $($variant),+ }
+        pub enum Operation { $($($variant,)+)+ }
         impl Operation {
-            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
-            fn labels(self) -> Labels { match self { $(Self::$variant => Labels { component:$component, operation:$operation }),+ } }
+            pub const ALL: &'static [Self] = &[$($(Self::$variant,)+)+];
+            const fn service(self) -> Service { match self { $($(Self::$variant => Service::$service,)+)+ } }
+            fn labels(self) -> Labels { match self { $($(Self::$variant => Labels { component:$component, operation:$operation },)+)+ } }
         }
     }
 }
 operations! {
-    Engine=>("engine","dispatch"), Control=>("control","dispatch"),
-    CodexRpc=>("codex","rpc"), PiRpc=>("pi","rpc"), OmpRpc=>("omp","rpc"), ClaudeRpc=>("claude","rpc"), OpencodeRpc=>("opencode","rpc"), AntigravityRpc=>("antigravity","rpc"),
-    TelegramSend=>("telegram","send"), TelegramUpdate=>("telegram","update"),
-    FeishuSend=>("feishu","send"), FeishuUpdate=>("feishu","update"), SlackSend=>("slack","send"), SlackUpdate=>("slack","update"),
-    CodexTurn=>("codex","turn"), PiTurn=>("pi","turn"), OmpTurn=>("omp","turn"), ClaudeTurn=>("claude","turn"), OpencodeTurn=>("opencode","turn"), AntigravityTurn=>("antigravity","turn"),
-    CodexFirstOutput=>("codex","first_output"), PiFirstOutput=>("pi","first_output"), OmpFirstOutput=>("omp","first_output"), ClaudeFirstOutput=>("claude","first_output"), OpencodeFirstOutput=>("opencode","first_output"), AntigravityFirstOutput=>("antigravity","first_output"),
-    MemoryApi=>("memory","api"), MemoryQuery=>("memory","query"), MemoryDeep=>("memory","deep_query"), MemoryExtract=>("memory","extract"), MemoryConsolidate=>("memory","consolidate"), MemoryEmbedding=>("memory","embedding"), MemoryProjection=>("memory","projection"),
-    ModelRequest=>("model","request"), EmbeddingRequest=>("embedding","request"), ProviderWait=>("provider","wait"),
-    JevRouting=>("jev","routing"), JevDiscussion=>("jev","discussion"), JevRecovery=>("jev","recovery"), JevOutcome=>("jev","outcome"), JevReview=>("jev","review_policy"), JevCompletion=>("jev","completion"), JevTriage=>("jev","memory_triage")
+    Agentix {
+        ControlReload=>("control","reload"), ControlClaim=>("control","claim"), ControlSessions=>("control","sessions"),
+        ControlCall=>("control","call"), ControlInvalid=>("control","invalid"),
+        SessionSend=>("control","session_send"), SessionStop=>("control","session_stop"),
+        SessionCommand=>("control","session_command"), SessionHistory=>("control","session_history"),
+        BridgeRegister=>("bridge","register"), BridgeInspect=>("bridge","inspect"),
+        ClaudeHook=>("claude","hook"), ClaudeMcp=>("claude","mcp"),
+        AntigravityHook=>("antigravity","hook"), AntigravityMcp=>("antigravity","mcp"),
+        CodexProxyRpc=>("codex","proxy_rpc"),
+        TelegramInbound=>("telegram","inbound"), FeishuInbound=>("feishu","inbound"), SlackInbound=>("slack","inbound"),
+        TelegramApi=>("telegram","api"), FeishuApi=>("feishu","api"), SlackApi=>("slack","api"),
+        SlackConnect=>("slack","connect"),
+        RmuxInventory=>("rmux","inventory"), TmuxInventory=>("tmux","inventory"), RexInventory=>("rex","inventory"),
+        RmuxControl=>("rmux","control"), TmuxControl=>("tmux","control"), RexControl=>("rex","control"),
+        Engine=>("engine","dispatch"), Control=>("control","dispatch"),
+        CodexRpc=>("codex","rpc"), PiRpc=>("pi","rpc"), OmpRpc=>("omp","rpc"), ClaudeRpc=>("claude","rpc"), OpencodeRpc=>("opencode","rpc"), AntigravityRpc=>("antigravity","rpc"),
+        TelegramSend=>("telegram","send"), TelegramUpdate=>("telegram","update"),
+        FeishuSend=>("feishu","send"), FeishuUpdate=>("feishu","update"), SlackSend=>("slack","send"), SlackUpdate=>("slack","update"),
+        CodexTurn=>("codex","turn"), PiTurn=>("pi","turn"), OmpTurn=>("omp","turn"), ClaudeTurn=>("claude","turn"), OpencodeTurn=>("opencode","turn"), AntigravityTurn=>("antigravity","turn"),
+        CodexFirstOutput=>("codex","first_output"), PiFirstOutput=>("pi","first_output"), OmpFirstOutput=>("omp","first_output"), ClaudeFirstOutput=>("claude","first_output"), OpencodeFirstOutput=>("opencode","first_output"), AntigravityFirstOutput=>("antigravity","first_output"),
+    }
+    Taskix {
+        MemoryApi=>("memory","api"), MemoryQuery=>("memory","query"), MemoryDeep=>("memory","deep_query"), MemoryExtract=>("memory","extract"), MemoryConsolidate=>("memory","consolidate"), MemoryEmbedding=>("memory","embedding"), MemoryProjection=>("memory","projection"),
+        ModelRequest=>("model","request"), EmbeddingRequest=>("embedding","request"), ProviderWait=>("provider","wait"),
+        JevRouting=>("jev","routing"), JevDiscussion=>("jev","discussion"), JevRecovery=>("jev","recovery"), JevOutcome=>("jev","outcome"), JevReview=>("jev","review_policy"), JevCompletion=>("jev","completion"), JevTriage=>("jev","memory_triage"),
+        CodexCliHookPrompt=>("codex_cli","hook_prompt"), CodexCliHookTool=>("codex_cli","hook_tool"),
+        CodexCliHookSession=>("codex_cli","hook_session"), CodexCliMcp=>("codex_cli","mcp"), CodexCliSkillRead=>("codex_cli","skill_read"),
+        CodexAppHookPrompt=>("codex_app","hook_prompt"), CodexAppHookTool=>("codex_app","hook_tool"),
+        CodexAppHookSession=>("codex_app","hook_session"), CodexAppMcp=>("codex_app","mcp"), CodexAppSkillRead=>("codex_app","skill_read"),
+        AntigravityAppHookPrompt=>("antigravity_app","hook_prompt"), AntigravityAppHookTool=>("antigravity_app","hook_tool"),
+        AntigravityAppHookSession=>("antigravity_app","hook_session"), AntigravityAppMcp=>("antigravity_app","mcp"), AntigravityAppSkillRead=>("antigravity_app","skill_read"),
+    }
 }
 impl Operation {
     #[must_use]
@@ -294,8 +318,11 @@ impl Metrics {
     }
     fn operation(&self, op: Operation) -> Option<&Arc<OpData>> {
         let inner = self.0.as_ref()?;
+        if inner.service != op.service() {
+            return None;
+        }
+        let labels = op.labels();
         Some(inner.operations[op as usize].get_or_init(|| {
-            let labels = op.labels();
             Arc::new(OpData {
                 counts: Outcome::ALL.map(|outcome| {
                     inner

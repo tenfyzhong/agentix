@@ -1,3 +1,4 @@
+import { timed } from '../control.mjs';
 import { agentEnvironment } from "../environment.mjs";
 import { hasTerminalContext } from './terminal.mjs';
 import { NativeSessionControl } from '../new-session.mjs';
@@ -27,11 +28,11 @@ const transport = new BridgeTransport({ registered: result => delivery.configure
     registrationError: error => console.error('Agentix Claude registration: ' + error.message), snapshot: () => session.info(),
     handle: (method, params) => session.request(method, params), dispatch: work => work() });
 const string = { type: 'string', minLength: 1 };
-mcp.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: channelMode ? [
+mcp.setRequestHandler(ListToolsRequestSchema, timed('claude', 'mcp', async () => ({ tools: channelMode ? [
     { name: 'agentix_acknowledge', description: 'Acknowledge an Agentix channel request before doing its work.', inputSchema: { type: 'object', properties: { request_id: string }, required: ['request_id'], additionalProperties: false } },
     { name: 'agentix_reply', description: 'Send the response to the acknowledged Agentix request.', inputSchema: { type: 'object', properties: { request_id: string, text: string }, required: ['request_id', 'text'], additionalProperties: false } },
-] : [] }));
-mcp.setRequestHandler(CallToolRequestSchema, async request => {
+] : [] })));
+mcp.setRequestHandler(CallToolRequestSchema, timed('claude', 'mcp', async request => {
     try {
         if (!channelMode) throw new Error('Channel tools are disabled for terminal delivery');
         if (!session) throw new Error('Claude SessionStart hook has not registered');
@@ -41,7 +42,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async request => {
         else throw new Error('Unknown tool');
         return { content: [{ type: 'text', text: 'Recorded by Agentix bridge.' }] };
     } catch (error) { return { isError: true, content: [{ type: 'text', text: error.message }] }; }
-});
+}));
 async function poll() {
     if (polling) return;
     polling = true;

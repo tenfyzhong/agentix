@@ -343,8 +343,11 @@ impl TerminalInteractionPort for TerminalInteractions {
         agent: AgentKind,
         target: &TerminalInteractionTarget,
     ) -> Result<Option<TerminalInteraction>, AgentError> {
-        self.driver
-            .inspect_interaction(agent, target.pid)
+        agentix_metrics::global()
+            .track(
+                super::control_metric(self.driver.kind()),
+                self.driver.inspect_interaction(agent, target.pid),
+            )
             .await
             .map_err(|e| AgentError::Unavailable(e.to_string()))
     }
@@ -355,8 +358,12 @@ impl TerminalInteractionPort for TerminalInteractions {
         expected: &TerminalInteraction,
         response: Response,
     ) -> Result<(), AgentError> {
-        self.driver
-            .respond_interaction(agent, target.pid, expected, response)
+        agentix_metrics::global()
+            .track(
+                super::control_metric(self.driver.kind()),
+                self.driver
+                    .respond_interaction(agent, target.pid, expected, response),
+            )
             .await
             .map_err(|e| AgentError::Rejected(e.to_string()))
     }

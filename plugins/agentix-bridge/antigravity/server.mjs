@@ -1,3 +1,4 @@
+import { timed } from '../control.mjs';
 import { execFileSync } from 'node:child_process';
 import { readlinkSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
@@ -30,7 +31,7 @@ const runtime = createRuntime({ mailbox, clientId, delivery, resolveCwd: origina
     nativeNew: busy => sessionControl.newSession(busy),
     interactions: new AntigravityInteractions(delivery), onError: report });
 const mcp = new Server({ name: 'agentix-bridge', version: '0.2.0' }, { capabilities: { tools: {} } });
-mcp.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [] }));
+mcp.setRequestHandler(ListToolsRequestSchema, timed('antigravity', 'mcp', async () => ({ tools: [] })));
 await mcp.connect(new StdioServerTransport());
 const poll = () => runtime.poll().catch(report);
 const stopWatching = mailbox.watch(poll);

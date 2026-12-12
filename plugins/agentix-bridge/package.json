@@ -20,6 +20,7 @@
     "protocol/",
     "queue.mjs",
     "transport.mjs",
+    "control.mjs",
     "usage.mjs",
     "framing.mjs",
     "host.mjs",

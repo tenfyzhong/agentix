@@ -1,7 +1,7 @@
 # Application monitoring assets
 
 See [setup, semantics and metric dictionary](../docs/application-metrics.md).
-Import only `dashboards/agentix-applications.json`; its eight rows cover application
+Import only `dashboards/agentix-applications.json`; its ten rows cover application
 behavior and the two service processes. These assets do not monitor hosts or Alloy.
 
 Regenerate and check assets:
@@ -22,6 +22,16 @@ PromQL expression with the real query engine:
 ```sh
 ALLOY_BINARY=/path/to/alloy PROMETHEUS_BINARY=/path/to/prometheus \
   node --test monitoring/tests/pipeline.test.mjs
+```
+
+To verify observed control and bridge samples through remote-write, supply a
+fixture from the isolated Agentix exporter test. The optional Taskix fixture
+can be supplied at the same time.
+
+```sh
+AGENTIX_METRICS_FIXTURE_FILE=/tmp/agentix.om cargo test -p agentix --bin agentix request_latency
+AGENTIX_METRICS_FIXTURE_FILE=/tmp/agentix.om ALLOY_BINARY=/path/to/alloy \
+  PROMETHEUS_BINARY=/path/to/prometheus node --test monitoring/tests/pipeline.test.mjs
 ```
 
 Reusable performance comparisons:

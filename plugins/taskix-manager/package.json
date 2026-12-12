@@ -24,6 +24,7 @@
     "taskix-cli.mjs",
     "routing-context.mjs",
     "conversation.mjs",
+    "client-latency.mjs",
     "discussion.mjs",
     "lifecycle.mjs",
     "README.md",

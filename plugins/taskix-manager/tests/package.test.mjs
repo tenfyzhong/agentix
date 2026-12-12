@@ -258,6 +258,7 @@ test("npm package contains all host manifests, hooks and resources but no tests"
         "hooks/run.mjs",
         "runtime.mjs",
         "taskix-cli.mjs",
+        "client-latency.mjs",
         "routing-context.mjs",
         "conversation.mjs",
         "discussion.mjs",

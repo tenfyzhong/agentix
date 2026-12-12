@@ -33,6 +33,7 @@ struct Connection {
     switch_revision: u64,
     requested_switch: Option<(String, Instant, u64)>,
     pending: HashMap<String, PendingRequest>,
+    proxy_requests: HashMap<Value, agentix_metrics::Guard>,
     question_inputs: HashMap<String, Vec<questions::SubmittedAnswers>>,
 }
 
@@ -89,6 +90,7 @@ struct FrameHeader<'a> {
     #[serde(borrow)]
     method: Option<std::borrow::Cow<'a, str>>,
     id: Option<Value>,
+    error: Option<serde::de::IgnoredAny>,
 }
 
 // Notifications normally begin with method. A read-only observer can stop as
@@ -147,6 +149,11 @@ impl ClientRegistry {
         let Ok(header) = serde_json::from_str::<FrameHeader<'_>>(text) else {
             return;
         };
+        if header.method.is_some()
+            && let Some(id) = header.id.as_ref()
+        {
+            self.proxy_request(connection, id, None);
+        }
         if header.method.is_none() {
             self.observe_question_answer(connection, text);
         }
@@ -184,6 +191,7 @@ impl ClientRegistry {
             return;
         }
         let Some(id) = header.id else { return };
+        self.proxy_request(connection, &id, Some(header.error.is_some()));
         let tracked = self
             .state
             .lock()
@@ -206,6 +214,11 @@ impl ClientRegistry {
         let Ok(value) = serde_json::from_str::<Value>(text) else {
             return;
         };
+        if from_client && value["method"].is_string() {
+            self.proxy_request(connection, &value["id"], None);
+        } else if !from_client && value.get("method").is_none() {
+            self.proxy_request(connection, &value["id"], Some(!value["error"].is_null()));
+        }
         if from_client {
             if value.get("method").is_none() {
                 self.observe_question_answer(connection, text);
@@ -229,6 +242,32 @@ impl ClientRegistry {
         } else {
             self.observe_async_question_acceptance(connection, &value);
             self.server_message(connection, &value);
+        }
+    }
+
+    // Observe RPCs independently of lifecycle tracking. Bound both the number and
+    // size of retained IDs. Disconnect drops outstanding guards as cancelled.
+    fn proxy_request(&self, connection: u64, id: &Value, response_error: Option<bool>) {
+        use agentix_metrics::{Operation, Outcome};
+        let metrics = agentix_metrics::global();
+        if !metrics.enabled() || !(id.is_number() || id.as_str().is_some_and(|s| s.len() <= 256)) {
+            return;
+        }
+        let mut state = self.state.lock().unwrap();
+        let Some(peer) = state.connections.get_mut(&connection) else {
+            return;
+        };
+        let requests = &mut peer.proxy_requests;
+        if let Some(error) = response_error {
+            if let Some(guard) = requests.remove(id) {
+                guard.finish(if error {
+                    Outcome::Error
+                } else {
+                    Outcome::Success
+                });
+            }
+        } else if requests.len() < 256 {
+            requests.insert(id.clone(), metrics.start(Operation::CodexProxyRpc));
         }
     }
 

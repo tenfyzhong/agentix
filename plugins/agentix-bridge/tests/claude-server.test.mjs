@@ -16,9 +16,9 @@ for (const [mode, notifications] of [['channel', true], ['auto', true], ['multip
     const frames = [], mcp = [];
     let peer;
     const server = net.createServer(socket => {
-        peer = socket;
         createInterface({ input: socket }).on('line', line => {
             const frame = JSON.parse(line); frames.push(frame);
+            if (frame.method === 'register') peer = socket;
             if (frame.method === 'register') socket.write(JSON.stringify({ id: 'register', ok: true, result: { multiplexer: { kind: 'tmux' } } }) + '\n');
         });
     });
@@ -45,10 +45,15 @@ for (const [mode, notifications] of [['channel', true], ['auto', true], ['multip
     assert.equal(registration.params.session_id, 'native-claude');
     send({ id: 10, method: 'tools/list', params: {} });
     const tools = (await waitFor(() => mcp.find(f => f.id === 10))).result.tools;
+    const sample = await waitFor(() => frames.find(f => f.method === 'bridge_latency'));
+    assert.equal(sample.params.agent, 'claude');
+    assert.equal(sample.params.operation, 'mcp');
+    assert.equal(sample.params.success, true);
     if (mode !== 'channel') {
         assert.deepEqual(tools, []);
         send({ id: 11, method: 'tools/call', params: { name: 'agentix_acknowledge', arguments: { request_id: 'invented' } } });
         assert.equal((await waitFor(() => mcp.find(f => f.id === 11))).result.isError, true);
+        await waitFor(() => frames.find(f => f.method === 'bridge_latency' && !f.params.success));
         mailbox.publish({ ...mailbox.identity(), hook_event_name: 'UserPromptSubmit', prompt: 'terminal message' });
         mailbox.publish({ ...mailbox.identity(), hook_event_name: 'Stop', last_assistant_message: 'terminal reply' });
         await waitFor(() => frames.find(f => f.event?.TurnCompleted));

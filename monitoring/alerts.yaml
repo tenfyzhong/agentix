@@ -71,7 +71,7 @@
         },
         {
           "alert": "AgentixQueueNoProgress",
-          "expr": "(agentix_queue_items{state=\"pending\"} > 0) and on(instance,queue) (agentix_queue_oldest_age_seconds > 300) unless on(instance,queue) (label_replace(sum by (instance,component) (increase(agentix_operations_total{component=~\"engine|control\"}[5m])), \"queue\", \"$1\", \"component\", \"(.*)\") > 0)",
+          "expr": "(agentix_queue_items{state=\"pending\"} > 0) and on(instance,queue) (agentix_queue_oldest_age_seconds > 300) unless on(instance,queue) (label_replace(sum by (instance,component) (increase(agentix_operations_total{component=~\"engine|control\",operation=\"dispatch\"}[5m])), \"queue\", \"$1\", \"component\", \"(.*)\") > 0)",
           "for": "5m",
           "labels": {
             "severity": "warning",

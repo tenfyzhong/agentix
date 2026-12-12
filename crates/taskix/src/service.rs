@@ -17,6 +17,7 @@ use tokio::{
     task::{JoinSet, LocalSet},
 };
 
+mod client_latency;
 mod decisions;
 pub(crate) mod logging;
 #[cfg(unix)]
@@ -107,6 +108,7 @@ async fn run(path: &Path, logging: logging::LoggingConfig) -> Result<Value> {
         location: location.clone(),
         logging: logging.clone(),
         metrics,
+        client_latency: client_latency::ClientLatency::default(),
         decisions: RwLock::new(Arc::new(decisions::Decisions::load(&path))),
         reload: Mutex::new(()),
         maintenance_error: RwLock::new(None),
@@ -153,6 +155,7 @@ struct Application {
     location: MemoryLocation,
     logging: logging::LoggingConfig,
     metrics: agentix_metrics::Config,
+    client_latency: client_latency::ClientLatency,
     decisions: RwLock<Arc<Result<Option<decisions::Decisions>>>>,
     reload: Mutex<()>,
     maintenance_error: RwLock<Option<String>>,
@@ -212,6 +215,11 @@ impl Application {
             return Ok(self.rpc(request).await);
         }
         match request["op"].as_str() {
+            Some("client_latency") => {
+                let sample = serde_json::from_value(request["sample"].clone())?;
+                self.client_latency.record(sample)?;
+                Ok(Value::Null)
+            }
             Some("command") => self.command(serde_json::from_value(request)?).await,
             Some("status") => Ok(json!({
                 "tasks":{"online":true,"database_exists":true,

@@ -1,31 +1,13 @@
-import { agentEnvironment } from "./environment.mjs";
+import { controlConnection } from './control.mjs';
 import { ObservedUsage } from './usage.mjs';
 import net from 'node:net';
 import { FrameDecoder } from './framing.mjs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { validate } from './protocol/validate.mjs';
 import { failure } from './protocol/errors.mjs';
 
 import { PROTOCOL_VERSION, MAX_FRAME_BYTES } from './protocol/constants.mjs';
 export { PROTOCOL_VERSION };
 export const MAX_FRAME = MAX_FRAME_BYTES;
-
-function connectionOptions(endpoint) {
-    if (endpoint.startsWith('unix://') && endpoint.length > 7) {
-        return { path: endpoint.slice(7).replace(/^~(?=\/)/, homedir()) };
-    }
-    if (endpoint.startsWith('tcp://')) {
-        try {
-            const url = new URL(endpoint);
-            if (url.hostname && Number(url.port) > 0 && !url.username && !url.password
-                && !url.pathname && !url.search && !url.hash) {
-                return { host: url.hostname.replace(/^\[|\]$/g, ''), port: Number(url.port) };
-            }
-        } catch { /* Report the same configuration error for all malformed URLs. */ }
-    }
-    throw new Error('Invalid Agentix control endpoint: expected unix://path or tcp://host:port');
-}
 
 /** Outbound transport only. Session state and command execution stay with the host. */
 export class BridgeTransport {
@@ -38,8 +20,7 @@ export class BridgeTransport {
     #timer;
     constructor(options) {
         this.#options = { ...options, reconnectDelay: options.reconnectDelay ?? 1000,
-            endpoint: options.endpoint ?? agentEnvironment().AGENTIX_CONTROL_ENDPOINT ?? `unix://${join(homedir(), '.local/share/agentix/control.sock')}` };
-        this.#options.connection = connectionOptions(this.#options.endpoint);
+            connection: controlConnection(options.endpoint) };
     }
     get sequence() { return this.#sequence; }
     open(record) {
