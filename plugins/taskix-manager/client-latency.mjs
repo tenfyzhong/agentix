@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { selectedTaskixConfig } from "./taskix-cli.mjs";
 import { requestTaskix } from "./obsidian/taskix-sync/service-client.cjs";
 
 export function codexClient(originator) {
@@ -70,6 +71,6 @@ export function hookSample(client, event, duration, at, outcome) {
 export async function reportClientLatency(sample, cwd) {
     if (!sample?.client) return;
     await requestTaskix({ op: "client_latency", sample }, {
-        config: process.env.TASKIX_CONFIG, cwd, timeout: 25,
+        config: selectedTaskixConfig(), cwd, timeout: 25,
     }).catch(() => {});
 }

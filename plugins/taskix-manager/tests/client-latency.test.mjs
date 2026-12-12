@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { codexClient, hookSample } from '../client-latency.mjs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { taskService } from './support/task-service.mjs';
+import { codexClient, hookSample, reportClientLatency } from '../client-latency.mjs';
 
 test('attributes Codex samples from native originators', () => {
     assert.equal(codexClient('codex-tui'), 'codex_cli');
@@ -37,4 +40,30 @@ test('recognizes Antigravity App native read tools and keeps phases distinct', (
     const view = {...d, hookEventName: 'PreToolUse', toolCall: {id: 'view-1', name: 'view_file',
         args: {AbsolutePath: '/local/taskix-manager/SKILL.md'}}};
     assert.equal(hookSample('antigravity_app', view, 10, 99, 'success').skill.phase, 'start');
+});
+
+test('latency_reports_follow_taskix_env_and_inherited_config_precedence', { skip: process.platform === 'win32' }, async t => {
+    const requests = [];
+    const fileService = await taskService(t, request => requests.push(['file', request]));
+    const inheritedService = await taskService(t, request => requests.push(['inherited', request]));
+    const directory = join(fileService.root, '.config', 'taskix');
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, 'taskix.env'), 'TASKIX_CONFIG=~/config.toml\n');
+    const previous = { HOME: process.env.HOME, TASKIX_CONFIG: process.env.TASKIX_CONFIG };
+    t.after(() => {
+        for (const [key, value] of Object.entries(previous)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+    });
+    process.env.HOME = fileService.root;
+    delete process.env.TASKIX_CONFIG;
+    const sample = { client: 'codex_cli', activity: 'mcp', duration_ms: 8, outcome: 'success' };
+    await reportClientLatency(sample, fileService.root);
+    process.env.TASKIX_CONFIG = inheritedService.config;
+    await reportClientLatency(sample, fileService.root);
+    assert.deepEqual(requests, [
+        ['file', { op: 'client_latency', sample }],
+        ['inherited', { op: 'client_latency', sample }],
+    ]);
 });
