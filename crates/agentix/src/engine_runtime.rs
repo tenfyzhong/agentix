@@ -292,7 +292,7 @@ struct EngineWorkers {
     refreshes: HashSet<Refresh>,
     working_cursor: usize,
     inbound_counts: HashMap<ConversationRef, usize>,
-    inbound_ids: HashSet<(ChannelKind, String)>,
+    inbound_ids: HashMap<(ChannelKind, String), Option<agentix_metrics::Guard>>,
     overloaded: u64,
 }
 
@@ -305,7 +305,7 @@ impl EngineWorkers {
             refreshes: HashSet::new(),
             working_cursor: 0,
             inbound_counts: HashMap::new(),
-            inbound_ids: HashSet::new(),
+            inbound_ids: HashMap::new(),
             overloaded: 0,
         }
     }
@@ -325,9 +325,14 @@ impl EngineWorkers {
         envelope: InboundEnvelope,
     ) -> Result<(), EngineError> {
         let id = (envelope.conversation.channel, envelope.event_id.clone());
-        if self.inbound_ids.contains(&id) {
+        if self.inbound_ids.contains_key(&id) {
             return Ok(());
         }
+        let inbound = agentix_metrics::global().start(match envelope.conversation.channel {
+            ChannelKind::Telegram => agentix_metrics::Operation::TelegramInbound,
+            ChannelKind::Feishu => agentix_metrics::Operation::FeishuInbound,
+            ChannelKind::Slack => agentix_metrics::Operation::SlackInbound,
+        });
         agentix_metrics::global().event(
             match envelope.conversation.channel {
                 ChannelKind::Telegram => agentix_metrics::Event::TelegramInbound,
@@ -343,10 +348,11 @@ impl EngineWorkers {
             .unwrap_or(0)
             >= CONVERSATION_CAPACITY
         {
-            if engine
+            let rejection = engine
                 .reject_overloaded(&envelope, CONVERSATION_CAPACITY)
-                .await?
-            {
+                .await;
+            inbound.finish(agentix_metrics::Outcome::Error);
+            if rejection? {
                 self.overloaded = self.overloaded.saturating_add(1);
                 agentix_metrics::global().event(agentix_metrics::Event::EngineRejected, 1);
                 tracing::debug!(target: "agentix::telemetry", runtime = "engine",
@@ -358,7 +364,7 @@ impl EngineWorkers {
             .inbound_counts
             .entry(envelope.conversation.clone())
             .or_default() += 1;
-        self.inbound_ids.insert(id);
+        self.inbound_ids.insert(id, Some(inbound));
         self.queue
             .try_push(EngineWork::Inbound(envelope))
             .expect("inbound capacity");
@@ -389,6 +395,15 @@ impl EngineWorkers {
                 }
                 _ => None,
             };
+            // Keep the deduplication key until retirement, including after worker cancellation.
+            let inbound_metric = inbound
+                .as_ref()
+                .filter(|_| agentix_metrics::global().enabled())
+                .and_then(|(conversation, id)| {
+                    self.inbound_ids
+                        .get_mut(&(conversation.channel, id.clone()))
+                        .and_then(Option::take)
+                });
             let engine = engine.clone();
             let handle = self.workers.spawn(async move {
                 let started = std::time::Instant::now();
@@ -409,7 +424,8 @@ impl EngineWorkers {
                 let metric = (!matches!(&job.work, EngineWork::Event(agentix_core::AgentEvent::AgentMessageDelta { .. })))
                     .then(|| agentix_metrics::global().start(agentix_metrics::Operation::Engine));
                 let result = engine.execute_work(job.work).await;
-                if let Some(metric)=metric { metric.result(&result); }
+                if let Some(metric) = metric { metric.result(&result); }
+                if let Some(metric) = inbound_metric { metric.result(&result); }
                 if let Err(error) = result {
                     if is_empty_rollout_metadata_error(&error) {
                         tracing::debug!(%error, description);
@@ -526,6 +542,51 @@ fn is_empty_rollout_metadata_error(error: &EngineError) -> bool {
 mod tests {
     use agentix_core::{AgentError, EngineError};
     struct UnusedAgent;
+
+    #[tokio::test]
+    async fn request_latency_counts_each_admitted_message_once() {
+        use super::*;
+        let metrics = agentix_metrics::Metrics::new(agentix_metrics::Service::Agentix, "test");
+        agentix_metrics::install(metrics.clone()).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let state = agentix_core::SqliteState::open(&directory.path().join("state.db"))
+            .await
+            .unwrap();
+        let engine = Arc::new(Engine::new(Arc::new(UnusedAgent), state, vec![]));
+        let mut pool = EngineWorkers::new();
+        for channel in [
+            ChannelKind::Telegram,
+            ChannelKind::Feishu,
+            ChannelKind::Slack,
+        ] {
+            for _ in 0..2 {
+                pool.admit_inbound(
+                    &engine,
+                    InboundEnvelope::text(
+                        "id",
+                        ConversationRef::new(channel, "private"),
+                        "owner",
+                        "/help",
+                    ),
+                )
+                .await
+                .unwrap();
+            }
+        }
+        pool.start_ready(&engine, &CancellationToken::new()).await;
+        while let Some(result) = pool.workers.join_next().await {
+            result.unwrap();
+        }
+        let text = metrics.encode().unwrap();
+        for channel in ["telegram", "feishu", "slack"] {
+            assert!(
+                text.contains(&format!(
+                    r#"duration_seconds_count{{component="{channel}",operation="inbound"}} 1"#
+                )),
+                "{text}"
+            );
+        }
+    }
 
     #[async_trait::async_trait]
     impl agentix_core::AgentAdapter for UnusedAgent {
@@ -662,7 +723,7 @@ mod tests {
         );
         pool.inbound_counts.insert(conversation.clone(), 1);
         pool.inbound_ids
-            .insert((conversation.channel, "interrupted".into()));
+            .insert((conversation.channel, "interrupted".into()), None);
         worker.abort();
         while !worker.is_finished() {
             tokio::task::yield_now().await;

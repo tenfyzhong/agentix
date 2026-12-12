@@ -6,8 +6,8 @@ import {dashboards, rules, allowlist, alloy} from '../generate.mjs';
 test('one dashboard preserves sections as rows and includes process resources', () => {
   assert.equal(dashboards.length, 1);
   assert.deepEqual(readdirSync(new URL('../dashboards/', import.meta.url)).filter(name => name.endsWith('.json')), ['agentix-applications.json']);
-  assert.equal(dashboards[0].panels.filter(panel => panel.type === 'row').length, 9);
-  assert.equal(dashboards[0].panels.filter(panel => panel.type !== 'row').length, 83);
+  assert.equal(dashboards[0].panels.filter(panel => panel.type === 'row').length, 10);
+  assert.equal(dashboards[0].panels.filter(panel => panel.type !== 'row').length, 89);
   assert.equal(new Set(dashboards[0].panels.map(panel => panel.id)).size, dashboards[0].panels.length);
   const uids = new Set();
   for (const dashboard of dashboards) {
@@ -113,4 +113,20 @@ test('Taskix client timing panels use the existing histogram and bounded client 
     assert.match(p.targets[0].expr, /component=~"codex_cli\|codex_app\|antigravity_app"/);
     assert.match(p.targets[0].expr, /operation=~"hook_prompt\|hook_tool\|hook_session\|mcp\|skill_read"/);
   }
+});
+
+test('agentix_request_latency_includes_all_components_and_keeps_queue_progress_dispatch_only', () => {
+  const panels = dashboards[0].panels;
+  const start = panels.findIndex(p => p.type === 'row' && p.title === 'Agentix request latency');
+  assert.ok(start > 0);
+  const requests = panels.slice(start + 1);
+  assert.equal(requests.length, 6);
+  for (const panel of requests) {
+    const target = panel.targets[0];
+    assert.match(target.expr, /agentix_operation_duration_seconds_(bucket|count|sum)/);
+    assert.match(target.expr, /sum by \(instance,component,operation/);
+    assert.doesNotMatch(target.expr, /component=|operation=~/);
+    assert.match(target.legendFormat, /component.*operation.*instance/);
+  }
+  assert.match(rules.groups[0].rules.find(r => r.alert === 'AgentixQueueNoProgress').expr, /operation="dispatch"/);
 });

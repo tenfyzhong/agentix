@@ -2,7 +2,7 @@
 
 > Unreleased: this guide describes the dashboard and collector in the application-metrics feature build.
 
-This guide covers all **83 panels in nine rows** of **Agentix · Applications**,
+This guide covers all **89 panels in ten rows** of **Agentix · Applications**,
 including the matching P99 panels and Decision P95/P99. Titles below exactly match the
 dashboard. It explains the configured queries; it is not a live health assessment.
 
@@ -16,8 +16,18 @@ dashboard. It explains the configured queries; it is not a live health assessmen
 - `No data` is not zero. A feature may be unused or disabled, a series may not yet exist, a rate may lack enough samples, or the reporting path may be unavailable. Zero observations also leave ratios and quantiles undefined.
 - Scrapes run every 60 seconds; database snapshots also refresh periodically. Expect sampling delay. Workflow and Memory state cover the instance's shared databases across projects; there is no project filter.
 - Different operations can describe nested stages of the same request. Adding all operation rates or in-flight gauges does not yield a unique request count.
-- Token usage is partial observed usage, not billing. Agent sources cover Codex, Pi, OMP, Claude and OpenCode; Memory stays separate. Native input/output semantics differ by host. Codex cached input is a subset of its input; other hosts may report cache reads separately. Do not combine these series with an OTLP pipeline covering the same requests.
+- Token usage is partial observed usage, not billing. Agent sources cover Codex, Pi, OMP, Claude, OpenCode and Antigravity; Memory stays separate. Native input/output semantics differ by host. Codex cached input is a subset of its input; other hosts may report cache reads separately. Do not combine these series with an OTLP pipeline covering the same requests.
 - The process start-time and uptime stat panels display a value from the selected range. When investigating current health, include the present time rather than an old historical range.
+
+## Agentix request latency
+
+Each line represents an operation on one component and application instance.
+See the [timing boundaries](application-metrics.md#agentix-request-latency) for included work.
+
+- **Agentix request latency p50 / p95 / p99** shows typical and tail duration. Compare control requests with worker dispatch to investigate queue delays. Percentiles from separate series cannot be subtracted to measure wait time.
+- **Agentix mean duration** divides the duration rate by the observation rate for the same component and operation.
+- **Agentix observations / second** shows how frequently each operation completes across all outcomes.
+- **Agentix cumulative duration** estimates seconds spent per operation in the selected range. An inbound message may cause both an RPC and a message update. Adding these durations would count overlapping work.
 
 ## Taskix client latency
 
@@ -105,27 +115,27 @@ Elapsed lifetime of the current Taskix service process, displayed as a duration.
 
 ### Operations / second
 
-Completed messaging send/update operations in Telegram, Feishu and Slack per second, grouped by component and operation. Read each operation separately: nested stages are not independent user requests and should not be summed into a user-request total.
+Completed inbound, API and message delivery operations in Telegram, Feishu and Slack per second, grouped by component and operation. Read each operation separately: nested stages are not independent user requests and should not be summed into a user-request total.
 
 ### Outcomes / second
 
-Completed messaging send/update operations in Telegram, Feishu and Slack per second, additionally split into success, error, cancelled and timeout. Compare outcomes for the same operation. Cancellation is not automatically a fault, and failure classification depends on the instrumentation boundary.
+Completed inbound, API and message delivery operations in Telegram, Feishu and Slack per second, additionally split into success, error, cancelled and timeout. Compare outcomes for the same operation. Cancellation is not automatically a fault, and failure classification depends on the instrumentation boundary.
 
 ### Operation latency p50
 
-Estimated P50 duration of completed messaging send/update operations in Telegram, Feishu and Slack, grouped by component and operation. Approximately 50% of observed durations fall below this value. Compare like operations rather than RPCs with full turns or model calls. The query combines outcomes; it is not success-only latency. No observations leave the quantile undefined, and low volume makes tail estimates unstable.
+Estimated P50 duration of completed inbound, API and message delivery operations in Telegram, Feishu and Slack, grouped by component and operation. Approximately 50% of observed durations fall below this value. Compare like operations rather than RPCs with full turns or model calls. The query combines outcomes; it is not success-only latency. No observations leave the quantile undefined, and low volume makes tail estimates unstable.
 
 ### Operation latency p95
 
-Estimated P95 duration of completed messaging send/update operations in Telegram, Feishu and Slack, grouped by component and operation. Approximately 95% of observed durations fall below this value. Compare like operations rather than RPCs with full turns or model calls. The query combines outcomes; it is not success-only latency. No observations leave the quantile undefined, and low volume makes tail estimates unstable.
+Estimated P95 duration of completed inbound, API and message delivery operations in Telegram, Feishu and Slack, grouped by component and operation. Approximately 95% of observed durations fall below this value. Compare like operations rather than RPCs with full turns or model calls. The query combines outcomes; it is not success-only latency. No observations leave the quantile undefined, and low volume makes tail estimates unstable.
 
 ### Operation latency p99
 
-Estimated P99 duration of completed messaging send/update operations in Telegram, Feishu and Slack, grouped by component and operation. Approximately 99% of observed durations fall below this value. Compare like operations rather than RPCs with full turns or model calls. The query combines outcomes; it is not success-only latency. No observations leave the quantile undefined, and low volume makes tail estimates unstable.
+Estimated P99 duration of completed inbound, API and message delivery operations in Telegram, Feishu and Slack, grouped by component and operation. Approximately 99% of observed durations fall below this value. Compare like operations rather than RPCs with full turns or model calls. The query combines outcomes; it is not success-only latency. No observations leave the quantile undefined, and low volume makes tail estimates unstable.
 
 ### Operations in flight
 
-Currently unfinished messaging send/update operations in Telegram, Feishu and Slack, grouped by component and operation. Nested operations may be present at the same time. Sustained occupancy plus increasing latency/backlog warrants investigation; long-running turns can be legitimate.
+Currently unfinished inbound, API and message delivery operations in Telegram, Feishu and Slack, grouped by component and operation. Nested operations may be present at the same time. Sustained occupancy plus increasing latency/backlog warrants investigation; long-running turns can be legitimate.
 
 ### Inbound messages
 
@@ -143,27 +153,27 @@ Engine admission rejections per second when the conversation capacity limit is r
 
 ### Operations / second
 
-Completed backend RPC, turn, first-output and engine/control dispatch observations per second, grouped by component and operation. Read each operation separately: nested stages are not independent user requests and should not be summed into a user-request total.
+Completed backend, bridge plugin, proxy, control and engine observations per second, grouped by component and operation. Read each operation separately: nested stages are not independent user requests and should not be summed into a user-request total.
 
 ### Outcomes / second
 
-Completed backend RPC, turn, first-output and engine/control dispatch observations per second, additionally split into success, error, cancelled and timeout. Compare outcomes for the same operation. Cancellation is not automatically a fault, and failure classification depends on the instrumentation boundary.
+Completed backend, bridge plugin, proxy, control and engine observations per second, additionally split into success, error, cancelled and timeout. Compare outcomes for the same operation. Cancellation is not automatically a fault, and failure classification depends on the instrumentation boundary.
 
 ### Operation latency p50
 
-Estimated P50 duration of completed backend RPC, turn, first-output and engine/control dispatch observations, grouped by component and operation. Approximately 50% of observed durations fall below this value. Compare like operations rather than RPCs with full turns or model calls. The query combines outcomes; it is not success-only latency. No observations leave the quantile undefined, and low volume makes tail estimates unstable.
+Estimated P50 duration of completed backend, bridge plugin, proxy, control and engine observations, grouped by component and operation. Approximately 50% of observed durations fall below this value. Compare like operations rather than RPCs with full turns or model calls. The query combines outcomes; it is not success-only latency. No observations leave the quantile undefined, and low volume makes tail estimates unstable.
 
 ### Operation latency p95
 
-Estimated P95 duration of completed backend RPC, turn, first-output and engine/control dispatch observations, grouped by component and operation. Approximately 95% of observed durations fall below this value. Compare like operations rather than RPCs with full turns or model calls. The query combines outcomes; it is not success-only latency. No observations leave the quantile undefined, and low volume makes tail estimates unstable.
+Estimated P95 duration of completed backend, bridge plugin, proxy, control and engine observations, grouped by component and operation. Approximately 95% of observed durations fall below this value. Compare like operations rather than RPCs with full turns or model calls. The query combines outcomes; it is not success-only latency. No observations leave the quantile undefined, and low volume makes tail estimates unstable.
 
 ### Operation latency p99
 
-Estimated P99 duration of completed backend RPC, turn, first-output and engine/control dispatch observations, grouped by component and operation. Approximately 99% of observed durations fall below this value. Compare like operations rather than RPCs with full turns or model calls. The query combines outcomes; it is not success-only latency. No observations leave the quantile undefined, and low volume makes tail estimates unstable.
+Estimated P99 duration of completed backend, bridge plugin, proxy, control and engine observations, grouped by component and operation. Approximately 99% of observed durations fall below this value. Compare like operations rather than RPCs with full turns or model calls. The query combines outcomes; it is not success-only latency. No observations leave the quantile undefined, and low volume makes tail estimates unstable.
 
 ### Operations in flight
 
-Currently unfinished backend RPC, turn, first-output and engine/control dispatch observations, grouped by component and operation. Nested operations may be present at the same time. Sustained occupancy plus increasing latency/backlog warrants investigation; long-running turns can be legitimate.
+Currently unfinished backend, bridge plugin, proxy, control and engine observations, grouped by component and operation. Nested operations may be present at the same time. Sustained occupancy plus increasing latency/backlog warrants investigation; long-running turns can be legitimate.
 
 ### Live backend connections
 

@@ -179,7 +179,7 @@ fn complete_finite_operation_space_stays_below_machine_series_budget() {
         assert!(!text.contains("session="));
     }
     // Reserve 450 series for all finite snapshot, queue, event and token dimensions.
-    // Six native backends add three operations (RPC, turn, first output) per host.
+    // Each operation belongs to one exporter, even when both services are enabled.
     assert!(
         series + 450 <= 2400,
         "operation series={series}, snapshots reserve=450"
@@ -313,4 +313,18 @@ fn bridge_cached_usage_is_optional_and_uses_its_own_baseline() {
             .unwrap()
             .contains("source=\"claude_bridge\",kind=\"cached_input\"} 7")
     );
+}
+
+#[test]
+fn request_latency_is_scoped_to_the_owning_service() {
+    for (service, own, other) in [
+        (Service::Agentix, Operation::Control, Operation::MemoryApi),
+        (Service::Taskix, Operation::MemoryApi, Operation::Control),
+    ] {
+        let metrics = Metrics::new(service, "test");
+        metrics.observe(own, Outcome::Error, Duration::ZERO);
+        metrics.observe(other, Outcome::Success, Duration::ZERO);
+        let text = metrics.encode().unwrap();
+        assert_eq!(text.matches("_duration_seconds_count{").count(), 1);
+    }
 }

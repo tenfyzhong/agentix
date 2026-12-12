@@ -1,4 +1,5 @@
 use agentix_bridge::BridgeHub;
+use agentix_metrics::{Operation, Outcome};
 use std::net::SocketAddr;
 #[cfg(unix)]
 use std::path::{Path, PathBuf};
@@ -34,6 +35,60 @@ pub enum ControlRequest {
         #[serde(rename = "ttlMinutes")]
         ttl_minutes: u64,
     },
+}
+
+impl ControlRequest {
+    fn operation(&self) -> Operation {
+        use agentix_core::SessionOperation;
+        match self {
+            Self::Reload => Operation::ControlReload,
+            Self::Sessions { .. } => Operation::ControlSessions,
+            Self::Call { .. } => Operation::ControlCall,
+            Self::Claim { .. } => Operation::ControlClaim,
+            Self::Session(session) => match session {
+                SessionOperation::Send { .. } => Operation::SessionSend,
+                SessionOperation::Stop { .. } => Operation::SessionStop,
+                SessionOperation::History { .. } => Operation::SessionHistory,
+                SessionOperation::Command { .. } => Operation::SessionCommand,
+            },
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BridgeLatency {
+    agent: String,
+    operation: String,
+    duration_ms: f64,
+    success: bool,
+}
+
+impl BridgeLatency {
+    fn record(self, metrics: &agentix_metrics::Metrics) -> Result<()> {
+        let op = match (self.agent.as_str(), self.operation.as_str()) {
+            ("claude", "hook") => Operation::ClaudeHook,
+            ("claude", "mcp") => Operation::ClaudeMcp,
+            ("antigravity", "hook") => Operation::AntigravityHook,
+            ("antigravity", "mcp") => Operation::AntigravityMcp,
+            _ => bail!("invalid bridge operation"),
+        };
+        anyhow::ensure!(
+            (0.0..=3_600_000.0).contains(&self.duration_ms),
+            "invalid bridge duration"
+        );
+        let outcome = if self.success {
+            Outcome::Success
+        } else {
+            Outcome::Error
+        };
+        metrics.observe(
+            op,
+            outcome,
+            std::time::Duration::from_secs_f64(self.duration_ms / 1000.0),
+        );
+        Ok(())
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -258,7 +313,9 @@ fn spawn_connection<S>(
     S: tokio::io::AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     tokio::spawn(async move {
-        if let Err(error) = serve_connection(stream, calls, shutdown, bridge).await {
+        if let Err(error) =
+            serve_connection(stream, calls, shutdown, bridge, agentix_metrics::global()).await
+        {
             tracing::debug!(%error, "Agentix control connection failed");
         }
     });
@@ -269,6 +326,7 @@ async fn serve_connection<S>(
     calls: mpsc::Sender<ControlCall>,
     shutdown: CancellationToken,
     bridge: Option<Arc<BridgeHub>>,
+    metrics: &agentix_metrics::Metrics,
 ) -> Result<()>
 where
     S: tokio::io::AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -285,69 +343,106 @@ where
             }
         }
     }
+    if request.is_empty() {
+        return Ok(());
+    }
     if request.ends_with('\n')
         && request.len() <= agentix_bridge::wire::MAX_FRAME_BYTES
-        && let Ok(frame) = serde_json::from_str::<Value>(&request)
-        && matches!(frame["method"].as_str(), Some("register" | "inspect"))
+        && let Ok(mut frame) = serde_json::from_str::<Value>(&request)
     {
-        let bridge = bridge.context("native bridging is not enabled on this control endpoint")?;
-        return tokio::select! {
-            () = shutdown.cancelled() => Ok(()),
-            result = bridge.accept(frame, stream) => result.map_err(Into::into),
-        };
+        match frame["method"].as_str() {
+            Some("register" | "inspect") => {
+                let op = if frame["method"] == "register" {
+                    Operation::BridgeRegister
+                } else {
+                    Operation::BridgeInspect
+                };
+                return tokio::select! {
+                    () = shutdown.cancelled() => Ok(()),
+                    result = metrics.track(op, async {
+                        let bridge = bridge.context("native bridging is not enabled on this control endpoint")?;
+                        bridge.accept(frame, stream).await.map_err(Into::into)
+                    }) => result,
+                };
+            }
+            Some("bridge_latency") => {
+                // Observation frames never enter the dispatch queue or time themselves.
+                let sample = serde_json::from_value::<BridgeLatency>(
+                    frame.get_mut("params").map(Value::take).unwrap_or_default(),
+                )
+                .map_err(anyhow::Error::from)
+                .and_then(|sample| sample.record(metrics));
+                return write_response(
+                    stream.get_mut(),
+                    sample
+                        .map(|()| Value::Null)
+                        .map_err(|_| "invalid bridge latency".into()),
+                )
+                .await;
+            }
+            _ => {}
+        }
     }
-    let response = if request.len() as u64 >= MAX_CONTROL_MESSAGE_BYTES && !request.ends_with('\n')
-    {
-        ControlResponse {
+    let parsed = if request.len() as u64 >= MAX_CONTROL_MESSAGE_BYTES && !request.ends_with('\n') {
+        Err(format!(
+            "Agentix control request exceeds the {MAX_CONTROL_MESSAGE_BYTES}-byte limit"
+        ))
+    } else {
+        serde_json::from_str::<ControlRequest>(&request)
+            .map_err(|error| format!("invalid Agentix control request: {error}"))
+    };
+    let guard = metrics.start(
+        parsed
+            .as_ref()
+            .map_or(Operation::ControlInvalid, ControlRequest::operation),
+    );
+    let response = match parsed {
+        Ok(request) => {
+            let (response_tx, response_rx) = oneshot::channel();
+            let call = ControlCall {
+                request,
+                response: response_tx,
+            };
+            tokio::select! {
+                () = shutdown.cancelled() => return Ok(()),
+                response = async {
+                    let stopped = || "Agentix control request handler stopped".to_owned();
+                    calls.send(call).await.map_err(|_| stopped())?;
+                    response_rx.await.unwrap_or_else(|_| Err(stopped()))
+                } => response,
+            }
+        }
+        Err(error) => Err(error),
+    };
+    let success = response.is_ok();
+    let result = write_response(stream.get_mut(), response).await;
+    guard.finish(if success && result.is_ok() {
+        Outcome::Success
+    } else {
+        Outcome::Error
+    });
+    result
+}
+
+async fn write_response(
+    stream: &mut (impl AsyncWrite + Unpin),
+    response: std::result::Result<Value, String>,
+) -> Result<()> {
+    let response = match response {
+        Ok(result) => ControlResponse {
+            ok: true,
+            result: Some(result),
+            error: None,
+        },
+        Err(error) => ControlResponse {
             ok: false,
             result: None,
-            error: Some(format!(
-                "Agentix control request exceeds the {MAX_CONTROL_MESSAGE_BYTES}-byte limit"
-            )),
-        }
-    } else {
-        match serde_json::from_str::<ControlRequest>(&request) {
-            Ok(request) => {
-                let (response_tx, response_rx) = oneshot::channel();
-                calls
-                    .send(ControlCall {
-                        request,
-                        response: response_tx,
-                    })
-                    .await
-                    .context("Agentix control request handler stopped")?;
-                let response = tokio::select! {
-                    () = shutdown.cancelled() => return Ok(()),
-                    response = response_rx => response,
-                };
-                match response {
-                    Ok(Ok(result)) => ControlResponse {
-                        ok: true,
-                        result: Some(result),
-                        error: None,
-                    },
-                    Ok(Err(error)) => ControlResponse {
-                        ok: false,
-                        result: None,
-                        error: Some(error),
-                    },
-                    Err(_) => ControlResponse {
-                        ok: false,
-                        result: None,
-                        error: Some("Agentix control request handler stopped".into()),
-                    },
-                }
-            }
-            Err(error) => ControlResponse {
-                ok: false,
-                result: None,
-                error: Some(format!("invalid Agentix control request: {error}")),
-            },
-        }
+            error: Some(error),
+        },
     };
     let mut encoded = serde_json::to_vec(&response)?;
     encoded.push(b'\n');
-    stream.get_mut().write_all(&encoded).await?;
+    stream.write_all(&encoded).await?;
     Ok(())
 }
 
@@ -796,5 +891,145 @@ mod tests {
         shutdown.cancel();
         task.await.unwrap().unwrap();
         assert!(!socket.exists());
+    }
+}
+
+#[cfg(test)]
+mod request_latency_tests {
+    use super::*;
+
+    async fn check_response(metrics: &agentix_metrics::Metrics, frame: &str, ok: bool) {
+        let (mut peer, server) = tokio::io::duplex(4096);
+        let (tx, mut rx) = mpsc::channel::<ControlCall>(1);
+        let handler = tokio::spawn(async move {
+            if let Some(call) = rx.recv().await {
+                match &call.request {
+                    ControlRequest::Call { .. } => call.respond(Err("private_error".into())),
+                    _ => call.respond(Ok(Value::Null)),
+                }
+            }
+        });
+        peer.write_all(format!("{frame}\n").as_bytes())
+            .await
+            .unwrap();
+        let result = serve_connection(
+            server,
+            tx,
+            CancellationToken::new(),
+            Some(Arc::new(BridgeHub::new())),
+            metrics,
+        )
+        .await;
+        handler.await.unwrap();
+        if result.is_err() {
+            assert!(frame.contains("register") && !ok);
+            return;
+        }
+        result.unwrap();
+        let mut response = String::new();
+        peer.read_to_string(&mut response).await.unwrap();
+        assert_eq!(
+            serde_json::from_str::<ControlResponse>(&response)
+                .unwrap()
+                .ok,
+            ok,
+            "{response}"
+        );
+    }
+
+    #[tokio::test]
+    async fn request_latency_tracks_control_failures_and_accepts_only_bounded_bridge_samples() {
+        let metrics = agentix_metrics::Metrics::new(agentix_metrics::Service::Agentix, "test");
+
+        let inspect = serde_json::json!({"id":1,"method":"inspect","params":{"version":agentix_bridge::wire::PROTOCOL_VERSION}}).to_string();
+        for (frame, ok) in [
+            (inspect.as_str(), true),
+            (r#"{"method":"reload"}"#, true),
+            (r#"{"method":"sessions","params":{"limit":1}}"#, true),
+            (
+                r#"{"method":"session","params":{"operation":"send","session":"private","text":"private"}}"#,
+                true,
+            ),
+            (
+                r#"{"method":"session","params":{"operation":"history","session":"private","limit":1}}"#,
+                true,
+            ),
+            (
+                r#"{"method":"session","params":{"operation":"stop","session":"private","turn":"private"}}"#,
+                true,
+            ),
+            (
+                r#"{"method":"session","params":{"operation":"command","session":"private","command":{"command":"new"}}}"#,
+                true,
+            ),
+            (
+                r#"{"method":"bridge_latency","params":{"agent":"antigravity","operation":"mcp","duration_ms":20,"success":false}}"#,
+                true,
+            ),
+            (
+                r#"{"method":"bridge_latency","params":{"agent":"antigravity","operation":"mcp","duration_ms":-1,"success":true}}"#,
+                false,
+            ),
+            (
+                r#"{"method":"call","params":{"method":"private_method","params":null}}"#,
+                false,
+            ),
+            (r#"{"method":"claim","params":{"ttlMinutes":3}}"#, true),
+            (r#"{"method":"register","params":{}}"#, false),
+            (r#"{"method":"invalid_private"}"#, false),
+            (
+                r#"{"method":"bridge_latency","params":{"agent":"claude","operation":"hook","duration_ms":125,"success":true}}"#,
+                true,
+            ),
+            (
+                r#"{"method":"bridge_latency","params":{"agent":"private","operation":"hook","duration_ms":125,"success":true}}"#,
+                false,
+            ),
+        ] {
+            check_response(&metrics, frame, ok).await;
+        }
+        let exporter = metrics.serve("127.0.0.1:0".parse().unwrap()).await.unwrap();
+        let text = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!("http://{}/metrics", exporter.address()))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        if let Ok(path) = std::env::var("AGENTIX_METRICS_FIXTURE_FILE") {
+            std::fs::write(path, &text).unwrap();
+        }
+        for (component, operation, outcome) in [
+            ("control", "call", "error"),
+            ("control", "claim", "success"),
+            ("control", "reload", "success"),
+            ("control", "sessions", "success"),
+            ("control", "session_send", "success"),
+            ("control", "session_history", "success"),
+            ("control", "session_stop", "success"),
+            ("control", "session_command", "success"),
+            ("bridge", "inspect", "success"),
+            ("antigravity", "mcp", "error"),
+            ("bridge", "register", "error"),
+            ("control", "invalid", "error"),
+            ("claude", "hook", "success"),
+        ] {
+            assert!(
+                text.contains(&format!(
+                    r#"component="{component}",operation="{operation}",outcome="{outcome}"}} 1"#
+                )),
+                "{text}"
+            );
+        }
+        assert!(
+            text.contains(r#"duration_seconds_sum{component="claude",operation="hook"} 0.125"#)
+        );
+        assert!(!text.contains("private"));
     }
 }

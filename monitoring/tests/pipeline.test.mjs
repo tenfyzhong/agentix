@@ -16,7 +16,9 @@ test('real Alloy remote-write sends application samples and drops all other seri
   const dir = mkdtempSync(join(tmpdir(), 'agentix-pipeline-'));
   const children = [];
   const logs = [];
-  const payload = process.env.METRICS_FIXTURE_FILE ? readFileSync(process.env.METRICS_FIXTURE_FILE, 'utf8').replace('# EOF\n', '') : '# TYPE agentix_build info\nagentix_build_info{version="test"} 1\n';
+  const fixtureText = path => path ? readFileSync(path, 'utf8').replace('# EOF\n', '') : '';
+  const agentix = fixtureText(process.env.AGENTIX_METRICS_FIXTURE_FILE);
+  const payload = fixtureText(process.env.METRICS_FIXTURE_FILE) + agentix || '# TYPE agentix_build info\nagentix_build_info{version="test"} 1\n';
   const sources = ['pi_bridge', 'omp_bridge', 'claude_bridge', 'opencode_bridge', 'antigravity_bridge'];
   const tokenSamples = '# TYPE agentix_tokens counter\n' + sources.flatMap(source => ['input', 'output', 'cached_input'].map(kind => `agentix_tokens_total{source="${source}",kind="${kind}"} 17\n`)).join('');
   const fixture = createServer((_req, response) => {
@@ -25,8 +27,15 @@ test('real Alloy remote-write sends application samples and drops all other seri
   });
   const sourcePort = await listen(fixture);
   t.after(async () => {
-    for (const child of children) child.kill('SIGTERM');
-    await Promise.all(children.map(child => child.exitCode === null ? new Promise(resolve => child.once('exit', resolve)) : Promise.resolve()));
+    // Let Alloy flush its last batch while the isolated receiver is still available.
+    for (const child of children.reverse()) {
+      if (child.exitCode !== null || child.signalCode !== null) continue;
+      const exited = new Promise(resolve => child.once('exit', resolve));
+      child.kill('SIGTERM');
+      const deadline = setTimeout(() => child.kill('SIGKILL'), 10_000);
+      await exited;
+      clearTimeout(deadline);
+    }
     await new Promise(resolve => fixture.close(resolve));
     rmSync(dir, {recursive: true, force: true});
   });
@@ -79,6 +88,15 @@ test('real Alloy remote-write sends application samples and drops all other seri
     const { data } = await query('taskix_operation_duration_seconds_count{component=~"codex_cli|codex_app|antigravity_app",operation=~"hook_prompt|mcp|skill_read"}');
     assert.deepEqual([...new Set(data.result.map(series => series.metric.component))].sort(),
       ['antigravity_app', 'codex_app', 'codex_cli']);
+  }
+  if (agentix) {
+    const {data} = await query('agentix_operation_duration_seconds_sum{component="claude",operation="hook"}');
+    assert.equal(data.result.length, 2);
+    assert.ok(data.result.every(series => Number(series.value[1]) === 0.125));
+    const requests = await query('agentix_operation_duration_seconds_count{component="control",operation="call"}');
+    assert.equal(requests.data.result.length, 2);
+    assert.ok(requests.data.result.every(series => Number(series.value[1]) === 1));
+    assert.ok(names.includes('agentix_operation_duration_seconds_bucket'));
   }
   // Ask the actual PromQL engine to parse and evaluate every dashboard expression.
   for (const dashboard of dashboards) for (const panel of dashboard.panels) for (const target of panel.targets ?? []) {

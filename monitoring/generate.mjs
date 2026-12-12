@@ -19,7 +19,7 @@ const operationPanels = (service, filter) => [
 ];
 const taskixClientSelector = 'component=~"codex_cli|codex_app|antigravity_app",operation=~"hook_prompt|hook_tool|hook_session|mcp|skill_read"';
 const taskixClientGroups = 'instance,component,operation';
-const taskixClientLegend = '{{component}} · {{operation}} · {{instance}}';
+const operationLegend = '{{component}} · {{operation}} · {{instance}}';
 const specs = [
   ['overview', 'Application overview', [
     panel('Agentix build', select('agentix_build_info'), 'short', 'A missing series means application data is unavailable; it does not identify a host or collector failure.'),
@@ -106,7 +106,19 @@ const specs = [
     panel('Taskix client cumulative duration',
       `sum by (${taskixClientGroups}) (increase(${select('taskix_operation_duration_seconds_sum', taskixClientSelector)}[$__range]))`,
       's', 'Observed duration in the selected range. Tool and hook spans can overlap.'),
-  ].map(p => ({...p, legend: taskixClientLegend}))],
+  ].map(p => ({...p, legend: operationLegend}))],
+  ['agentix-request', 'Agentix request latency', [
+    ...[0.50, 0.95, 0.99].map(q => panel('Agentix request latency p' + Math.round(q * 100),
+      quantile('agentix', '', q), 's', 'Per operation, including control queue wait, channel requests and backend calls. Sparse samples limit quantile precision.')),
+    panel('Agentix mean duration',
+      `${rate('agentix_operation_duration_seconds_sum')} / ${rate('agentix_operation_duration_seconds_count')}`,
+      's', 'Mean elapsed time per completed observation, including failures and cancellations.'),
+    panel('Agentix observations / second', rate('agentix_operation_duration_seconds_count'),
+      'ops', 'Each operation is counted at its own boundary. One request can trigger several operations.'),
+    panel('Agentix cumulative duration',
+      `sum by (instance,component,operation) (increase(${select('agentix_operation_duration_seconds_sum')}[$__range]))`,
+      's', 'Estimated elapsed time per operation in the selected range. Nested and concurrent operations overlap.'),
+  ].map(p => ({...p, legend: operationLegend}))],
 ];
 let nextId = 1;
 let rowY = 0;
@@ -164,7 +176,7 @@ const alerts = [
   ...['agentix','taskix'].map(service => alert(`${service === 'agentix' ? 'Agentix' : 'Taskix'}ApplicationDataMissing`, `absent_over_time(${service}_build_info{job="${service}",instance="local"}[5m])`, '0m', `${service} application data missing`, 'No application build sample for five minutes. Check the application and delivery path locally; this does not diagnose a host or collector fault. Customize the instance selector per deployment.')),
   ...['agentix','taskix'].map(service => alert(`${service === 'agentix' ? 'Agentix' : 'Taskix'}ErrorRate`, `(sum by (instance,component,operation) (increase(${service}_operations_total{outcome="error"}[10m])) / sum by (instance,component,operation) (increase(${service}_operations_total[10m])) > 0.05) and (sum by (instance,component,operation) (increase(${service}_operations_total[10m])) >= 20)`, '5m', 'Application operation error rate above 5%', 'At least 20 operations in ten minutes. Inspect application logs locally; error text is not uploaded.')),
   alert('AgentixQueuePressure', 'sum by (instance,queue) (agentix_queue_items{state="pending"}) / sum by (instance,queue) (agentix_queue_capacity) > 0.8', '5m', 'Application queue above 80%', 'Pending work is approaching the admission capacity.'),
-  alert('AgentixQueueNoProgress', '(agentix_queue_items{state="pending"} > 0) and on(instance,queue) (agentix_queue_oldest_age_seconds > 300) unless on(instance,queue) (label_replace(sum by (instance,component) (increase(agentix_operations_total{component=~"engine|control"}[5m])), "queue", "$1", "component", "(.*)") > 0)', '5m', 'Queued application work has no dispatch progress', 'Pending queue is older than five minutes without completed dispatch operations; this is not an agent turn duration alert.'),
+  alert('AgentixQueueNoProgress', '(agentix_queue_items{state="pending"} > 0) and on(instance,queue) (agentix_queue_oldest_age_seconds > 300) unless on(instance,queue) (label_replace(sum by (instance,component) (increase(agentix_operations_total{component=~"engine|control",operation="dispatch"}[5m])), "queue", "$1", "component", "(.*)") > 0)', '5m', 'Queued application work has no dispatch progress', 'Pending queue is older than five minutes without completed dispatch operations; this is not an agent turn duration alert.'),
   alert('TaskixExpiredLeases', 'taskix_expired_leases > 0', '5m', 'Task execution leases expired', 'Inspect Taskix task ownership and recovery; do not automatically approve or retry tasks.'),
   alert('TaskixProjectionBacklog', 'taskix_pending_documents > 0', '10m', 'Workflow document projection pending', 'Inspect Taskix document projection logs and vault availability.'),
   alert('MemoryFailedWork', 'taskix_memory_failed_items > 0', '5m', 'Memory work has failed', 'Inspect failed Memory work and provider configuration locally.'),

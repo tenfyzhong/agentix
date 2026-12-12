@@ -62,6 +62,14 @@ impl Api {
         }
     }
     pub async fn call(&self, method: &str, body: &Value) -> Result<Value, ChannelError> {
+        agentix_metrics::global()
+            .track(
+                agentix_metrics::Operation::SlackApi,
+                self.call_with_retries(method, body),
+            )
+            .await
+    }
+    async fn call_with_retries(&self, method: &str, body: &Value) -> Result<Value, ChannelError> {
         let url = self
             .base
             .join(method)

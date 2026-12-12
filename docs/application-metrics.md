@@ -75,7 +75,7 @@ Do not put self-monitoring into this application's remote-write branch.
 
 Import the single [agentix-applications.json](../monitoring/dashboards/agentix-applications.json)
 using Grafana's **Dashboards → New → Import** and select your Grafana Cloud Metrics
-Prometheus data source. This dashboard has nine expandable rows, a shared data
+Prometheus data source. This dashboard has ten expandable rows, a shared data
 source and application instance selector, one-minute refresh, units and metric
 semantics. Missing data stays missing rather than being substituted with zero.
 The previous seven JSON files are retired; existing imported dashboards are not
@@ -92,6 +92,7 @@ automatically deleted from Grafana Cloud.
 | Observed token usage | Codex, Pi, OMP, Claude and OpenCode input/output/cache-read usage by source, plus Memory usage |
 | Decisions | Decisions, adoption, mean/P95/P99 latency, mean confidence, fallbacks and human-reviewed accuracy |
 | Taskix client latency | Hook, MCP and skill-read P50/P95/P99, observation rate and cumulative duration by client |
+| Agentix request latency | P50/P95/P99, mean, observation rate and cumulative duration by component and operation |
 
 [alerts.yaml](../monitoring/alerts.yaml) contains 14 Prometheus-compatible alerts.
 Import these as data source-managed rules into Grafana Cloud Metrics using its
@@ -155,7 +156,7 @@ reported as zero.
 | `taskix_jev_fallbacks_total` | counter: `kind,reason` | Finite fallback reason categories; unknown values map to other |
 | `taskix_jev_reviewed` | gauge: `kind,result` | Current reviewed records, including late reviews of historical requests |
 
-Backend dimensions are codex/pi/omp/claude/opencode; channels are
+Backend dimensions are codex/pi/omp/claude/opencode/antigravity. Channels are
 telegram/feishu/slack. Internal operations use engine/control/memory/model/
 embedding/provider. Unknown stored status/kind/reason values aggregate into
 `other`; free-form strings never become dimensions. RPC outcomes cover the whole
@@ -196,6 +197,40 @@ Human-reviewed accuracy describes only reviewed requests. Jev schema v1 and v2 a
 supported. Startup, detected source replacement and retention gaps establish a
 new baseline rather than replaying historical traffic. Incremental reads process
 at most 1,000 new records per cycle; bursts can lag beyond one cycle.
+
+### Agentix request latency
+
+The Agentix service records `agentix_operation_duration_seconds` in seconds.
+The existing Alloy allowlist forwards its buckets, sum and count. The service
+also exports outcomes and active work through the existing operation families.
+Each label pair belongs to one service. No request method supplied by a caller
+becomes a label.
+
+| Component | Operation | Timing boundary |
+| --- | --- | --- |
+| `control` | `reload`, `claim`, `sessions`, `call`, `session_send`, `session_stop`, `session_history`, `session_command` | Decoded local request through response write, including admission and queue wait |
+| `control` | `invalid` | Error response for an invalid or oversized request |
+| `bridge` | `register`, `inspect` | Native registration or inspection, excluding subsequent connection lifetime |
+| `engine`, `control` | `dispatch` | Worker execution after queue admission |
+| `telegram`, `feishu`, `slack` | `inbound` | Engine admission through completion or overload rejection, including queue wait. Concurrent duplicates are skipped |
+| Same channels | `api` | Logical API calls including internal retries, credential checks, menus and card operations. Long-lived listeners and polling idle time are excluded |
+| Same channels | `send`, `update` | Logical message delivery, which may involve several API calls |
+| `slack` | `connect` | WebSocket upgrade |
+| `tmux`, `rmux`, `rex` | `inventory`, `control` | Driver inventory and process discovery, workspace mutations, native input and terminal interactions |
+| All six agent backends | `rpc`, `turn`, `first_output` | Agentix RPC to the host, observed turn and time to first output |
+| `codex` | `proxy_rpc` | Client request frame to matching server response on one observed proxy connection |
+| `claude`, `antigravity` | `hook`, `mcp` | Agentix Bridge mailbox hooks and MCP tools/list or tools/call handlers where supported |
+
+Proxy observation retains at most 256 pending IDs per connection. Numeric and
+short string IDs (up to 256 bytes) are matched separately. Unmatched replies
+and notifications produce no duration. Disconnect cancels outstanding samples.
+
+Install the updated Agentix Bridge with the service for hook and MCP timing.
+The plugin reports elapsed time and success over a separate local control
+connection with a 25 ms deadline. Reporting is best effort and excluded from
+the measured interval. These completed samples have no live in-flight count.
+No bridge tools are added. All measurements start with new traffic. Nested
+calls and concurrent work overlap, so their sum cannot measure user wait time.
 
 ### Taskix client latency
 
@@ -283,7 +318,7 @@ References: [Alloy scrape](https://grafana.com/docs/alloy/latest/reference/compo
 
 Every P95 panel has a matching P99 panel, including message operations, agent
 operations, first output, Memory operations, and Jev decisions. The dashboard has
-78 charts in eight rows. Agent usage panels distinguish all supported backends by source.
+89 charts in ten rows. Agent usage panels distinguish all supported backends by source.
 
 Jev duration buckets are 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10,
 20, 30, 60, 120, 300, 600, 1800, 3600, and +Inf seconds. The collector folds

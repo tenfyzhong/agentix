@@ -1,6 +1,7 @@
 import { AntigravityMailbox } from './mailbox.mjs';
+import { timed } from '../control.mjs';
 
-try {
+const publish = timed('antigravity', 'hook', async () => {
     const chunks = [];
     let size = 0;
     for await (const chunk of process.stdin) {
@@ -9,6 +10,9 @@ try {
         chunks.push(chunk);
     }
     new AntigravityMailbox().publish(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+});
+try {
+    await publish();
 } catch (error) {
     console.error(`Agentix Antigravity hook: ${error.message}`);
 }

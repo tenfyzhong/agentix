@@ -191,12 +191,16 @@ impl TelegramAdapter {
     {
         let conversation =
             chat.map(|chat| ConversationRef::new(ChannelKind::Telegram, chat.0.to_string()));
-        self.messages
+        let guard = agentix_metrics::global().start(agentix_metrics::Operation::TelegramApi);
+        let result = self
+            .messages
             .outbound(
                 conversation.as_ref(),
                 self.rate_limiter.send(request, method, chat),
             )
-            .await
+            .await;
+        guard.result(&result);
+        result
     }
 
     /// Registers the supported commands and selects the commands menu button.

@@ -38,7 +38,7 @@ test('hook_entrypoint_publishes_native_payload_without_polluting_stdout', { skip
     const payload = { hookEventName: 'SessionStart', conversationId: 'native', workspacePaths: [root], transcriptPath: join(root, 'transcript.jsonl') };
     const result = await new Promise((resolve, reject) => {
         const child = execFile(process.execPath, [new URL('../antigravity/hook.mjs', import.meta.url).pathname],
-            { env: { ...process.env, AGENTIX_ANTIGRAVITY_DATA_DIR: root } },
+            { env: { ...process.env, AGENTIX_CONTROL_ENDPOINT: `unix://${join(root, 'missing.sock')}`, AGENTIX_ANTIGRAVITY_DATA_DIR: root } },
             (error, stdout, stderr) => error ? reject(error) : resolve({ stdout, stderr }));
         child.stdin.end(JSON.stringify(payload));
     });

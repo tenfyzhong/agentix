@@ -223,6 +223,7 @@ name = "agentix-multiplexer"
 version = "0.9.1+dev"
 dependencies = [
  "agentix-domain",
+ "agentix-metrics",
  "async-trait",
  "dirs",
  "nix",

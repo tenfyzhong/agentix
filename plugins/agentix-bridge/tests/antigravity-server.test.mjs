@@ -18,9 +18,9 @@ for (const empty of [false, true]) test(`antigravity_mcp_registers_original_proc
     const frames = [], mcp = [];
     let peer;
     const server = net.createServer(socket => {
-        peer = socket;
         createInterface({ input: socket }).on('line', line => {
             const frame = JSON.parse(line); frames.push(frame);
+            if (frame.method === 'register') peer = socket;
             if (frame.method === 'register') socket.write(JSON.stringify({ id: 'register', ok: true, result: {} }) + '\n');
         });
     });
@@ -61,6 +61,10 @@ for (const empty of [false, true]) test(`antigravity_mcp_registers_original_proc
     assert.equal(registration.params.session_id, 'native');
     send({ id: 2, method: 'tools/list', params: {} });
     assert.deepEqual((await waitFor(() => mcp.find(frame => frame.id === 2))).result.tools, []);
+    const sample = await waitFor(() => frames.find(f => f.method === 'bridge_latency'));
+    assert.equal(sample.params.agent, 'antigravity');
+    assert.equal(sample.params.operation, 'mcp');
+    assert.equal(sample.params.success, true);
     mailbox.publish({ ...mailbox.identity(), hookEventName: 'PreInvocation' });
     mailbox.publish({ ...mailbox.identity(), hookEventName: 'Stop', fullyIdle: true });
     await waitFor(() => frames.find(frame => frame.event?.TurnCompleted));

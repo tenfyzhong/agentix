@@ -75,7 +75,7 @@ export async function buildNativePlugins(repository, destination) {
         for (const file of ['mcp_config.json', 'hooks.json', 'README.md', 'antigravity']) await copy(file);
         await copy('.antigravity-plugin/plugin.json', 'plugin.json');
         if (name === 'agentix-bridge') {
-            for (const file of ['claude', 'protocol', 'new-session.mjs', 'transport.mjs', 'framing.mjs', 'usage.mjs']) await copy(file);
+            for (const file of ['claude', 'protocol', 'control.mjs', 'environment.mjs', 'new-session.mjs', 'transport.mjs', 'framing.mjs', 'usage.mjs']) await copy(file);
         } else {
             for (const file of await readdir(source)) if (file.endsWith('.mjs') || file.endsWith('.sql')) await copy(file);
             await copy('hooks/error-log.mjs');

@@ -45,6 +45,11 @@ test('native_packages_exclude_foreign_configuration_and_preserve_the_complete_ta
         await assert.rejects(access(join(plugin, 'hooks/hooks.json')));
         await access(join(plugin, 'antigravity/server.mjs'));
     }
+    const bridge = join(target, 'agentix-bridge');
+    const { timed } = await import(pathToFileURL(join(bridge, 'control.mjs')).href);
+    assert.equal(typeof timed, 'function');
+    const { createRuntime } = await import(pathToFileURL(join(bridge, 'antigravity/runtime.mjs')).href);
+    assert.equal(typeof createRuntime, 'function');
     const skill = join(target, 'taskix-manager/skills/taskix-manager');
     const entry = await readFile(join(skill, 'SKILL.md'), 'utf8');
     assert.ok(Buffer.byteLength(entry) < 24000);

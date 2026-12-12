@@ -343,23 +343,29 @@ impl ChannelAdapter for FeishuAdapter {
         self.topics.lock().await.insert(topic.clone());
     }
     async fn prepare_connection(&self) -> Result<(), ChannelError> {
-        let request = larksuite_oapi_sdk_rs::token::SelfBuiltTenantTokenReq {
-            app_id: self.client.config().app_id().to_owned(),
-            app_secret: self.client.config().app_secret().to_owned(),
-        };
-        let (http, response) = self
-            .client
-            .get_tenant_access_token_by_self_built_app(&request)
+        agentix_metrics::global()
+            .track(agentix_metrics::Operation::FeishuApi, async {
+                let request = larksuite_oapi_sdk_rs::token::SelfBuiltTenantTokenReq {
+                    app_id: self.client.config().app_id().to_owned(),
+                    app_secret: self.client.config().app_secret().to_owned(),
+                };
+                let (http, response) = self
+                    .client
+                    .get_tenant_access_token_by_self_built_app(&request)
+                    .await
+                    .map_err(|error| ChannelError::Transport(error.to_string()))?;
+                if http.status_code != 200
+                    || !response.success()
+                    || response.tenant_access_token.is_empty()
+                {
+                    return Err(ChannelError::Rejected(format!(
+                        "Feishu credential validation failed (code {})",
+                        response.code
+                    )));
+                }
+                Ok(())
+            })
             .await
-            .map_err(|error| ChannelError::Transport(error.to_string()))?;
-        if http.status_code != 200 || !response.success() || response.tenant_access_token.is_empty()
-        {
-            return Err(ChannelError::Rejected(format!(
-                "Feishu credential validation failed (code {})",
-                response.code
-            )));
-        }
-        Ok(())
     }
 
     async fn replace_owners(&self, owners: &[String]) {
@@ -821,6 +827,20 @@ where
 
 // The caller owns the conversation FIFO for the entire logical operation.
 async fn retry_tenant_token<T, F, Fut>(
+    adapter: &FeishuAdapter,
+    operation: F,
+) -> Result<T, LarkError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, LarkError>>,
+{
+    let guard = agentix_metrics::global().start(agentix_metrics::Operation::FeishuApi);
+    let result = request_with_retries(adapter, operation).await;
+    guard.result(&result);
+    result
+}
+
+async fn request_with_retries<T, F, Fut>(
     adapter: &FeishuAdapter,
     mut operation: F,
 ) -> Result<T, LarkError>

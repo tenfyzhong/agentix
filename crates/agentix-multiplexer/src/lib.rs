@@ -146,6 +146,24 @@ pub trait MultiplexerDriver: std::fmt::Debug + Send + Sync {
     }
 }
 
+fn inventory_metric(kind: MultiplexerKind) -> agentix_metrics::Operation {
+    use agentix_metrics::Operation;
+    match kind {
+        MultiplexerKind::Tmux => Operation::TmuxInventory,
+        MultiplexerKind::Rmux => Operation::RmuxInventory,
+        MultiplexerKind::Rex => Operation::RexInventory,
+    }
+}
+
+fn control_metric(kind: MultiplexerKind) -> agentix_metrics::Operation {
+    use agentix_metrics::Operation;
+    match kind {
+        MultiplexerKind::Tmux => Operation::TmuxControl,
+        MultiplexerKind::Rmux => Operation::RmuxControl,
+        MultiplexerKind::Rex => Operation::RexControl,
+    }
+}
+
 /// The configured driver is shared with background discovery clones.
 #[derive(Debug, Clone)]
 pub struct WorkspaceManager {
@@ -203,8 +221,8 @@ impl WorkspaceManager {
         sessions: &[SessionSummary],
     ) -> Result<Option<MultiplexerSnapshot>, MultiplexerError> {
         let driver = self.driver()?;
-        Ok(driver
-            .inventory(true)
+        Ok(agentix_metrics::global()
+            .track(inventory_metric(driver.kind()), driver.inventory(true))
             .await?
             .map(|panes| snapshot_from_inventory(&panes, &sessions_by_pane(sessions))))
     }
@@ -214,38 +232,61 @@ impl WorkspaceManager {
         let Ok(driver) = self.driver() else {
             return Ok(HashMap::new());
         };
-        driver.process_locations().await
+        agentix_metrics::global()
+            .track(inventory_metric(driver.kind()), driver.process_locations())
+            .await
     }
     pub async fn codex_terminal_input(
         &self,
         pid: u32,
         clear: Option<&str>,
     ) -> Result<Option<String>, MultiplexerError> {
-        self.driver()?.codex_terminal_input(pid, clear).await
+        let driver = self.driver()?;
+        agentix_metrics::global()
+            .track(
+                control_metric(driver.kind()),
+                driver.codex_terminal_input(pid, clear),
+            )
+            .await
     }
     pub async fn new_codex_session(
         &self,
         pid: u32,
     ) -> Result<CodexNewSessionOutcome, MultiplexerError> {
-        self.driver()?.new_codex_session(pid).await
+        let driver = self.driver()?;
+        agentix_metrics::global()
+            .track(control_metric(driver.kind()), driver.new_codex_session(pid))
+            .await
     }
     pub async fn exit_codex_session(&self, pid: u32) -> Result<(), MultiplexerError> {
-        self.driver()?.exit_codex_session(pid).await
+        let driver = self.driver()?;
+        agentix_metrics::global()
+            .track(
+                control_metric(driver.kind()),
+                driver.exit_codex_session(pid),
+            )
+            .await
     }
     pub async fn select_codex_checkout(
         &self,
         pid: u32,
         choice: CodexCheckoutChoice,
     ) -> Result<(), MultiplexerError> {
-        self.driver()?.select_codex_checkout(pid, choice).await
+        let driver = self.driver()?;
+        agentix_metrics::global()
+            .track(
+                control_metric(driver.kind()),
+                driver.select_codex_checkout(pid, choice),
+            )
+            .await
     }
     pub async fn pane_exists(&self, location: &TerminalLocation) -> Result<bool, MultiplexerError> {
         let driver = self.driver()?;
         if driver.kind() != location.multiplexer {
             return Ok(false);
         }
-        Ok(driver
-            .inventory(false)
+        Ok(agentix_metrics::global()
+            .track(inventory_metric(driver.kind()), driver.inventory(false))
             .await?
             .unwrap_or_default()
             .iter()
@@ -265,7 +306,12 @@ impl WorkspaceManager {
             }
             argv
         });
-        driver.execute(&prepared, argv.as_deref()).await
+        agentix_metrics::global()
+            .track(
+                control_metric(driver.kind()),
+                driver.execute(&prepared, argv.as_deref()),
+            )
+            .await
     }
     pub async fn prepare(
         &self,
