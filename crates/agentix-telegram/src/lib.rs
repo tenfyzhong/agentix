@@ -665,38 +665,40 @@ impl ChannelAdapter for TelegramAdapter {
         message: &MessageRef,
         view: &OutboundView,
     ) -> Result<(), ChannelError> {
-        agentix_metrics::global()
-            .track(agentix_metrics::Operation::TelegramUpdate, async {
-                let chat_id = parse_chat_id(conversation)?;
-                let message_id = message
-                    .message_id
-                    .parse::<i32>()
-                    .map(MessageId)
-                    .map_err(|error| ChannelError::InvalidPayload(error.to_string()))?;
-                let request = self
-                    .bot
-                    .edit_message_text(chat_id, message_id, render_text(view))
-                    .parse_mode(ParseMode::MarkdownV2)
-                    .disable_link_preview(true);
-                let keyboard = render_keyboard(&view.actions).unwrap_or_else(|| {
-                    InlineKeyboardMarkup::new(Vec::<Vec<InlineKeyboardButton>>::new())
-                });
-                match self
-                    .request(
-                        request.reply_markup(keyboard),
-                        "editMessageText",
-                        Some(chat_id),
-                    )
-                    .await
-                {
-                    Ok(_)
-                    | Err(teloxide::RequestError::Api(teloxide::ApiError::MessageNotModified)) => {
-                        Ok(())
-                    }
-                    Err(error) => Err(delivery_error(&error)),
+        let guard = agentix_metrics::global().start(agentix_metrics::Operation::TelegramUpdate);
+        let result = async {
+            let chat_id = parse_chat_id(conversation)?;
+            let message_id = message
+                .message_id
+                .parse::<i32>()
+                .map(MessageId)
+                .map_err(|error| ChannelError::InvalidPayload(error.to_string()))?;
+            let request = self
+                .bot
+                .edit_message_text(chat_id, message_id, render_text(view))
+                .parse_mode(ParseMode::MarkdownV2)
+                .disable_link_preview(true);
+            let keyboard = render_keyboard(&view.actions).unwrap_or_else(|| {
+                InlineKeyboardMarkup::new(Vec::<Vec<InlineKeyboardButton>>::new())
+            });
+            match self
+                .request(
+                    request.reply_markup(keyboard),
+                    "editMessageText",
+                    Some(chat_id),
+                )
+                .await
+            {
+                Ok(_)
+                | Err(teloxide::RequestError::Api(teloxide::ApiError::MessageNotModified)) => {
+                    Ok(())
                 }
-            })
-            .await
+                Err(error) => Err(delivery_error(&error)),
+            }
+        }
+        .await;
+        guard.result(&result);
+        result
     }
 
     async fn delete_message(&self, message: &MessageRef) -> Result<(), ChannelError> {

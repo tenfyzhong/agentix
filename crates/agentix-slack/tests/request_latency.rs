@@ -3,9 +3,9 @@ mod support;
 
 #[tokio::test]
 async fn records_slack_api_requests_without_payload_labels() {
+    use agentix_domain::ChannelAdapter;
     let metrics = agentix_metrics::Metrics::new(agentix_metrics::Service::Agentix, "test");
     agentix_metrics::install(metrics.clone()).unwrap();
-    use agentix_domain::ChannelAdapter;
     let server = support::Server::new(|_| {
         (
             200,

@@ -1,3 +1,4 @@
+use serde_json::json;
 use std::time::Duration;
 #[tokio::test]
 async fn metrics_only_service_does_not_initialize_memory_or_need_providers() {
@@ -46,9 +47,37 @@ async fn metrics_only_service_does_not_initialize_memory_or_need_providers() {
     .unwrap();
     assert!(text.contains("taskix_build_info"));
     assert!(!text.contains("component=\"codex_cli\""));
+    report_client_samples(&config).await;
+    let text = client
+        .get(format!("http://{address}/metrics"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    for (component, operation, sum) in [
+        ("codex_cli", "hook_prompt", "0.35"),
+        ("codex_app", "mcp", "0.012"),
+        ("antigravity_app", "skill_read", "0.4"),
+    ] {
+        assert!(text.contains(&format!("taskix_operation_duration_seconds_sum{{component=\"{component}\",operation=\"{operation}\"}} {sum}")), "{text}");
+        assert!(text.contains(&format!("taskix_operation_duration_seconds_count{{component=\"{component}\",operation=\"{operation}\"}} 1")), "{text}");
+    }
+    assert!(!text.contains("private-client"));
+    if let Ok(path) = std::env::var("METRICS_FIXTURE_FILE") {
+        std::fs::write(path, &text).unwrap();
+    }
+    assert!(!text.contains("taskix_memory_work_items"));
+    assert!(!dir.path().join("memory.sqlite3").exists());
+    assert!(!dir.path().join("absent-jev.db").exists());
+    child.kill().await.unwrap();
+    child.wait().await.unwrap();
+}
+
+async fn report_client_samples(config: &std::path::Path) {
     let ipc =
-        agentix_memory::IpcClient::new(&config, agentix_memory::ServiceConfig::default()).unwrap();
-    use serde_json::json;
+        agentix_memory::IpcClient::new(config, agentix_memory::ServiceConfig::default()).unwrap();
     for sample in [
         json!({"client":"codex_cli", "activity":"hook_prompt", "duration_ms":350.0, "outcome":"success"}),
         json!({"client":"codex_app", "activity":"mcp", "duration_ms":12.0, "outcome":"error"}),
@@ -84,29 +113,4 @@ async fn metrics_only_service_does_not_initialize_memory_or_need_providers() {
         .await
         .is_err()
     );
-    let text = client
-        .get(format!("http://{address}/metrics"))
-        .send()
-        .await
-        .unwrap()
-        .text()
-        .await
-        .unwrap();
-    for (component, operation, sum) in [
-        ("codex_cli", "hook_prompt", "0.35"),
-        ("codex_app", "mcp", "0.012"),
-        ("antigravity_app", "skill_read", "0.4"),
-    ] {
-        assert!(text.contains(&format!("taskix_operation_duration_seconds_sum{{component=\"{component}\",operation=\"{operation}\"}} {sum}")), "{text}");
-        assert!(text.contains(&format!("taskix_operation_duration_seconds_count{{component=\"{component}\",operation=\"{operation}\"}} 1")), "{text}");
-    }
-    assert!(!text.contains("private-client"));
-    if let Ok(path) = std::env::var("METRICS_FIXTURE_FILE") {
-        std::fs::write(path, &text).unwrap();
-    }
-    assert!(!text.contains("taskix_memory_work_items"));
-    assert!(!dir.path().join("memory.sqlite3").exists());
-    assert!(!dir.path().join("absent-jev.db").exists());
-    child.kill().await.unwrap();
-    child.wait().await.unwrap();
 }

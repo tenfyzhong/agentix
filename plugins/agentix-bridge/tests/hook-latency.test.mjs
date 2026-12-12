@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 for (const agent of ['claude', 'antigravity']) {
     test(agent + '_hook_reports_only_elapsed_time_and_outcome', async t => {
@@ -17,7 +18,7 @@ for (const agent of ['claude', 'antigravity']) {
         t.after(() => rmSync(root, { recursive: true, force: true }));
         server.listen(0, '127.0.0.1');
         await once(server, 'listening');
-        const child = spawn(process.execPath, [new URL('../' + agent + '/hook.mjs', import.meta.url).pathname], {
+        const child = spawn(process.execPath, [fileURLToPath(new URL('../' + agent + '/hook.mjs', import.meta.url))], {
             env: { ...process.env, HOME: root, AGENTIX_CONTROL_ENDPOINT: 'tcp://127.0.0.1:' + server.address().port },
         });
         child.stdin.end('private_invalid_json');

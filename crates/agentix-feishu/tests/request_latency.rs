@@ -3,9 +3,9 @@ mod support;
 
 #[tokio::test]
 async fn records_feishu_api_requests_without_payload_labels() {
+    use agentix_domain::{ChannelAdapter, ChannelKind, ConversationRef, OutboundView};
     let metrics = agentix_metrics::Metrics::new(agentix_metrics::Service::Agentix, "test");
     agentix_metrics::install(metrics.clone()).unwrap();
-    use agentix_domain::{ChannelAdapter, ChannelKind, ConversationRef, OutboundView};
     let server = support::MockFeishuApi::start().await;
     let client = larksuite_oapi_sdk_rs::LarkClient::builder("mock-app", "mock-secret")
         .base_url(server.base_url())
