@@ -1841,7 +1841,7 @@ async fn task_board_commands_reasons_and_notifications_follow_bound_session() {
     assert_eq!(notifications[0].0.conversation_id, "chat-a");
     assert_eq!(
         notifications[0].1.body,
-        "**Task:** Implement task board\n**Status:** In progress → Blocked\n**Reason:** Need upstream API"
+        "**Task:** Implement task board\n**Status:** In progress → Blocked\n**Reason:** Need upstream API\n**Session:** Parser cleanup"
     );
     let count = channel.sent().len();
     refresh_and_deliver_tasks(&engine).await.unwrap();
@@ -2108,7 +2108,10 @@ async fn task_wait_fail_and_job_completion_notify_only_the_bound_session() {
             .collect();
         assert_eq!(messages.len(), 1, "{button}");
         assert_eq!(messages[0].0.conversation_id, "chat-a");
-        assert_eq!(messages[0].1.body, body);
+        assert_eq!(
+            messages[0].1.body,
+            format!("{body}\n**Session:** Parser cleanup")
+        );
         refresh_and_deliver_tasks(&engine).await.unwrap();
         assert_eq!(
             channel
@@ -2129,6 +2132,8 @@ async fn qualified_task_update_reaches_an_exited_topic_without_a_live_binding() 
         topic_channel: Some(ChannelKind::Slack),
         ..Default::default()
     });
+    let codex_agent = FakeAgent::new();
+    codex_agent.sessions.lock().unwrap()[0].name = Some("Fix *parser*".into());
     let agent = Arc::new(
         agentix_core::AgentRegistry::new(vec![
             (
@@ -2137,7 +2142,7 @@ async fn qualified_task_update_reaches_an_exited_topic_without_a_live_binding() 
             ),
             (
                 agentix_core::AgentKind::Codex,
-                Arc::new(FakeAgent::new()) as Arc<dyn AgentAdapter>,
+                Arc::new(codex_agent) as Arc<dyn AgentAdapter>,
             ),
         ])
         .unwrap(),
@@ -2170,6 +2175,12 @@ async fn qualified_task_update_reaches_an_exited_topic_without_a_live_binding() 
         .collect();
     assert_eq!(deliveries.len(), 1);
     assert_eq!(deliveries[0].0, chat.with_topic_root("codex-root"));
+    assert!(
+        deliveries[0]
+            .1
+            .body
+            .ends_with(r"**Session:** Fix \*parser\*")
+    );
     assert_eq!(
         state
             .session_topics_for_session(&codex)
@@ -2230,6 +2241,7 @@ async fn unqualified_task_update_uses_the_only_saved_topic_when_its_backend_list
         .collect();
     assert_eq!(deliveries.len(), 1);
     assert_eq!(deliveries[0].0, chat.with_topic_root("known-root"));
+    assert!(deliveries[0].1.body.ends_with(r"**Session:** thr\_a"));
 }
 
 #[tokio::test]

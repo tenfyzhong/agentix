@@ -44,11 +44,16 @@ fn error(error: impl std::fmt::Display) -> EngineError {
     EngineError::InvalidInput(error.to_string())
 }
 
-pub(super) fn notification_actor_owner(event: &TaskEvent) -> Option<&str> {
+fn notification_actor_owner(event: &TaskEvent) -> Option<&str> {
     event
         .actor_ref
         .strip_prefix("im:")
         .or_else(|| event.actor_ref.strip_prefix("user:im:"))
+}
+
+pub(super) struct TaskNotificationRecipients {
+    session_title: Option<String>,
+    destinations: Vec<(ConversationRef, Option<String>)>,
 }
 
 type ConversationCache = Arc<Mutex<HashMap<(String, String), Vec<serde_json::Value>>>>;
@@ -77,7 +82,7 @@ pub(super) trait TaskBoardUi: Send + Sync {
     async fn task_notification_recipients(
         &self,
         event: &TaskEvent,
-    ) -> Result<Vec<(ConversationRef, Option<String>)>, EngineError>;
+    ) -> Result<TaskNotificationRecipients, EngineError>;
     async fn send_view(
         &self,
         conversation: &ConversationRef,
@@ -529,8 +534,12 @@ impl TaskBoardView<'_> {
 
     async fn stage_task_event(&self, event: &TaskEvent) -> Result<(), EngineError> {
         let mut entries = Vec::new();
-        if let Some(body) = notifications::body(&event.event_type, &event.payload) {
-            for (conversation, owner) in self.ui.task_notification_recipients(event).await? {
+        if let Some(mut body) = notifications::body(&event.event_type, &event.payload) {
+            let recipients = self.ui.task_notification_recipients(event).await?;
+            if let Some(title) = recipients.session_title {
+                body.push_str(&format!("\n**Session:** {}", browse::escape(&title)));
+            }
+            for (conversation, owner) in recipients.destinations {
                 let mut view = OutboundView::text("Task update", &body);
                 if let Some(owner) = owner.as_deref() {
                     self.add_issue_notification(&conversation, owner, &mut view, event)

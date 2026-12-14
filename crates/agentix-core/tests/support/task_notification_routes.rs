@@ -50,7 +50,7 @@ async fn task_and_job_updates_prefer_a_matching_topic_over_the_live_parent_chat(
             } else {
                 parent
             };
-            assert_task_update(&channel, &[destination], expected_body);
+            assert_task_update(&channel, &[destination], expected_body, "Parser cleanup");
         }
     }
 }
@@ -82,7 +82,12 @@ async fn task_update_prefers_the_events_persisted_topic_over_job_sessions_and_dm
     reject_job(&service, &job, EVENT_SESSION, "Review from event session").await;
     refresh_and_deliver_tasks(&engine).await.unwrap();
 
-    assert_task_update(&channel, &[event], "Review from event session");
+    assert_task_update(
+        &channel,
+        &[event],
+        "Review from event session",
+        "Event session",
+    );
     assert_eq!(state.current_session(&original).await.unwrap(), None);
     assert_eq!(state.current_session(&followup).await.unwrap(), None);
 }
@@ -114,7 +119,16 @@ async fn task_update_falls_back_to_followup_then_original_job_topic() {
         .await;
         refresh_and_deliver_tasks(&engine).await.unwrap();
 
-        assert_task_update(&channel, &[expected], "Review without an event route");
+        assert_task_update(
+            &channel,
+            &[expected],
+            "Review without an event route",
+            if followup_available {
+                "Followup"
+            } else {
+                "Original"
+            },
+        );
         assert_eq!(
             state
                 .session_topic(&parent, &SessionId::new("thr_missing_route"))
@@ -169,7 +183,7 @@ async fn task_update_with_no_event_session_uses_original_job_topic() {
     assert_eq!(completed.session_ref, None);
     refresh_and_deliver_tasks(&engine).await.unwrap();
 
-    assert_task_update(&channel, &[topic], "Manual acceptance");
+    assert_task_update(&channel, &[topic], "Manual acceptance", "Original");
 }
 
 #[tokio::test]
@@ -224,6 +238,7 @@ async fn task_update_without_a_session_route_uses_only_authorized_dms_once_each(
         &channel,
         &[direct, legacy_direct],
         "Review without a session route",
+        "Event session",
     );
     assert_eq!(
         state
@@ -298,12 +313,20 @@ fn feishu_channel() -> Arc<FakeChannel> {
 }
 
 fn task_engine(state: &SqliteState, channel: &Arc<FakeChannel>, service: &Arc<Service>) -> Engine {
-    Engine::new(
-        Arc::new(FakeAgent::new()),
-        state.clone(),
-        vec![channel.clone()],
-    )
-    .with_task_board(service.clone())
+    let agent = FakeAgent::new();
+    for (id, title) in [
+        (ORIGINAL_SESSION, "Original"),
+        (FOLLOWUP_SESSION, "Followup"),
+        (EVENT_SESSION, "Event session"),
+    ] {
+        let mut sessions = agent.sessions.lock().unwrap();
+        let mut summary = sessions[0].clone();
+        summary.id = SessionId::new(id);
+        summary.name = Some(title.into());
+        sessions.push(summary);
+    }
+    Engine::new(Arc::new(agent), state.clone(), vec![channel.clone()])
+        .with_task_board(service.clone())
 }
 
 async fn map_topic(
@@ -334,13 +357,25 @@ async fn observe_chat(engine: &Engine, chat: &ConversationRef, owner: &str, dire
         .unwrap();
 }
 
-fn assert_task_update(channel: &FakeChannel, expected: &[ConversationRef], text: &str) {
+fn assert_task_update(
+    channel: &FakeChannel,
+    expected: &[ConversationRef],
+    text: &str,
+    title: &str,
+) {
     let messages: Vec<_> = channel
         .sent()
         .into_iter()
         .filter(|(_, view)| view.title == "Task update")
         .collect();
     assert_eq!(messages.len(), expected.len(), "{text}: {messages:?}");
+    for (_, view) in &messages {
+        assert!(
+            view.body.ends_with(&format!("**Session:** {title}")),
+            "{}",
+            view.body
+        );
+    }
     for conversation in expected {
         assert!(
             messages

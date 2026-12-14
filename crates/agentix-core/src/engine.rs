@@ -1126,18 +1126,8 @@ impl TaskBoardUi for Engine {
     async fn task_notification_recipients(
         &self,
         event: &agentix_task::TaskEvent,
-    ) -> Result<Vec<(ConversationRef, Option<String>)>, EngineError> {
-        let sessions = self.task_session_destinations(event).await?;
-        if !sessions.is_empty() {
-            return Ok(sessions);
-        }
-        let chats = self
-            .task_notification_direct_chats(task_board::notification_actor_owner(event))
-            .await?;
-        Ok(chats
-            .into_iter()
-            .map(|(chat, owner)| (chat, Some(owner)))
-            .collect())
+    ) -> Result<task_board::TaskNotificationRecipients, EngineError> {
+        self.task_session_destinations(event).await
     }
     async fn send_view(
         &self,

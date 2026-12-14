@@ -1041,7 +1041,7 @@ async fn issue_submission_notifies_bound_session_with_acceptance_controls() {
         .expect("Issue submission notification");
     assert_eq!(
         view.body,
-        "**Issue:** Review this\n**Status:** Todo → Pending review"
+        "**Issue:** Review this\n**Status:** Todo → Pending review\n**Session:** Parser cleanup"
     );
     assert!(view.actions.iter().any(|a| a.label == "Accept"));
     assert!(view.actions.iter().any(|a| a.label == "Reject"));
@@ -1080,7 +1080,7 @@ async fn deleted_issue_does_not_block_historical_job_notifications() {
             .into_iter()
             .filter(|(_, v)| {
                 v.title == "Task update"
-                    && v.body == "**Job:** Task board\n**Status:** Active → Pending review"
+                    && v.body == "**Job:** Task board\n**Status:** Active → Pending review\n**Session:** Parser cleanup"
             })
             .count()
     };
@@ -1123,11 +1123,11 @@ async fn job_rejection_notice_preserves_the_transition_and_review_reason() {
     };
     assert_eq!(
         submitted.1.body,
-        "**Job:** Task board\n**Status:** Active → Pending review"
+        "**Job:** Task board\n**Status:** Active → Pending review\n**Session:** Parser cleanup"
     );
     assert_eq!(
         rejected.1.body,
-        "**Job:** Task board\n**Status:** Pending review → Active\n**Review:** Rejected\n**Reason:** Acceptance criteria failed"
+        "**Job:** Task board\n**Status:** Pending review → Active\n**Review:** Rejected\n**Reason:** Acceptance criteria failed\n**Session:** Parser cleanup"
     );
     assert_eq!(rejected.0.conversation_id, "chat-a");
 }
@@ -1185,10 +1185,10 @@ async fn milestone_status_notices_preserve_each_transition_and_ignore_metadata_e
             .map(|(_, view)| view.body.as_str())
             .collect::<Vec<_>>(),
         [
-            "**Milestone:** First release\n**Status:** Planned → Active",
-            "**Milestone:** Release\n**Status:** Active → Completed",
-            "**Milestone:** Release\n**Status:** Completed → Planned",
-            "**Milestone:** Release\n**Status:** Planned → Cancelled",
+            "**Milestone:** First release\n**Status:** Planned → Active\n**Session:** Parser cleanup",
+            "**Milestone:** Release\n**Status:** Active → Completed\n**Session:** Parser cleanup",
+            "**Milestone:** Release\n**Status:** Completed → Planned\n**Session:** Parser cleanup",
+            "**Milestone:** Release\n**Status:** Planned → Cancelled\n**Session:** Parser cleanup",
         ]
     );
 }
