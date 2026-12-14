@@ -537,7 +537,7 @@ impl TaskBoardView<'_> {
         if let Some(mut body) = notifications::body(&event.event_type, &event.payload) {
             let recipients = self.ui.task_notification_recipients(event).await?;
             if let Some(title) = recipients.session_title {
-                body.push_str(&format!("\n**Session:** {}", browse::escape(&title)));
+                body = format!("**Session:** {}\n{body}", browse::escape(&title));
             }
             for (conversation, owner) in recipients.destinations {
                 let mut view = OutboundView::text("Task update", &body);

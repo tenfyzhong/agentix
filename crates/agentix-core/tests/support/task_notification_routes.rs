@@ -371,7 +371,7 @@ fn assert_task_update(
     assert_eq!(messages.len(), expected.len(), "{text}: {messages:?}");
     for (_, view) in &messages {
         assert!(
-            view.body.ends_with(&format!("**Session:** {title}")),
+            view.body.starts_with(&format!("**Session:** {title}\n")),
             "{}",
             view.body
         );

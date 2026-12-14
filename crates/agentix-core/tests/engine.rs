@@ -1841,7 +1841,7 @@ async fn task_board_commands_reasons_and_notifications_follow_bound_session() {
     assert_eq!(notifications[0].0.conversation_id, "chat-a");
     assert_eq!(
         notifications[0].1.body,
-        "**Task:** Implement task board\n**Status:** In progress → Blocked\n**Reason:** Need upstream API\n**Session:** Parser cleanup"
+        "**Session:** Parser cleanup\n**Task:** Implement task board\n**Status:** In progress → Blocked\n**Reason:** Need upstream API"
     );
     let count = channel.sent().len();
     refresh_and_deliver_tasks(&engine).await.unwrap();
@@ -2110,7 +2110,7 @@ async fn task_wait_fail_and_job_completion_notify_only_the_bound_session() {
         assert_eq!(messages[0].0.conversation_id, "chat-a");
         assert_eq!(
             messages[0].1.body,
-            format!("{body}\n**Session:** Parser cleanup")
+            format!("**Session:** Parser cleanup\n{body}")
         );
         refresh_and_deliver_tasks(&engine).await.unwrap();
         assert_eq!(
@@ -2179,7 +2179,7 @@ async fn qualified_task_update_reaches_an_exited_topic_without_a_live_binding() 
         deliveries[0]
             .1
             .body
-            .ends_with(r"**Session:** Fix \*parser\*")
+            .starts_with(r"**Session:** Fix \*parser\*")
     );
     assert_eq!(
         state
@@ -2241,7 +2241,7 @@ async fn unqualified_task_update_uses_the_only_saved_topic_when_its_backend_list
         .collect();
     assert_eq!(deliveries.len(), 1);
     assert_eq!(deliveries[0].0, chat.with_topic_root("known-root"));
-    assert!(deliveries[0].1.body.ends_with(r"**Session:** thr\_a"));
+    assert!(deliveries[0].1.body.starts_with(r"**Session:** thr\_a"));
 }
 
 #[tokio::test]

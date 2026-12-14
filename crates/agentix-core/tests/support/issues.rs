@@ -577,7 +577,7 @@ async fn job_completion_notice_keeps_issue_active_and_only_reaches_its_bound_con
             view.title == "Task update"
                 && view
                     .body
-                    .starts_with("**Job:** Task board\n**Status:** Pending review → Completed")
+                    .starts_with("**Session:** Parser cleanup\n**Job:** Task board\n**Status:** Pending review → Completed")
         })
         .collect::<Vec<_>>();
     assert_eq!(notices.len(), 1);
@@ -1041,7 +1041,7 @@ async fn issue_submission_notifies_bound_session_with_acceptance_controls() {
         .expect("Issue submission notification");
     assert_eq!(
         view.body,
-        "**Issue:** Review this\n**Status:** Todo → Pending review\n**Session:** Parser cleanup"
+        "**Session:** Parser cleanup\n**Issue:** Review this\n**Status:** Todo → Pending review"
     );
     assert!(view.actions.iter().any(|a| a.label == "Accept"));
     assert!(view.actions.iter().any(|a| a.label == "Reject"));
@@ -1080,7 +1080,7 @@ async fn deleted_issue_does_not_block_historical_job_notifications() {
             .into_iter()
             .filter(|(_, v)| {
                 v.title == "Task update"
-                    && v.body == "**Job:** Task board\n**Status:** Active → Pending review\n**Session:** Parser cleanup"
+                    && v.body == "**Session:** Parser cleanup\n**Job:** Task board\n**Status:** Active → Pending review"
             })
             .count()
     };
@@ -1123,11 +1123,11 @@ async fn job_rejection_notice_preserves_the_transition_and_review_reason() {
     };
     assert_eq!(
         submitted.1.body,
-        "**Job:** Task board\n**Status:** Active → Pending review\n**Session:** Parser cleanup"
+        "**Session:** Parser cleanup\n**Job:** Task board\n**Status:** Active → Pending review"
     );
     assert_eq!(
         rejected.1.body,
-        "**Job:** Task board\n**Status:** Pending review → Active\n**Review:** Rejected\n**Reason:** Acceptance criteria failed\n**Session:** Parser cleanup"
+        "**Session:** Parser cleanup\n**Job:** Task board\n**Status:** Pending review → Active\n**Review:** Rejected\n**Reason:** Acceptance criteria failed"
     );
     assert_eq!(rejected.0.conversation_id, "chat-a");
 }
@@ -1185,10 +1185,10 @@ async fn milestone_status_notices_preserve_each_transition_and_ignore_metadata_e
             .map(|(_, view)| view.body.as_str())
             .collect::<Vec<_>>(),
         [
-            "**Milestone:** First release\n**Status:** Planned → Active\n**Session:** Parser cleanup",
-            "**Milestone:** Release\n**Status:** Active → Completed\n**Session:** Parser cleanup",
-            "**Milestone:** Release\n**Status:** Completed → Planned\n**Session:** Parser cleanup",
-            "**Milestone:** Release\n**Status:** Planned → Cancelled\n**Session:** Parser cleanup",
+            "**Session:** Parser cleanup\n**Milestone:** First release\n**Status:** Planned → Active",
+            "**Session:** Parser cleanup\n**Milestone:** Release\n**Status:** Active → Completed",
+            "**Session:** Parser cleanup\n**Milestone:** Release\n**Status:** Completed → Planned",
+            "**Session:** Parser cleanup\n**Milestone:** Release\n**Status:** Planned → Cancelled",
         ]
     );
 }
