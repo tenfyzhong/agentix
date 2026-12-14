@@ -393,6 +393,22 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
         expect_revision: (await run("job.show", { id: job.id })).revision,
     });
     assert.equal((await run("conversation.show", { turn: "turn-4" })).job_id, job.id);
+
+    await writeFile(messages, JSON.stringify({
+        turn_id: "turn-5", source: "host", messages: [{ id: "user-5", role: "user", text: target.prompt }],
+    }));
+    await run("hook.record", { file: messages });
+    const next = await invoke("conversation.classify", target, { turn_id: "turn-5" });
+    assert.equal(next.structuredContent.status, "selected");
+    const begun = await run("job.begin", {
+        job: { project: project.id, ...target, ...next.structuredContent.params },
+        task: { title: "Plan the next delivery" },
+    });
+    assert.equal((await run("conversation.show", { turn: "turn-5" })).job_id, begun.job.id);
+    assert.equal(begun.task.job_id, begun.job.id);
+    assert.equal(begun.task.phase, "PLANNING");
+    assert.equal(begun.task.current_plan, null);
+    assert.equal((await run("task.show", { id: begun.task.id })).lease.session_ref, session);
 });
 
 test("installed Codex plugin records an attached /btw thread in its own linked Job", {

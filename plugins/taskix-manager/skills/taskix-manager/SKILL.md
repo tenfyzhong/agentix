@@ -18,9 +18,12 @@ separate field. Supply a dot-separated `method` and a `params` object, for examp
 The host supplies the executor, session and current lease. Pass numbers, arrays,
 booleans and text as JSON values. If the tool or service is unavailable, report the failure to the user.
 
-On native hosts, prefer one `batch` tool call for consecutive operations that
-need no intervening decision. After discussion selection, group `job.create`,
-`task.add` and verification reads using [batch ID references](references/commands.md#batch).
+On native hosts, after discussion selection use [job.begin](references/commands.md#jobbegin)
+to create a new Job with one independent Task and claim it for planning.
+Pass the guarded `job.create` fields in `params.job` and the Task title and name
+in `params.task`. Continue from `result.task` without repeating the claim.
+For other consecutive service operations that need no intervening decision,
+you must use one [batch](references/commands.md#batch) per group of up to 32.
 Keep tracking checks, classifiers and any required review separate.
 
 After claiming a Task, check `current_plan` in the claim result or in

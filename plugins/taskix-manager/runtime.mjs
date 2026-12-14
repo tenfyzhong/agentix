@@ -9,7 +9,7 @@ import { stageTranscript, discussionNotice, selectDiscussion } from "./discussio
 import { visibleMessage, transcriptConversation, recordMessages, codexSideConversation } from "./conversation.mjs";
 import { routePrompt, withJevMetrics } from "./jev.mjs";
 import { routingReceipt } from "./routing-state.mjs";
-import { runTaskix, runRpc, rpcToolSchema, HOOK_IPC_TIMEOUT_MS, isTaskixUnavailable, parseTaskixArgs, validateManagedOptions, selectedTaskixConfig } from "./taskix-cli.mjs";
+import { runTaskix, runRpc, rpcToolSchema, batchHint, nativeWorkflowHint, HOOK_IPC_TIMEOUT_MS, isTaskixUnavailable, parseTaskixArgs, validateManagedOptions, selectedTaskixConfig } from "./taskix-cli.mjs";
 import { agentFallback } from "./routing-context.mjs";
 export { buildArgs, runTaskix } from "./taskix-cli.mjs";
 
@@ -61,7 +61,7 @@ function validateBatch(params) {
     // Reject malformed envelopes before committing any earlier writes.
     return calls.map((call, index) => {
         if (!call || Object.keys(call).some(key => key !== "method" && key !== "params")
-            || call.method === "batch" || classifiers.has(call.method))
+            || call.method === "batch" || call.method === "job.begin" || classifiers.has(call.method))
             throw new Error(`Invalid batch call at index ${index}. Use a single service method and params.`);
         validateNativeCall(call);
         let lastRef = -1;
@@ -84,6 +84,13 @@ function siblingAdditions(calls, start, resolve) {
     return items;
 }
 
+function batchFailure(result, method, error) {
+    return {
+        ok: false, result,
+        error: { index: result.length, method, message: error?.message ?? String(error), code: error?.code },
+    };
+}
+
 async function runBatch(params, signal, execute, addMany) {
     const calls = validateBatch(params);
     const result = [];
@@ -92,11 +99,7 @@ async function runBatch(params, signal, execute, addMany) {
         if (typeof id !== "string" || !id) throw new Error(`Batch result ${ref} has no ID`);
         return id;
     });
-    const failure = error => ({
-        ok: false, result,
-        error: { index: result.length, method: calls[result.length].method,
-            message: error?.message ?? String(error), code: error?.code },
-    });
+    const failure = error => batchFailure(result, calls[result.length].method, error);
     let canGroup = true;
     while (result.length < calls.length) {
         const start = result.length;
@@ -146,6 +149,50 @@ async function runBatch(params, signal, execute, addMany) {
     return { ok: true, result };
 }
 
+async function beginJob(params, signal, execute) {
+    const { job, task } = params;
+    validateNativeCall({ method: "job.create", params: job });
+    validateNativeCall({ method: "task.add", params: task });
+    const nonempty = value => typeof value === "string" && value.trim().length > 0;
+    if (Object.keys(params).length !== 2 || !nonempty(job.title) || !nonempty(job.prompt)
+        || !Array.isArray(job.conversation_turns) || !job.conversation_turns.length
+        || !job.conversation_turns.every(nonempty) || !Number.isSafeInteger(job.conversation_revision)
+        || Object.hasOwn(job, "idempotency_key"))
+        throw new Error("job.begin requires job with title, prompt, conversation_turns and conversation_revision, and a task. The host supplies write keys.");
+    if (Object.keys(task).some(key => key !== "title" && key !== "name")
+        || !nonempty(task.title) || (task.name !== undefined && !nonempty(task.name)))
+        throw new Error("job.begin requires one independent task with a title and optional name");
+
+    const batch = await runBatch({ calls: [
+        { method: "job.create", params: job },
+        { method: "task.add", params: { ...task, job: { $id: 0 } } },
+        { method: "task.show", params: { id: { $id: 1 } } },
+        { method: "task.list", params: { job: { $id: 0 }, ready: true } },
+    ] }, signal, execute);
+    if (!batch.ok) return batch;
+    const [created, added, shown, ready] = batch.result.map(reply => reply.result);
+    const matches = entry => entry?.id === added.id && entry.job_id === created.id
+        && entry.revision === added.revision && entry.status === "TODO"
+        && Array.isArray(entry.dependencies) && entry.dependencies.length === 0;
+    try {
+        signal?.throwIfAborted();
+        if (!Number.isSafeInteger(added.revision) || !matches(added) || !matches(shown)
+            || !Array.isArray(ready) || !ready.some(matches))
+            throw new Error("Task changed or is not ready. Inspect the existing Job and Task before claiming.");
+        const claim = await execute(batch.result.length, {
+            method: "task.claim", params: { id: shown.id, expect_revision: shown.revision },
+        });
+        if (claim.ok === false) return batchFailure(batch.result, "task.claim", claim.error);
+        const pending = [...batch.result, claim].map(reply => reply.projection_pending).filter(Boolean);
+        return {
+            ok: true, result: { job: created, task: claim.result },
+            ...(pending.length ? { projection_pending: pending } : {}),
+        };
+    } catch (error) {
+        return batchFailure(batch.result, "task.claim", error);
+    }
+}
+
 function skillContext(context, env = taskEnvironment()) {
     return {
         ...context,
@@ -182,12 +229,17 @@ function cancellationContext(context) {
 
 function deferPrompt(context, routed, routing) {
     if (routing.telemetry) routing.telemetry.outcome = { action: "agent", reason: routed.decision.reason };
-    return agentFallback(skillContext(context, routing.env), routed, routing.structuredTool);
+    return agentFallback(skillContext(context, routing.env), routed, routing.structuredTool,
+        routing.structuredTool ? nativeWorkflowHint + " " : "");
 }
 
 async function promptContext(prompt, context, options, runner, routing, history = []) {
     const routed = await routePrompt({ prompt, context, options, runner, history, ...routing });
-    if (!routed) return `${workflowContext(context, routing.structuredTool)}\n${JSON.stringify(skillContext(context, routing.env))}`;
+    if (!routed) {
+        const guidance = workflowContext(context, routing.structuredTool);
+        return [routing.structuredTool && nativeWorkflowHint, guidance, JSON.stringify(skillContext(context, routing.env))]
+            .filter(Boolean).join("\n");
+    }
     if (routed.decision.action === "agent") return deferPrompt(context, routed, routing);
     const { action, job_id: jobId, issue_id: issueId } = routed.decision;
     const native = routing.structuredTool;
@@ -204,7 +256,8 @@ async function promptContext(prompt, context, options, runner, routing, history 
     }[action];
     const policy = routed.decision.review_policy ? ` Review policy: ${routed.decision.review_policy}. Pass ${native ? "review_policy" : "--review-policy"} ${routed.decision.review_policy} on creation; for existing Jobs preserve required or upgrade none to required with job update and its current ${native ? "expect_revision" : "--expect-revision"} before implementation.` : "";
     const issue = issueId ? ` Preserve or associate this single Issue: ${native ? JSON.stringify({issue:issueId, issue_revision:routed.decision.issue_revision, issue_content_hash:routed.decision.issue_content_hash}) : `--issue ${issueId} --issue-revision ${routed.decision.issue_revision} --issue-content-hash ${routed.decision.issue_content_hash}`}. Use the current Job ${native ? "expect_revision" : "--expect-revision"} for an existing Job. Its complete document was reread; if evidence changes, reread before writing. The first successful task start activates a TODO Issue; Job completion does not complete it.` : "";
-    return `Taskix route: ${action}. ${instruction}${policy}${issue} Context excerpts are bounded; use job/task show for full details when needed. Use the taskix-manager skill when executing tracked work. If new evidence contradicts this route, inspect taskix context before any write.\n${JSON.stringify(skillContext(routed.context, routing.env))}`;
+    const hint = native && action !== "discussion" ? ` ${action === "new_job" ? nativeWorkflowHint : batchHint}` : "";
+    return `Taskix route: ${action}. ${instruction}${policy}${issue}${hint} Context excerpts are bounded; use job/task show for full details when needed. Use the taskix-manager skill when executing tracked work. If new evidence contradicts this route, inspect taskix context before any write.\n${JSON.stringify(skillContext(routed.context, routing.env))}`;
 }
 
 async function preparePrompt(prompt, options, runner, routing, history = [], event) {
@@ -331,7 +384,7 @@ export async function runHook(event, runner = runTaskix, routing = {}) {
         discussion = await stageTranscript(event, runner, options, routing.cacheDir, routing);
     }
     if (operation === "session-start") {
-        const toolHint = routing.structuredTool ? " Use the Taskix MCP tool for Taskix operations. Prefer batch for consecutive calls that need no intervening decision." : "";
+        const toolHint = routing.structuredTool ? ` Use the Taskix MCP tool for Taskix operations. ${nativeWorkflowHint}` : "";
         if (enabled) return { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: `Task session: ${event.session_id}. Taskix routes each prompt before execution. Use taskix-manager for tracked work.${toolHint} ${lifecycleNotice(routing)}` } };
         const context = await runner(["context"], options);
         return {
@@ -710,17 +763,18 @@ export function registerExtension(
         async execute(toolCallId, params, signal, _onUpdate, ctx) {
             if (params.method !== undefined) validateNativeCall(params);
             const options = { ...optionsFor(ctx), signal };
-            const stepId = index => `${toolCallId}:batch:${index}`;
+            const stepId = index => `${toolCallId}:${params.method}:${index}`;
+            const executeStep = (index, call) => executeOne(stepId(index), call, { ...options }, ctx);
             const addMany = async (start, fields) => {
                 const items = fields.map((params, offset) => ({
                     idempotency_key: writeKey(options.session, stepId(start + offset)), ...params,
                 }));
                 return (await rpcRunner("task.add-many", { items }, options)).result;
             };
-            const result = params.method === "batch"
-                ? await runBatch(params.params, signal, (index, call) =>
-                    executeOne(stepId(index), call, { ...options }, ctx), addMany)
-                : await executeOne(toolCallId, params, options, ctx);
+            let result;
+            if (params.method === "batch") result = await runBatch(params.params, signal, executeStep, addMany);
+            else if (params.method === "job.begin") result = await beginJob(params.params, signal, executeStep);
+            else result = await executeOne(toolCallId, params, options, ctx);
             return {
                 content: [{ type: "text", text: JSON.stringify(result) }],
                 details: result,

@@ -21,9 +21,45 @@ booleans such as `ready` retain their JSON types. A body or search query may
 contain newlines and leading hyphens. For example,
 `{"method":"memory.search","params":{"query":"--json"}}` searches for literal text.
 
+## job.begin
+
+For a new Job with a single independent Task, use one native call after
+discussion selection. Supply the usual host fields on the outer request.
+Keep the classified title, goal and verbatim prompt. Merge all returned
+discussion guards into `job`, together with any Issue guards and review policy.
+Replace the example guards with the actual values.
+
+```json
+{
+  "method": "job.begin",
+  "params": {
+    "job": {
+      "title": "Verify the export",
+      "name": "Export",
+      "goal": "Confirm that the exported rows match the source",
+      "prompt": "Check the export against the source",
+      "review_policy": "none",
+      "conversation_turns": ["TURN_ID"],
+      "conversation_revision": 3,
+      "conversation_target": "CLASSIFIER_TARGET"
+    },
+    "task": {"title": "Compare the rows and report differences", "name": "Compare"}
+  }
+}
+```
+
+The manager supplies write keys. On success, use `result.job` and the claimed
+`result.task` in `PLANNING`. Check `current_plan`, batch the Plan write with
+`task.show`, then review the Plan and prerequisites before `task.start`.
+On failure inspect the successful prefix as for a batch. Reuse any records
+already created. Only fall back to the equivalent batch and separate claim
+if an older tool explicitly rejects `job.begin` as an unknown method before
+dispatch. Reconcile uncertain writes first.
+
 ## Batch
 
-Use one native tool call for 1–32 ordered service calls. Supply host fields
+You must use one native tool call for consecutive service calls requiring
+no intervening decision (up to 32 per batch). Supply host fields
 once on the outer request. For example, after selecting an existing Job,
 add two Tasks and check which can start.
 
@@ -44,7 +80,7 @@ Use `{"$id": 0}` as a parameter value or list element to insert the first
 call's `result.id`. Indices start at zero. For a new Job, put the complete
 `job.create` with all discussion and Issue guards first, use `"job": {"$id": 0}`
 in later calls and adjust Task indices. Keep `conversation.classify` and
-`lifecycle.classify` separate. Nested batches and CLI arguments are invalid.
+`lifecycle.classify` separate. Nested batches, `job.begin` and CLI arguments are invalid.
 
 The manager runs up to four adjacent independent reads together. It groups
 consecutive `task.add` calls for the same Job without explicit dependencies

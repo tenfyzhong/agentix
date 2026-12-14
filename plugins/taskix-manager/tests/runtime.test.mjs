@@ -17,7 +17,21 @@ test("native_hook_guidance_uses_named_parameters", async () => {
     const text = result.hookSpecificOutput.additionalContext;
     assert.match(text, /job\.followup/);
     assert.match(text, /issue_revision/);
+    assert.match(text, /job\.begin/);
     assert.doesNotMatch(text, /--[a-z]/);
+});
+
+test("every_tracked_native_prompt_requires_grouping_even_without_session_start", async () => {
+    for (const structuredTool of [true, false]) {
+        for (const prompt of ["First", "Second"]) {
+            const result = await runHook({ hook_event_name: "UserPromptSubmit", session_id: "s", cwd: "/work", prompt },
+                async () => ({ result: { project_id: "prj" } }), { structuredTool, env: { TASKIX_DECISION_ENABLED: "false" } });
+            const text = result.hookSpecificOutput.additionalContext;
+            assert.equal(text.includes("job.begin"), structuredTool);
+            assert.equal(/must use batch/i.test(text), structuredTool);
+            assert.equal(JSON.parse(text.split("\n").at(-1)).project_id, "prj");
+        }
+    }
 });
 
 test("host_stops_withdrawn_issue_jobs_at_a_safe_boundary", async () => {
@@ -141,6 +155,8 @@ for (const host of ["pi", "omp", "opencode"]) {
         const input = { title: "Task", goal: "Verify", prompt: "Continue" };
         const notice = await hooks.get("before_agent_start")({ prompt: input.prompt, turnId: "turn-1" }, ctx);
         assert.match(notice.message.content, /"conversation\.classify"/);
+        assert.match(notice.message.content, /job\.begin/);
+        assert.match(notice.message.content, /must use batch/i);
         assert.doesNotMatch(notice.message.content, /discussion\.mjs|session_id/);
         const result = await tool.execute("classify", { args: ["conversation", "classify", JSON.stringify(input)] },
             undefined, undefined, ctx);

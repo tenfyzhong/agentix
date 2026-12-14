@@ -24,7 +24,14 @@ records and lease cleanup are preserved. See the plugin README for
 
 ## Begin or resume
 
-On hosts with a native Taskix tool, group consecutive service calls in a
+On native hosts, after resolving ownership, Issue, review policy and discussion,
+use [job.begin](commands.md#jobbegin) for a new Job with exactly one independent
+Task that this session will claim. It performs the Job and Task writes,
+dependency and readiness checks, and guarded claim in steps 3–6 below.
+On success continue at step 7 with `result.task`. Keep the full Task graph
+when the work requires more than one Task.
+
+For other operations, native hosts must group consecutive service calls in a
 [batch](commands.md#batch) whenever their inputs and authorization are known.
 After routing and discussion selection, send the guarded Job write, known
 Task additions with dependencies, `task.show` checks and `task.list` with

@@ -418,7 +418,8 @@ export async function setupOpenCode(input, options = {}) {
                 const claimed = params.method === 'batch'
                     ? result.details.result.some((_, index) =>
                         ['task.claim', 'task.claim-next'].includes(params.params.calls[index].method))
-                    : ['task.claim', 'task.claim-next'].includes(params.method) ||
+                    : (params.method === 'job.begin' && result.details.ok) ||
+                        ['task.claim', 'task.claim-next'].includes(params.method) ||
                         params.args?.[0] === 'task' && ['claim', 'claim-next'].includes(params.args[1]);
                 if (state.restored && claimed)
                     state.ownedLease = await state.handlers.get(

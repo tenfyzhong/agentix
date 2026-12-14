@@ -97,10 +97,13 @@ export function selectedTaskixConfig(config) {
     return config || process.env.TASKIX_CONFIG || taskEnvironment().TASKIX_CONFIG;
 }
 
+export const batchHint = 'You must use batch with {"calls":[{"method":"...","params":{}}]} for consecutive service calls needing no intervening decision. Keep tracking checks, classifiers and Plan review separate.';
+export const nativeWorkflowHint = 'After discussion selection, use job.begin for a new Job with one independent Task. Pass guarded job.create params as job and {title,name} as task. It claims the Task for planning. ' + batchHint;
+
 export const rpcToolSchema = {
     type: "object",
     properties: {
-        method: { type: "string", description: 'Taskix method, e.g. project.check, context, task.list, plan.create or task.start. Prefer batch with params {"calls":[{"method":"...","params":{}}]} for up to 32 consecutive service calls. Use {"$id":0} for the first result ID. Stops on error without rollback. Run classifiers separately.' },
+        method: { type: "string", description: `Taskix method, e.g. project.check, context, task.list, plan.create or task.start. ${nativeWorkflowHint} Batch accepts up to 32 calls. Use {"$id":0} for the first result ID. Stops on error without rollback.` },
         params: { type: "object", additionalProperties: true, description: "Named JSON parameters. Check task.show {id} for current_plan. Use plan.create {task, body} for the first Plan, plan.show {task} to read an existing Plan, and plan.revise {task, body} to change it. For task.start use {id}. See the Taskix command reference." },
     },
     required: ["method", "params"],
