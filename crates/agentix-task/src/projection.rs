@@ -25,6 +25,31 @@ mod issue_content;
 mod issue_documents;
 use index::ProjectionIndex;
 
+fn verify_review(plan: &Plan, bytes: &[u8], review: &Value) -> Result<()> {
+    ensure!(
+        plan.pending_body.is_none() && review["version"] == plan.version,
+        "conflict: Plan version changed or publication pending"
+    );
+    let (properties, body) = split_properties(std::str::from_utf8(bytes)?)?;
+    ensure!(
+        properties["id"] == plan.task_id,
+        "conflict: wrong Plan document"
+    );
+    if let Some(hash) = review["hash"].as_str() {
+        ensure!(
+            hash_bytes(bytes) == hash,
+            "conflict: reviewed Plan hash changed"
+        );
+    } else {
+        let reviewed = split_properties(required(review, "body")?)?.1;
+        ensure!(
+            body.trim_end_matches('\n') == reviewed.trim_end_matches('\n'),
+            "conflict: reviewed Plan body changed"
+        );
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 pub struct Service {
     config: Config,
@@ -160,8 +185,54 @@ impl Service {
         Ok(json!({"documents":self.config.documents,"notes":notes}))
     }
 
+    /// Group sibling creations while retaining each mutation's receipt and event.
+    /// A rejected item rolls back to its savepoint and ends the successful prefix.
+    pub async fn add_tasks(
+        &self,
+        items: Vec<(Value, WriteOptions)>,
+    ) -> Result<(Vec<Outcome>, Option<anyhow::Error>)> {
+        ensure!((2..=32).contains(&items.len()), "invalid task group size");
+        let job = required(&items[0].0, "job")?;
+        for (request, _) in &items {
+            ensure!(
+                request["command"] == "task.add"
+                    && request["job"] == job
+                    && request.get("dependencies").is_none(),
+                "expected independent task additions to one Job"
+            );
+        }
+        self.store.reap_expired().await?;
+        if let Some((mut outcomes, failure)) = self.store.try_add_tasks(job, &items).await? {
+            if let Some(last) = outcomes.last_mut() {
+                self.sync_mutation_outcome("task.add", last).await?;
+            }
+            return Ok((outcomes, failure));
+        }
+        // Linked Issues require document reconciliation. Keep the normal guarded
+        // path there, including its receipt check before any vault access.
+        let mut outcomes = Vec::with_capacity(items.len());
+        for (request, options) in items {
+            match self.execute(request, options).await {
+                Ok(outcome) => outcomes.push(outcome),
+                Err(error) => return Ok((outcomes, Some(error))),
+            }
+        }
+        Ok((outcomes, None))
+    }
+
+    pub async fn execute(&self, request: Value, options: WriteOptions) -> Result<Outcome> {
+        // Keep the projection and replay state out of every enclosing command
+        // future, including offline commands on the Windows main thread.
+        Box::pin(self.execute_sourced(request, options, None)).await
+    }
+
     #[allow(clippy::too_many_lines)] // Keep document observation, replay and guarded writes in one boundary.
-    pub async fn execute(&self, mut request: Value, mut options: WriteOptions) -> Result<Outcome> {
+    pub(crate) async fn execute_sourced(
+        &self,
+        mut request: Value,
+        mut options: WriteOptions,
+        source: Option<Value>,
+    ) -> Result<Outcome> {
         crate::issue::validate_public_hashes(&request)?;
         self.store.reap_expired().await?;
         let command_name = required(&request, "command")?.to_owned();
@@ -169,7 +240,11 @@ impl Service {
         if matches!(command, "plan.create" | "plan.revise") {
             return self.write_plan(request, options).await;
         }
-        if let Some(mut outcome) = self.store.replay(&request, &options).await? {
+        if let Some(mut outcome) = self
+            .store
+            .replay(source.as_ref().unwrap_or(&request), &options)
+            .await?
+        {
             if outcome.result["staged"] == true
                 || (command == "session.record" && outcome.result["unchanged"] == true)
             {
@@ -224,7 +299,13 @@ impl Service {
             }
         }
         // Replays must remain valid even if the Plan file subsequently disappears.
-        if command == "task.start" && self.store.replay(&request, &options).await?.is_none() {
+        if command == "task.start"
+            && self
+                .store
+                .replay(source.as_ref().unwrap_or(&request), &options)
+                .await?
+                .is_none()
+        {
             let state = self.store.request_snapshot(&request).await?;
             let mut preview = state.clone();
             crate::mutations::apply(&mut preview, &request, &options, self.store.now())?;
@@ -236,6 +317,9 @@ impl Service {
                 .context("invalid: current Plan is required before start")?;
             let bytes = std::fs::read(self.safe_path(&plan.path)?)
                 .context("current Plan file is missing")?;
+            if let Some(review) = request["workflow"].get("plan") {
+                verify_review(plan, &bytes, review)?;
+            }
             ensure!(
                 !split_properties(std::str::from_utf8(&bytes)?)?
                     .1
@@ -244,7 +328,7 @@ impl Service {
                 "invalid: current Plan is empty"
             );
         }
-        let source = request.clone();
+        let source = source.unwrap_or_else(|| request.clone());
         if command == "project.merge" {
             let state = self.store.request_snapshot(&request).await?;
             self.validate_project_merge(&state, &request, &options)?;
@@ -431,7 +515,28 @@ impl Service {
         .await
     }
 
+    // Launch needs one published Task document. Leave unrelated generations
+    // for the resident projection worker, except during a global rebuild.
+    async fn publish_plan(&self, lock: File, scoped: bool, outcome: &mut Outcome) -> Result<()> {
+        let result = if scoped && !self.store.rebuild_pending().await? {
+            let key = format!("task:{}", required(&outcome.result, "task_id")?);
+            if let Some(generation) = self.store.document_generation(&key).await? {
+                self.render_pending_document(&key, generation).await
+            } else {
+                Ok(())
+            }
+        } else {
+            drop(lock);
+            self.sync_pending().await
+        };
+        if let Err(error) = result {
+            outcome.projection_pending = Some(error.to_string());
+        }
+        Ok(())
+    }
+
     async fn write_plan(&self, request: Value, options: WriteOptions) -> Result<Outcome> {
+        let scoped = self.defer_projections && request.get("review").is_some();
         let lock = self.lock_output().await?;
         if let Some(mut outcome) = self.store.replay(&request, &options).await? {
             // An old successful request may predate the readable-path migration.
@@ -449,10 +554,7 @@ impl Service {
             }
             outcome.result["absolute_path"] =
                 json!(self.safe_path(required(&outcome.result, "path")?)?);
-            drop(lock);
-            if let Err(error) = self.sync_pending().await {
-                outcome.projection_pending = Some(error.to_string());
-            }
+            self.publish_plan(lock, scoped, &mut outcome).await?;
             return Ok(outcome);
         }
         let state = self.store.request_snapshot(&request).await?;
@@ -494,6 +596,15 @@ impl Service {
             pending_body: Some(body.into()),
         };
         let path = self.safe_path(&plan.path)?;
+        if let Some(review) = request.get("review") {
+            ensure!(
+                task.phase == Some(crate::TaskPhase::Planning),
+                "conflict: expected PLANNING"
+            );
+            if let Some(previous) = current {
+                verify_review(previous, &std::fs::read(&path)?, review)?;
+            }
+        }
         let registration = json!({"command":"plan.register","task":task.id,"plan":plan});
         // Validate ownership and state before touching the filesystem.
         let mut preview = state.clone();
@@ -515,10 +626,7 @@ impl Service {
             .execute_as(registration, options, request)
             .await?;
         outcome.result["absolute_path"] = json!(path);
-        drop(lock);
-        if let Err(error) = self.sync_pending().await {
-            outcome.projection_pending = Some(error.to_string());
-        }
+        self.publish_plan(lock, scoped, &mut outcome).await?;
         Ok(outcome)
     }
 

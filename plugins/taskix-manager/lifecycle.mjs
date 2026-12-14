@@ -10,6 +10,7 @@ export function lifecycleNotice({ structuredTool = false, explicitIdentity = str
     const call = structuredTool
         ? `call the Taskix tool with {"method":"lifecycle.classify","params":${input}}.${explicitIdentity ? " Supply the current session_id and cwd." : ""}`
         : `node ${JSON.stringify(fileURLToPath(import.meta.url))} SESSION_ID with JSON ${input} on stdin.`;
+    if (structuredTool) return `Use task.finish after acceptance verification. It covers outcome and whole-Job completion together. Never approve your own delivery. For separate recovery, cancellation, resubmission or legacy transitions, ${call} On status=agent decide from the evidence.`;
     return `Before the final Task completes an ACTIVE Job, classify kind=completion to decide pending_review versus completed from the whole Job. Execute its guarded atomic completion command after acceptance verification. Before Task recovery or outcome transitions, use the read-only decision helper: ${call} Reuse routed review_policy; reassess if scope changes. On status=agent use the existing main-Agent workflow. ready still requires actual acceptance verification; it is never Job approval.`;
 }
 

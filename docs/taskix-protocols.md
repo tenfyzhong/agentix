@@ -1,8 +1,8 @@
 # Taskix protocol reference
 
-This reference describes the native JSON-RPC implementation at commit `0673d31`. The service exposes 108 named methods. The manager plugin adds two read-only classifiers. A client calling Taskix through Codex uses the **tool arguments** below. A client implementing a Taskix transport needs the **service request and IPC frame** as well.
+This reference describes the native JSON-RPC implementation. The manager plugin adds two read-only classifiers and ordered batches. A client calling Taskix through Codex uses the **tool arguments** below. A client implementing a Taskix transport needs the **service request and IPC frame** as well.
 
-**Quick links** · [Tool call](#a-request-through-codex) · [Service envelope and errors](#service-request-result-and-errors) · [Plan walkthrough](#project-plan-and-task-sequence) · [Plugin classifiers](#manager-only-classifiers) · [All 108 service methods](#service-method-catalogue) · [IPC operations](#local-ipc-v1-and-service-operations) · [Memory IPC](#memory-ipc-operations) · [Provider formats](#decision-provider-protocols)
+**Quick links** · [Tool call](#a-request-through-codex) · [Service envelope and errors](#service-request-result-and-errors) · [Plan walkthrough](#project-plan-and-task-sequence) · [Plugin classifiers](#manager-only-classifiers) · [Service methods](#service-method-catalogue) · [IPC operations](#local-ipc-v1-and-service-operations) · [Memory IPC](#memory-ipc-operations) · [Provider formats](#decision-provider-protocols)
 
 ## Interfaces and versions
 
@@ -140,6 +140,92 @@ Each row gives the native tool's `method` and `params`. Codex also needs the hos
 
 After a conflict or uncertain Plan write, inspect `task.show` again. If a Plan exists, review it with `plan.show` before making another write. Both Plan writes take exactly one of `body` and `file`. A `file` names an existing readable file. Passing a shell error as the file path yields a read error. For authored text, use `body` directly. The [task state machines](task-state-machines.md) describe transition preconditions.
 
+## Service workflow methods
+
+The manager sends one JSON-RPC request per scenario. See the [workflow
+examples](../plugins/taskix-manager/skills/taskix-manager/references/commands.md#jobbegin).
+Supply `context.turn_id` on intake and `context.idempotency_key` on writes.
+The service resolves the actual path and Project. Task writes require the
+current lease token. The manager retains it privately for workflow responses.
+
+| Method | Behavior |
+| --- | --- |
+| `job.begin` | Bind pending discussion, create a Job and graph, optionally claim one ready Task. |
+| `job.supplement` | Check the pending revision, retain the original delivery and snapshot previous dependencies. |
+| `job.resume` | Attach to ACTIVE work and return the owned Task or claim an explicitly eligible one. |
+| `task.launch` | Register and publish a reviewed Plan or verify its version and hash. Recheck the file, lease and dependencies before starting. |
+| `task.finish` | Check acceptance evidence, ask one combined decision if configured, guard both revisions and return the Job and ready Tasks. |
+| `task.pause` | Wait, block, release or fail with a reason and the owned revision. |
+| `job.status` | Read counts, ownership, blockers, Plan versions and review state. |
+| `issue.inspect` | Reconcile the selected document and return full Issue details. |
+| `session.prepare`, `session.touch` | Internal hook requests for tracking, settings, routing or lease maintenance and cancellation notices. |
+
+Intake stores one receipt and commits its graph, claim and discussion together.
+Launch uses a registration receipt followed by a guarded start because the
+filesystem has a separate commit boundary. Normal success returns `applied`.
+`plan_pending` preserves registration for retry. `needs_decision` returns
+references or partial answers. A continuation uses fresh authorization and a
+new key. Conflicts and blocked preconditions use JSON-RPC errors. The adapter
+falls back to legacy guarded single-task intake only on method-not-found.
+No fallback follows a timeout or an ambiguous write.
+
+For a `task.finish` continuation, retain the evidence, revision guards and
+valid answers. Set `assessment.outcome` to `"ready"` after verification.
+Manual assessments also accept `"verified"` as an alias. The provider protocol
+still uses `"ready"`. A final Task requires `assessment.review_policy` for
+the entire Job and cannot downgrade required review.
+
+### Reproducible supplement benchmark
+
+Build with `cargo build -p taskix`. To compare legacy tool calls with
+the three workflow calls in an isolated worktree, run the following in fish.
+
+```fish
+env AGENTIX_WORKFLOW_TASKIX=(realpath target/debug/taskix) AGENTIX_BENCH_WORKFLOW=1 node --test --test-name-pattern compare_pr plugins/taskix-manager/tests/workflow.test.mjs
+```
+
+The test reports handler calls, service requests, median and p95 over 20
+alternating pairs after warm-up. It disables model decisions and excludes
+the outer MCP transport, hooks, external work and agent generation.
+
+## Manager-only batch
+
+The native tool accepts `{"method":"batch","params":{"calls":[...]}}` with
+1–32 ordered `{method, params}` service calls. Supply the usual outer host fields.
+The manager checks all call envelopes, managed fields and reference indices
+before dispatch. Service parameter and business checks still run per call.
+Use `{"$id":0}` as a parameter value or array element to insert the first
+response's string `result.id`. Only earlier results can be referenced.
+Nested batches, workflow writes and classifiers are excluded. See the
+[agent example](../plugins/taskix-manager/skills/taskix-manager/references/commands.md#batch).
+
+The manager runs up to four adjacent independent reads concurrently. Each
+window ends before a write, a reference into that window or an operation
+outside the read allowlist. Already dispatched reads can finish after an error.
+The manager reports the first failure in input order and skips later windows.
+
+Consecutive `task.add` calls for one Job with no explicit prerequisites use
+one `task.add-many` RPC. The adapter sends each item's original write key.
+Services without this method return `-32601`. Both that error and a
+pre-dispatch decoding error (`-32602`) allow serial fallback. Transport
+failures never trigger automatic replay. Other writes and lease lookups
+retain their usual RPCs.
+
+For an exact unlinked Job ID, the service uses one SQLite write transaction
+and one savepoint per addition. Each Task retains its receipt, sequence and
+events. A failed step rolls back to its savepoint and the service commits
+the successful prefix. Linked Issues, ID prefixes and missing Jobs take
+the regular per-item path for document reconciliation and replay checks.
+The service reply's inner result contains `items` (successful envelopes)
+and `error` (null or a code and message for the next item).
+
+Each generated write key includes the zero-based call index. On
+success, `{ok:true, result:[...]}` contains the full ordered Taskix envelopes.
+An execution failure stops dispatch and returns `ok:false`, the successful
+prefix in `result`, and `error` with `index`, `method`, `message` and optional
+`code`. MCP marks the result as an error. Earlier commits persist. Check
+state after a timeout before retrying any write under a new host call ID.
+
 ## Manager-only classifiers
 
 These two read-only methods use the native tool envelope. They produce a decision or a fallback for the caller. The caller performs the subsequent write separately.
@@ -221,6 +307,7 @@ Methods below are available at the service JSON-RPC boundary. Required and optio
 | Method | Required | Optional | Operation |
 | --- | --- | --- | --- |
 | `task.add` | `job: string`<br>`title: string` | `name: string`<br>`dependencies: string[]=[]` | Create a Task with its dependency links in one transaction and generate its note without publishing a Plan. |
+| `task.add-many` | `items: object[]` | — | Internal RPC for [manager batches](#manager-only-batch). Supply 2–32 independent `task.add` parameter objects for one Job, each with its own `idempotency_key`. |
 | `task.update` | `id: string` | `name: string`<br>`title: string`<br>`position: integer` | Change a Task's display name, title, or board position. |
 | `task.list` | — | `job: string`<br>`ready: boolean=false`<br>`status: string` | List Tasks, optionally filtered by Job, Project, status, or readiness. |
 | `task.show` | `id: string` | — | Show a Task's status, dependencies, Plan reference, and current lease. |

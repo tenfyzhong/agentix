@@ -415,10 +415,13 @@ export async function setupOpenCode(input, options = {}) {
                     undefined,
                     state.ctx,
                 );
-                if (
-                    state.restored &&
-                    (params.method === 'task.claim' || params.args?.[0] === 'task' && ['claim', 'claim-next'].includes(params.args[1]))
-                )
+                const claimed = params.method === 'batch'
+                    ? result.details.result.some((_, index) =>
+                        ['task.claim', 'task.claim-next'].includes(params.params.calls[index].method))
+                    : (['job.begin', 'job.supplement', 'job.resume'].includes(params.method) && result.details.ok && result.details.result?.task) ||
+                        ['task.claim', 'task.claim-next'].includes(params.method) ||
+                        params.args?.[0] === 'task' && ['claim', 'claim-next'].includes(params.args[1]);
+                if (state.restored && claimed)
                     state.ownedLease = await state.handlers.get(
                         'agent_restored',
                     )({ turnId: state.current }, state.ctx);

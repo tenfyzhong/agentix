@@ -401,7 +401,7 @@ fn telegram_topic_message(
 #[test]
 fn feishu_message_traverses_channel_engine_and_codex_then_updates_feishu() {
     with_feishu_sdk_stack(
-        feishu_message_traverses_channel_engine_and_codex_then_updates_feishu_scenario(),
+        feishu_message_traverses_channel_engine_and_codex_then_updates_feishu_scenario,
     );
 }
 
@@ -535,7 +535,7 @@ fn parse_feishu_card(body: &str) -> serde_json::Value {
 
 #[test]
 fn feishu_detach_does_not_wait_for_pending_turn_start() {
-    with_feishu_sdk_stack(feishu_detach_does_not_wait_for_pending_turn_start_scenario());
+    with_feishu_sdk_stack(feishu_detach_does_not_wait_for_pending_turn_start_scenario);
 }
 
 async fn feishu_detach_does_not_wait_for_pending_turn_start_scenario() {
@@ -1442,7 +1442,9 @@ mod topic_lifecycle;
 // The SDK's unoptimized WebSocket endpoint/HTTP future has a deep poll chain.
 // Give these full-stack fixtures a deterministic budget across nextest platforms
 // without changing production task scheduling or allocating on message paths.
-fn with_feishu_sdk_stack(future: impl std::future::Future<Output = ()> + Send + 'static) {
+fn with_feishu_sdk_stack<F: std::future::Future<Output = ()>>(
+    scenario: impl FnOnce() -> F + Send + 'static,
+) {
     std::thread::Builder::new()
         .name("feishu-sdk-e2e".into())
         .stack_size(8 * 1024 * 1024)
@@ -1451,7 +1453,7 @@ fn with_feishu_sdk_stack(future: impl std::future::Future<Output = ()> + Send + 
                 .enable_all()
                 .build()
                 .unwrap()
-                .block_on(future);
+                .block_on(scenario());
         })
         .unwrap()
         .join()

@@ -13,7 +13,7 @@ const inputSchema = {
         ...rpcToolSchema.properties,
         cwd: { type: "string", description: "Absolute path of the current project or worktree." },
         session_id: { type: "string", description: "Current Codex session ID from Taskix hook context." },
-        turn_id: { type: "string", description: "Current discussion turn ID for conversation classification." },
+        turn_id: { type: "string", description: "Current discussion turn ID for job.begin, job.supplement, job.resume and conversation.classify." },
     },
     required: [...rpcToolSchema.required, "cwd", "session_id"],
     additionalProperties: false,
@@ -44,7 +44,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { requestId, 
             cwd, turnId: turn_id, sessionManager: { getSessionId: () => session_id },
         });
         outcome = result.details?.ok === false ? "error" : "success";
-        return { content: result.content, structuredContent: result.details };
+        return { content: result.content, structuredContent: result.details, isError: outcome === "error" };
     } catch (error) {
         return { isError: true, content: [{ type: "text", text: error.message }] };
     } finally {

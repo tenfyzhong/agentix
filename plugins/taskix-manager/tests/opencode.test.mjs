@@ -727,6 +727,45 @@ test('opencode2 restored execution starts renewal only after a new successful st
     await cleanup();
 });
 
+for (const method of ['batch', 'job.begin']) {
+    test(`opencode_restores_renewal_after_claim_in_${method}`, async () => {
+        const first = fixture(), stop = await first.start();
+        await first.prompt('s', 'msg_original');
+        const store = structuredClone(first.store);
+        await stop();
+        let owned = false;
+        const f = fixture({
+            store,
+            runner: async () => ({ result: owned ? { lease: { token: 'owned' } } : {} }),
+            rpcRunner: async method => {
+                const task = { id: 'task_new', job_id: 'job', revision: 1, dependencies: [], status: 'TODO' };
+                if (method === 'job.begin') throw Object.assign(new Error('Unknown method'), { code: -32601 });
+                if (method === 'job.create') return { ok: true, result: { id: 'job' } };
+                if (method === 'task.add' || (method === 'task.show' && !owned)) return { ok: true, result: task };
+                if (method === 'task.list') return { ok: true, result: [task] };
+                if (method !== 'task.claim') throw new Error('Read failed');
+                owned = true;
+                return { ok: true, result: { id: 'task_new' } };
+            },
+        });
+        const cleanup = await f.start();
+        await f.hooks.get('context')({ sessionID: 's', system: [] });
+        assert.equal(f.timers.size, 0);
+        const params = method === 'batch' ? { calls: [
+            { method: 'task.claim', params: { id: 'task_new' } },
+            { method: 'task.show', params: { id: 'task_new' } },
+        ] } : {
+            job: { title: 'Job', prompt: 'Prompt', conversation_turns: ['turn'], conversation_revision: 1 },
+            task: { title: 'New task' },
+        };
+        const result = await f.tools.get('taskix').execute({ method, params }, { sessionID: 's', id: 'call_batch' });
+        // The failed read after the batch claim must not prevent lease renewal.
+        assert.equal(JSON.parse(result.content).ok, method === 'job.begin');
+        assert.equal(f.timers.size, 1);
+        await cleanup();
+    });
+}
+
 test('opencode2 Taskix uses direct native calls so CodeMode cannot alias independent write identities', async () => {
     const f = fixture(),
         cleanup = await f.start();

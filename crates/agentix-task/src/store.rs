@@ -15,6 +15,9 @@ use sqlx::{
 
 use crate::{Outcome, Snapshot, TaskEvent, WriteOptions, mutations, new_id};
 
+#[path = "workflow_store.rs"]
+mod workflow;
+
 #[cfg(test)]
 #[path = "persist_tests.rs"]
 pub(crate) mod persist_tests;
@@ -391,6 +394,61 @@ impl Store {
 
     pub(crate) async fn execute_as(
         &self,
+        request: Value,
+        options: WriteOptions,
+        source: Value,
+    ) -> Result<Outcome> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let outcome = self.execute_in(&mut tx, request, options, source).await?;
+        tx.commit().await?;
+        self.schedule_event_maintenance();
+        Ok(outcome)
+    }
+
+    pub(crate) async fn try_add_tasks(
+        &self,
+        job: &str,
+        items: &[(Value, WriteOptions)],
+    ) -> Result<Option<(Vec<Outcome>, Option<anyhow::Error>)>> {
+        use sqlx::Acquire;
+
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        // Check the association under the writer lock. Prefixes, missing Jobs
+        // and linked Issues go through the regular replay and document checks.
+        let unlinked: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM jobs WHERE id=? AND json_extract(data,'$.issue_id') IS NULL)",
+        ).bind(job).fetch_one(&mut *tx).await?;
+        if !unlinked {
+            tx.rollback().await?;
+            return Ok(None);
+        }
+        let mut outcomes = Vec::with_capacity(items.len());
+        let mut failure = None;
+        for (request, options) in items {
+            let mut step = tx.begin().await?;
+            match self
+                .execute_in(&mut step, request.clone(), options.clone(), request.clone())
+                .await
+            {
+                Ok(outcome) => {
+                    step.commit().await?;
+                    outcomes.push(outcome);
+                }
+                Err(error) => {
+                    step.rollback().await?;
+                    failure = Some(error);
+                    break;
+                }
+            }
+        }
+        tx.commit().await?;
+        self.schedule_event_maintenance();
+        Ok(Some((outcomes, failure)))
+    }
+
+    async fn execute_in(
+        &self,
+        tx: &mut SqliteConnection,
         mut request: Value,
         options: WriteOptions,
         source: Value,
@@ -401,7 +459,6 @@ impl Store {
         let fingerprint = hash_bytes(
             serde_json::to_string(&json!({"request":source,"options":options}))?.as_bytes(),
         );
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         if let Some(key) = &options.idempotency_key {
             ensure!(!key.trim().is_empty(), "invalid: empty idempotency key");
             if let Some(row) =
@@ -417,34 +474,32 @@ impl Store {
                 return crate::stored_paths::from_str(&row.get::<String, _>("result"));
             }
         }
-        crate::discussion::prepare(&mut tx, &mut request, &options, self.now()).await?;
-        let before = crate::scoped::load_request(&mut tx, &request, self.now()).await?;
+        crate::discussion::prepare(tx, &mut request, &options, self.now()).await?;
+        let before = crate::scoped::load_request(tx, &request, self.now()).await?;
         let mut state = before.clone();
         let mut result = mutations::apply(&mut state, &request, &options, self.now())?;
-        crate::discussion::attach(
-            &mut tx,
-            &mut state,
-            &request,
-            &options,
-            &mut result,
-            self.now(),
-        )
-        .await?;
+        crate::discussion::attach(tx, &mut state, &request, &options, &mut result, self.now())
+            .await?;
         let command = if command == "session.record" && request["command"] == "job.create" {
             result = json!({"job_id":result["id"],"recorded":result["conversation"].as_array().map_or(0, Vec::len)});
             "job.create".to_owned()
         } else {
             command
         };
-        crate::deletion::check_pending_paths(&mut tx, &before, &state).await?;
+        crate::deletion::check_pending_paths(tx, &before, &state).await?;
         if command == "project.merge" {
-            crate::project_merge::prepare(&mut tx, &before, &state).await?;
+            crate::project_merge::prepare(tx, &before, &state).await?;
         }
-        persist(&mut tx, &before, &state, &command, &options, self.now()).await?;
+        persist(tx, &before, &state, &command, &options, self.now()).await?;
         if matches!(command.as_str(), "project.rename" | "project.relocate") {
-            crate::project_rename::rebase_registry(&mut tx, &before, &state).await?;
+            crate::project_rename::rebase_registry(tx, &before, &state).await?;
         }
-        let sequence = max_sequence(&mut tx).await?;
+        if let Some(workflow) = request.get("workflow") {
+            result = self
+                .workflow_result(tx, workflow, &result, &options)
+                .await?;
+        }
+        let sequence = max_sequence(tx).await?;
         let outcome = Outcome {
             result,
             sequence,
@@ -458,8 +513,6 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
         }
-        tx.commit().await?;
-        self.schedule_event_maintenance();
         Ok(outcome)
     }
 

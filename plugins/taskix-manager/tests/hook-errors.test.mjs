@@ -39,7 +39,9 @@ test("bundled_hooks_select_host_specific_decision_instructions", {
     skip: process.platform === "win32",
 }, async t => {
     const f = await fixture(t);
-    const { config } = await taskService(t, ({ op, args }) => {
+    const { config } = await taskService(t, ({ op, args, method, id }) => {
+        if (method === "session.touch") return { jsonrpc: "2.0", id, result: { schema_version: 1, ok: true,
+            result: { tracking: { enabled: true }, issue_cancellations: [] } } };
         if (op === "host_settings") {
             return { decisions: { provider: "typesafe", protocol: "typesafe", model: "fixture", min_confidence: 0.65 } };
         }
@@ -87,14 +89,14 @@ test("hook_failure_persists_reason_and_context_without_event_payload", { skip: p
     assert.equal(result.status, 1);
     assert.equal(result.stdout, "");
     assert.match(result.stderr, /Operation not permitted/);
-    assert.match(result.stderr, /taskix project check/);
+    assert.match(result.stderr, /session.touch/);
     assert.ok(result.stderr.includes(f.log));
     const raw = await readFile(f.log, "utf8");
     const entry = JSON.parse(raw);
     assert.equal(entry.event, "PostToolUse");
     assert.equal(entry.session_id, "test-session");
     assert.equal(entry.cwd, f.dir);
-    assert.equal(entry.command, "taskix project check");
+    assert.equal(entry.command, "session.touch");
     assert.match(entry.message, /Operation not permitted/);
     assert.ok(Number.isFinite(Date.parse(entry.timestamp)));
     assert.doesNotMatch(raw, /private-prompt|private-input/);
@@ -134,7 +136,7 @@ test("missing_taskix_service_skips_the_hook_and_logs_the_failure", async t => {
     assert.deepEqual(JSON.parse(result.stdout), {});
     const entry = JSON.parse(await readFile(f.log, "utf8"));
     assert.equal(entry.code, "ENOENT");
-    assert.match(entry.message, /taskix project check.*service unavailable/);
+    assert.match(entry.message, /session.touch.*service unavailable/);
     assert.doesNotMatch(entry.message, /--session|--json/);
 });
 
@@ -150,4 +152,23 @@ test("a stalled Taskix service cannot hold a prompt hook until its host deadline
     assert.deepEqual(JSON.parse(result.stdout), {});
     assert.ok(Date.now() - started < 3500, "the hook must return before the server replies");
     assert.match(result.stderr, /timed out/i);
+});
+
+test("unchanged_native_hook_turn_uses_one_service_request_each_without_model_routing", { skip: process.platform === "win32" }, async t => {
+    const f = await fixture(t);
+    const requests = [];
+    const { config } = await taskService(t, ({ id, method, args, op }) => {
+        if (op === "client_latency") return null;
+        requests.push(method || args?.slice(1, 3).join(".") || op);
+        const result = { project_id: "project", generation: "test", tracking: { enabled: true },
+            context: { project_id: "project" }, settings: { memory_enabled: false }, issue_cancellations: [] };
+        const reply = { schema_version: 1, ok: true, result };
+        return method ? { jsonrpc: "2.0", id, result: reply } : reply;
+    });
+    for (const event of ["UserPromptSubmit", "PreToolUse", "PostToolUse"]) {
+        const result = await run(f, { hook_event_name: event, session_id: "workflow", turn_id: "turn",
+            cwd: f.dir, prompt: "Verify" }, { TASKIX_CONFIG: config, TMPDIR: f.dir });
+        assert.equal(result.status, 0, result.stderr);
+    }
+    assert.deepEqual(requests, ["session.prepare", "session.touch", "session.touch"]);
 });

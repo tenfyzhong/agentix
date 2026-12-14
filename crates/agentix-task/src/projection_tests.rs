@@ -52,6 +52,56 @@ async fn export_fixture() -> (tempfile::TempDir, Service, String) {
 }
 
 #[tokio::test]
+async fn failed_group_receipt_rolls_back_only_its_task_and_job_revision() {
+    let (_dir, service, task) = export_fixture().await;
+    let record = service.store.task_result(&task).await.unwrap();
+    let job = record["job_id"].as_str().unwrap();
+    let before = service.store.job_record(job).await.unwrap();
+    sqlx::query(
+        "CREATE TRIGGER reject_second BEFORE INSERT ON idempotency_keys
+         WHEN NEW.key='second' BEGIN SELECT RAISE(ABORT,'receipt failure'); END",
+    )
+    .execute(&service.store.pool)
+    .await
+    .unwrap();
+    let items = ["first", "second", "skipped"].map(|key| {
+        (
+            json!({"command":"task.add","job":job,"title":key}),
+            WriteOptions {
+                idempotency_key: Some(key.to_owned()),
+                ..WriteOptions::default()
+            },
+        )
+    });
+    let (outcomes, error) = service.add_tasks(Vec::from(items)).await.unwrap();
+    assert!(format!("{:#}", error.unwrap()).contains("receipt failure"));
+    assert_eq!(outcomes.len(), 1);
+    let after = service.store.job_record(job).await.unwrap();
+    assert_eq!(after.revision, before.revision + 1);
+    let tasks = service
+        .store
+        .tasks(Some(job), None, None, false)
+        .await
+        .unwrap();
+    assert_eq!(tasks.len(), 2);
+    assert!(tasks.iter().any(|t| t.title == "first"));
+}
+
+#[tokio::test]
+async fn grouped_additions_report_missing_jobs_at_the_first_item() {
+    let (_dir, service, _) = export_fixture().await;
+    let additions = ["A", "B"].map(|title| {
+        (
+            json!({"command":"task.add","job":"job_missing","title":title}),
+            WriteOptions::default(),
+        )
+    });
+    let (outcomes, error) = service.add_tasks(Vec::from(additions)).await.unwrap();
+    assert!(outcomes.is_empty());
+    assert!(error.unwrap().to_string().contains("job_missing"));
+}
+
+#[tokio::test]
 async fn obsidian_export_does_not_generate_markdown_for_properties() {
     let (_dir, service, task) = export_fixture().await;
     FRONTMATTER_CALLS.set(0);
@@ -340,4 +390,89 @@ async fn archived_relative_paths_stay_inside_vault_and_render_relative_links() {
             )
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn workflow_plan_does_not_flush_unrelated_pending_documents() {
+    let (_dir, service, id) = export_fixture().await;
+    service.sync().await.unwrap();
+    let service = service.with_deferred_projections();
+    let project = service.store.task_result(&id).await.unwrap()["project_id"].clone();
+    let other = service
+        .execute(
+            json!({"command":"job.create","project":project,"title":"Later"}),
+            WriteOptions::default(),
+        )
+        .await
+        .unwrap()
+        .result;
+    let (request, options, source) = launch_inputs(&service, &id).await;
+    let outcome = service.launch(request, options, source).await.unwrap();
+    assert_eq!(outcome.result["task"]["phase"], "EXECUTING");
+    assert!(
+        service
+            .store
+            .document_generation(&format!("job:{}", other["id"].as_str().unwrap()))
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+async fn launch_inputs(service: &Service, id: &str) -> (Value, WriteOptions, Value) {
+    let task = service
+        .execute(
+            json!({"command":"task.claim","task":id,"session":"s","executor":"agent:test:s"}),
+            WriteOptions::default(),
+        )
+        .await
+        .unwrap()
+        .result;
+    let options = WriteOptions {
+        actor_ref: "agent:test:s".into(),
+        session_ref: Some("s".into()),
+        lease_token: Some(task["lease"]["token"].as_str().unwrap().to_owned()),
+        expected_revision: Some(task["revision"].as_i64().unwrap()),
+        idempotency_key: Some("launch".into()),
+        ..Default::default()
+    };
+
+    (
+        json!({"command":"task.start","task":id,"workflow":{"project":task["project_id"]}}),
+        options,
+        json!({"command":"task.launch","params":{"plan":{"mode":"create","body":"Verify this."}}}),
+    )
+}
+
+#[tokio::test]
+async fn workflow_plan_retry_after_failed_publication_keeps_one_version() {
+    let (dir, service, id) = export_fixture().await;
+    service.sync().await.unwrap();
+    let service = service.with_deferred_projections();
+    let (request, options, source) = launch_inputs(&service, &id).await;
+    let state = service.store.task_document_snapshot(&id).await.unwrap();
+    let path = service
+        .safe_path(
+            &crate::naming::task_path(&state, &state.tasks[state.task_index(&id).unwrap()])
+                .unwrap(),
+        )
+        .unwrap();
+    let parent = path.parent().unwrap();
+    let backup = dir.path().join("backup");
+    std::fs::rename(parent, &backup).unwrap();
+    std::fs::write(parent, "publication blocked").unwrap();
+    let failed = service
+        .launch(request.clone(), options.clone(), source.clone())
+        .await
+        .unwrap();
+    assert_eq!(failed.result["status"], "plan_pending");
+    assert_eq!(
+        service.store.task_result(&id).await.unwrap()["phase"],
+        "PLANNING"
+    );
+    std::fs::remove_file(parent).unwrap();
+    std::fs::rename(&backup, parent).unwrap();
+    let result = service.launch(request, options, source).await.unwrap();
+    assert_eq!(result.result["task"]["phase"], "EXECUTING");
+    assert_eq!(service.plan(&id).await.unwrap()["version"], 1);
 }

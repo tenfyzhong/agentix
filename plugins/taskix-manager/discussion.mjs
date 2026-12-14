@@ -1,5 +1,5 @@
 import { decisionConfig, hostEnvironment } from "./decision-provider.mjs";
-import { runTaskix, readDecisionFacts } from "./taskix-cli.mjs";
+import { runTaskix, readDecisionFacts, selectedTaskixConfig } from "./taskix-cli.mjs";
 import { withDeadline } from "./jev-io.mjs";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, rename, rm, realpath } from "node:fs/promises";
@@ -14,13 +14,15 @@ export function discussionNotice(turn, { structuredTool = false, explicitIdentit
     const call = structuredTool
         ? `call the Taskix tool with {"method":"conversation.classify","params":${target}}.${explicitIdentity ? " Supply the current session_id, cwd, and turn_id." : ""}`
         : `node ${JSON.stringify(fileURLToPath(import.meta.url))} SESSION_ID, with JSON {"current_turn":TURN_ID,"target":${target}} on stdin.`;
+    if (structuredTool) return `Current discussion turn: ${JSON.stringify(turn)}. Use job.begin, job.supplement or job.resume with this turn. Only if selection is unresolved, ${call} Always include the current turn and observed revision.`;
     return `Current discussion turn: ${JSON.stringify(turn)}. Before creating, following up, or continuing a Job, select its related pending turns using the taskix-manager discussion workflow. Decision service first: ${call} This operation only classifies; use its guarded arguments for the actual write. If it returns status=agent, read pending turns and decide their ownership. Always include the current turn.`;
 }
 
 // Cache only a turn identity after successful staging, never message contents.
 export async function stageTranscript(event, runner, options, directory = join(tmpdir(), `taskix-discussion-${process.getuid?.() ?? "user"}`), captureOptions = {}) {
     if (!event.transcript_path) return;
-    const key = createHash("sha256").update(JSON.stringify([options.session,options.cwd,event.transcript_path])).digest("hex");
+    const transcript = await realpath(event.transcript_path).catch(() => event.transcript_path);
+    const key = createHash("sha256").update(JSON.stringify([selectedTaskixConfig(options.config), options.session, transcript, captureOptions.parentSessionId])).digest("hex");
     const path = join(directory,`${key}.capture.json`);
     let receipt;
     try { receipt = JSON.parse(await readFile(path,"utf8")); } catch {}
@@ -71,7 +73,11 @@ async function selectDiscussionMeasured({target,current_turn:currentTurn}, optio
             };
             let job;
             if (target.job_id) {
-                job = await read("job.show", { id: target.job_id });
+                const record = await read("job.show", { id: target.job_id });
+                if (record) {
+                    const { id, title, goal, prompt, status, revision, archived_at } = record;
+                    job = { id, title, goal, prompt, status, revision, archived_at };
+                }
                 if (!job || !["ACTIVE","PENDING_REVIEW"].includes(job.status) || job.archived_at) return {status:"agent",reason:"invalid_target"};
             }
             const pending = await read("conversation.list", { limit: 100 });

@@ -104,6 +104,7 @@ for(const host of ["pi","omp"])test(`${host}_classifies_before_agent_start`,asyn
     registerExtension({on:(n,h)=>handlers.set(n,h),registerTool(){}},host,f.runner,globalThis,undefined,f.routing);
     const result=await handlers.get("before_agent_start")({prompt:"Implement search"},{cwd:"/work",sessionManager:{getSessionId:()=>"session"}});
     assert.match(result.message.content,/new_job/);
+    assert.match(result.message.content, /^Taskix route: new_job\..*job\.begin.*must use batch/i);
     assert.ok(!result.message.content.includes("Unrelated Issue body"));
     assert.equal(f.requests(),1);
 });
@@ -192,6 +193,20 @@ test("agent_fallback_has_a_total_budget_and_preserves_assignment_references", as
     assert.equal(facts.issue_ids.length, 32);
     assert.equal(facts.full_sources_required, true);
     assert.ok(!(await readdir(f.routing.cacheDir)).some(name => name.endsWith(".snapshot.json")));
+});
+
+test("native_fallback_counts_batch_guidance_in_the_context_budget", async t => {
+    const f = await fixture(t, "uncertain");
+    f.context.issue_candidates = Array.from({ length: 32 }, (_, i) => ({
+        id: `issue_${i}`, project_id: "p", status: "TODO",
+        title: "x".repeat(180), requirement: "x".repeat(240 - i * 4),
+    }));
+    const output = await runHook({ ...f.event, hook_event_name: "UserPromptSubmit", prompt: "Continue" },
+        f.runner, { ...f.routing, structuredTool: true });
+    const content = output.hookSpecificOutput.additionalContext;
+    assert.match(content, /job\.begin.*must use batch/i);
+    assert.ok(content.length <= 12000, `fallback injected ${content.length} characters`);
+    assert.equal(JSON.parse(content.split("\n").at(-1)).issue_ids.length, 32);
 });
 
 test("oversized_prompt_history_defers_without_a_jev_request", async t => {
@@ -368,7 +383,7 @@ for (const host of ["codex", "claude", "pi", "omp"]) {
             }
             assert.match(content, /Decision service deferred to the current Agent/);
             assert.match(content, /taskix context/);
-            assert.match(content, ["pi", "omp"].includes(host) ? /expect_revision/ : /--expect-revision/);
+            assert.match(content, ["pi", "omp"].includes(host) ? /job\.supplement.*expect_job_revision/ : /--expect-revision/);
             assert.match(content, /job_a/);
             assert.match(content, /issue_other/);
             assert.doesNotMatch(content, /Delegate once|Snapshot:|routing-classifier|routing-decision|private/);
@@ -418,6 +433,7 @@ for (const host of ["codex", "claude", "pi", "omp"]) test(`${host}_related_discu
         content = result.message.content;
     }
     assert.match(content, /Discussion about Job job_a/);
+    assert.doesNotMatch(content, /job\.begin/);
     assert.match(content, /does not request a Job lifecycle change/);
     assert.equal(JSON.parse(content.slice(content.indexOf("\n") + 1)).job.id, "job_a");
     assert.ok(f.calls.every(args => args[0] === "routing" || args[0] === "hook"));

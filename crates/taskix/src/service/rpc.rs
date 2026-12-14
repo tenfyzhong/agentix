@@ -6,6 +6,9 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{path::PathBuf, sync::LazyLock};
 
+#[path = "workflow.rs"]
+mod workflow;
+
 // Use the same method names, field names, conflicts and defaults as the
 // command model. Decode values with serde so JSON types survive dispatch.
 static METHODS: LazyLock<clap::Command> = LazyLock::new(|| {
@@ -20,6 +23,7 @@ struct HostContext {
     cwd: PathBuf,
     session: String,
     executor: String,
+    turn_id: Option<String>,
     lease_token: Option<String>,
     idempotency_key: Option<String>,
 }
@@ -47,6 +51,45 @@ impl Application {
         else {
             return error(-32600, "Invalid JSON-RPC request".into());
         };
+        if workflow::METHODS.contains(&method) {
+            let host = match host_context(&request) {
+                Ok(host) => host,
+                Err(err) => return error(-32602, err.to_string()),
+            };
+            let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+            // Ordinary RPCs should not carry the nested scenario future.
+            return match Box::pin(self.workflow(method, params, host)).await {
+                Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
+                Err(err) => error(
+                    if err.is::<serde_json::Error>() {
+                        -32602
+                    } else {
+                        -32000
+                    },
+                    format!("{err:#}"),
+                ),
+            };
+        }
+        if method == "task.add-many" {
+            let items = match decode_additions(&request) {
+                Ok(items) => items,
+                Err(err) => return error(-32602, err.to_string()),
+            };
+            let tasks = self.tasks.read().await.clone();
+            return match tasks.add_tasks(items).await {
+                Ok((outcomes, failure)) => {
+                    let items = outcomes
+                        .iter()
+                        .map(crate::mutation_response)
+                        .collect::<Vec<_>>();
+                    let failure =
+                        failure.map(|err| json!({"code":-32000,"message":format!("{err:#}")}));
+                    let result = crate::response(json!({"items":items,"error":failure}));
+                    json!({"jsonrpc":"2.0","id":id,"result":result})
+                }
+                Err(err) => error(-32000, format!("{err:#}")),
+            };
+        }
         let mut leaf = &*METHODS;
         for name in method.split('.') {
             let Some(child) = leaf.find_subcommand(name) else {
@@ -81,7 +124,43 @@ impl Application {
     }
 }
 
-fn decode(method: &str, leaf: &clap::Command, request: &Value) -> Result<Cli> {
+fn decode_additions(request: &Value) -> Result<Vec<(Value, agentix_task::WriteOptions)>> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Group {
+        items: Vec<Value>,
+    }
+    let Group { items } = serde_json::from_value(request["params"].clone())?;
+    ensure!(
+        (2..=32).contains(&items.len()),
+        "expected 2 to 32 task additions"
+    );
+    ensure!(
+        request["context"]["idempotency_key"].is_null(),
+        "supply a key per task"
+    );
+    let leaf = METHODS
+        .find_subcommand("task")
+        .and_then(|cmd| cmd.find_subcommand("add"))
+        .context("missing task.add method")?;
+    items
+        .into_iter()
+        .map(|params| {
+            let cli = decode(
+                "task.add",
+                leaf,
+                &json!({"params":params,"context":request["context"]}),
+            )?;
+            let Command::Task { action } = &cli.command else {
+                anyhow::bail!("expected Task command");
+            };
+            ensure!(cli.idempotency_key.is_some(), "expected a key per task");
+            Ok((crate::task_add_request(action)?, cli.options()))
+        })
+        .collect()
+}
+
+fn host_context(request: &Value) -> Result<HostContext> {
     let host: HostContext = serde_json::from_value(request["context"].clone())?;
     ensure!(
         host.cwd.is_absolute()
@@ -93,6 +172,11 @@ fn decode(method: &str, leaf: &clap::Command, request: &Value) -> Result<Cli> {
         request.get("params").is_none_or(Value::is_object),
         "Expected named JSON parameters"
     );
+    Ok(host)
+}
+
+fn decode(method: &str, leaf: &clap::Command, request: &Value) -> Result<Cli> {
+    let host = host_context(request)?;
     let mut parameters: Parameters = request
         .get("params")
         .cloned()

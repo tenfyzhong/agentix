@@ -6,7 +6,7 @@ use std::path::Path;
 
 #[test]
 fn feishu_topic_receives_codex_exit_and_resume_before_its_first_prompt() {
-    with_feishu_sdk_stack(feishu_topic_session_lifecycle_scenario());
+    with_feishu_sdk_stack(feishu_topic_session_lifecycle_scenario);
 }
 
 async fn feishu_topic_session_lifecycle_scenario() {
@@ -95,7 +95,7 @@ async fn feishu_topic_session_lifecycle_scenario() {
 
 #[test]
 fn feishu_server_presence_reaches_only_the_verified_direct_chat() {
-    with_feishu_sdk_stack(feishu_server_presence_scenario());
+    with_feishu_sdk_stack(feishu_server_presence_scenario);
 }
 
 async fn feishu_server_presence_scenario() {
@@ -189,7 +189,7 @@ async fn feishu_server_presence_scenario() {
 
 #[test]
 fn feishu_limits_session_discovery_to_the_parent_chat_and_hides_flat_chat_commands() {
-    with_feishu_sdk_stack(feishu_command_scope_scenario());
+    with_feishu_sdk_stack(feishu_command_scope_scenario);
 }
 
 async fn feishu_command_scope_scenario() {
@@ -256,7 +256,7 @@ async fn feishu_command_scope_scenario() {
 
 #[test]
 fn feishu_replaces_the_topic_root_title_after_codex_metadata_arrives() {
-    with_feishu_sdk_stack(feishu_delayed_title_scenario());
+    with_feishu_sdk_stack(feishu_delayed_title_scenario);
 }
 
 async fn feishu_delayed_title_scenario() {
@@ -313,7 +313,7 @@ async fn feishu_delayed_title_scenario() {
 
 #[test]
 fn feishu_repairs_a_saved_topic_root_on_startup_without_an_attachment() {
-    with_feishu_sdk_stack(feishu_saved_topic_title_scenario());
+    with_feishu_sdk_stack(feishu_saved_topic_title_scenario);
 }
 
 async fn feishu_saved_topic_title_scenario() {
@@ -387,7 +387,7 @@ async fn feishu_saved_topic_title_scenario() {
 
 #[test]
 fn feishu_sessions_repairs_the_remote_title_when_the_cached_title_already_matches() {
-    with_feishu_sdk_stack(feishu_sessions_title_reconciliation_scenario());
+    with_feishu_sdk_stack(feishu_sessions_title_reconciliation_scenario);
 }
 
 async fn feishu_sessions_title_reconciliation_scenario() {

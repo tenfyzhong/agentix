@@ -97,10 +97,13 @@ export function selectedTaskixConfig(config) {
     return config || process.env.TASKIX_CONFIG || taskEnvironment().TASKIX_CONFIG;
 }
 
+export const batchHint = 'Outside named workflows you must use batch with {"calls":[{"method":"...","params":{}}]} for consecutive calls needing no intervening decision. Keep independent reviews separate.';
+export const nativeWorkflowHint = 'Use one scenario per phase. For new work use job.begin {job:{title,prompt,review_policy},task:{title}}. For related PENDING_REVIEW work use job.supplement {job_id,expect_job_revision,prompt,tasks:[{key,title}],claim:key}. For ACTIVE work use job.resume {job_id,expect_job_revision,task_id}. Include the host turn. These operations check tracking and discussion. Review the Plan before task.launch {task_id,expect_task_revision,plan:{mode:"create",body}}. After verification use task.finish {task_id,expect_task_revision,expect_job_revision,evidence:[{criterion,observation}]}. Use returned revisions. On task.finish needs_decision keep valid answers and set assessment.outcome to "ready" only after verification. Include assessment.review_policy for the final Task. ' + batchHint;
+
 export const rpcToolSchema = {
     type: "object",
     properties: {
-        method: { type: "string", description: "Taskix method, e.g. project.check, context, task.list, plan.create or task.start." },
+        method: { type: "string", description: `Taskix method. Read progress with job.status or requirements with issue.inspect. ${nativeWorkflowHint} Batch accepts up to 32 calls. Use {"$id":0} for the first result ID. Stops on error without rollback.` },
         params: { type: "object", additionalProperties: true, description: "Named JSON parameters. Check task.show {id} for current_plan. Use plan.create {task, body} for the first Plan, plan.show {task} to read an existing Plan, and plan.revise {task, body} to change it. For task.start use {id}. See the Taskix command reference." },
     },
     required: ["method", "params"],
@@ -125,7 +128,7 @@ export async function runRpc(method, params, options) {
     const id = randomUUID();
     const cwd = resolve(options.cwd || process.cwd());
     const context = { cwd, session: options.session, executor: options.executor,
-        lease_token: options.token, idempotency_key: options.idempotencyKey };
+        turn_id: options.turnId, lease_token: options.token, idempotency_key: options.idempotencyKey };
     try {
         const reply = await requestTaskix({ jsonrpc: "2.0", id, method, params, context },
             { cwd, config: selectedTaskixConfig(options.config), signal: options.signal, timeout: options.timeout });
@@ -134,8 +137,8 @@ export async function runRpc(method, params, options) {
         if (reply.result?.schema_version !== 1 || !reply.result.ok) throw new Error("Unsupported Taskix result");
         return reply.result;
     } catch (error) {
-        const message = isTaskixUnavailable(error) ? "Taskix service unavailable. Start taskix serve with the selected configuration." : error.message;
-        throw Object.assign(new Error(`${method}: ${message}`, { cause: error }), { code: error.code });
+        const message = error.name === "TimeoutError" ? "Taskix service request timed out." : isTaskixUnavailable(error) ? "Taskix service unavailable. Start taskix serve with the selected configuration." : error.message;
+        throw Object.assign(new Error(`${method}: ${message}`, { cause: error }), { code: error.code, command: method });
     }
 }
 

@@ -12,20 +12,33 @@ shortened workflow.
 
 In Codex, use the bundled Taskix MCP tool for all agent Taskix operations. Pass
 the current absolute worktree path as `cwd` and the hook's session ID as
-`session_id`. For discussion selection, also pass the hook's `turn_id` as a
+`session_id`. For intake and discussion selection, also pass the hook's `turn_id` as a
 separate field. Supply a dot-separated `method` and a `params` object, for example
-`{"method":"project.check","params":{},"cwd":"/absolute/worktree","session_id":"HOST_SESSION"}`.
+`{"method":"job.status","params":{"job_id":"JOB_ID"},"cwd":"/absolute/worktree","session_id":"HOST_SESSION"}`.
 The host supplies the executor, session and current lease. Pass numbers, arrays,
 booleans and text as JSON values. If the tool or service is unavailable, report the failure to the user.
 
-After claiming a Task, check `current_plan` in the claim result or in
-`task.show`. If it is null, publish the first Plan with
-`{"method":"plan.create","params":{"task":"TASK_ID","body":"Plan text"}}`.
-Otherwise, review the existing Plan with
-`{"method":"plan.show","params":{"task":"TASK_ID"}}`. Reuse it if it still fits,
-or publish changes with `plan.revise` using the same parameters as `plan.create`.
-Use `file` only for an existing readable file. Once the Plan is ready and its
-Task's prerequisites are DONE, call `{"method":"task.start","params":{"id":"TASK_ID"}}`.
+On native hosts, prefer the [workflow methods](references/commands.md#jobbegin).
+Use the routed Project and current turn. Each method checks path policy.
+
+1. Resolve ownership, Issue and review policy. Use `job.begin` for new work,
+   `job.supplement` for related PENDING_REVIEW work or `job.resume` for an
+   ACTIVE Job. Include known tasks and dependencies at intake. The service
+   binds discussion and claims the selected Task. Resolve `needs_decision`
+   before continuing.
+2. Review the proposed or existing Plan. Call `task.launch` with its reviewed
+   text or version and hash. Execute only after receiving `EXECUTING`.
+3. Verify acceptance. Use `task.finish` with concrete evidence. It assesses
+   outcome and final review policy together. Supply missing judgments on
+   `needs_decision`. Set `assessment.outcome` to `"ready"` only after verification.
+   For the final Task include the whole Job's `assessment.review_policy`.
+   Keep approval separate.
+
+Use the latest returned revisions. Skip redundant reads and classifiers.
+For other consecutive calls needing no intervening decision, you must use
+[batch](references/commands.md#batch) in groups of up to 32. On an explicit
+unknown-method response, follow the individual commands in the reference.
+After a timeout, reconcile the original operation before issuing another write.
 
 On other hosts, use their native `taskix` tool when available. Use the CLI
 examples on shell-only hosts. Read the [command reference](references/commands.md)
