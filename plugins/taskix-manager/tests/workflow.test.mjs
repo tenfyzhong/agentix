@@ -134,6 +134,26 @@ test("workflow_requires_selection_for_multiple_pending_turns", integration, asyn
         conversation_turns: ["Build"], conversation_revision: 0 } }), /discussion candidates changed/);
 });
 
+test("manual_finish_keeps_the_lease_and_review_guards_on_invalid_assessments", integration, async t => {
+    const { call, stage, rpc } = await fixture(t);
+    await stage("Build");
+    const first = await call("job.begin", begin);
+    const started = await call("task.launch", launch(first.task));
+    const params = finish(started);
+    const submit = (outcome, review_policy = "required", overrides = {}) =>
+        call("task.finish", { ...params, ...overrides, assessment: { outcome, review_policy } });
+    await assert.rejects(submit("ready", null), /assessment\.review_policy.*required.*none/);
+    for (const outcome of ["uncertain", "failed", "done", "unverified"])
+        await assert.rejects(submit(outcome), /assessment\.outcome.*ready/);
+    await assert.rejects(submit("verified", "none"), /cannot be downgraded/);
+    await assert.rejects(submit("verified", "required", { evidence: [] }), /evidence/);
+    await assert.rejects(submit("verified", "required", { expect_task_revision: 1 }), /revision/);
+    const current = await rpc("task.show", { id: params.task_id });
+    assert.equal(current.phase, "EXECUTING");
+    assert.equal(current.revision, params.expect_task_revision);
+    assert.equal((await submit("ready")).job.status, "PENDING_REVIEW");
+});
+
 test("workflow_asks_once_preserving_a_valid_policy_on_uncertain_outcome", integration, async t => {
     const queries = [];
     const server = createServer(async (request, response) => {
@@ -161,6 +181,7 @@ test("workflow_asks_once_preserving_a_valid_policy_on_uncertain_outcome", integr
     assert.equal(answer.status, "needs_decision");
     assert.equal(answer.assessment.review_policy, "required");
     assert.equal(answer.assessment.outcome, null);
+    assert.match(answer.instruction, /assessment\.outcome.*ready/);
     assert.equal((await rpc("task.show", { id: first.task.id })).phase, "EXECUTING");
     const done = await call("task.finish", { ...params, assessment: { ...answer.assessment, outcome: "ready" } });
     assert.equal(done.job.status, "PENDING_REVIEW");

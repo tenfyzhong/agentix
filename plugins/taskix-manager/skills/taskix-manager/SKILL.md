@@ -30,7 +30,9 @@ Use the routed Project and current turn. Each method checks path policy.
    text or version and hash. Execute only after receiving `EXECUTING`.
 3. Verify acceptance. Use `task.finish` with concrete evidence. It assesses
    outcome and final review policy together. Supply missing judgments on
-   `needs_decision`. Keep approval separate.
+   `needs_decision`. Set `assessment.outcome` to `"ready"` only after verification.
+   For the final Task include the whole Job's `assessment.review_policy`.
+   Keep approval separate.
 
 Use the latest returned revisions. Skip redundant reads and classifiers.
 For other consecutive calls needing no intervening decision, you must use

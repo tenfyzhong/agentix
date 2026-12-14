@@ -100,7 +100,9 @@ With decisions disabled this submits the agent's verified result under the
 stored policy. With decisions enabled, an uncertain answer returns
 `needs_decision` without completing the Task. Inspect the missing evidence,
 keep valid answers and provide a complete `assessment` on a fresh call.
-Use `outcome: ready` only after verification. For a final Task include
+Use `"outcome": "ready"` only after verification. The service also accepts
+`"verified"` as a compatibility alias in a manual assessment. Prefer `"ready"`
+for compatibility with older services. For a final Task include
 `review_policy: required` or `none` based on the entire Job. Required review
 cannot be downgraded here. For unfinished work, assess recovery and use
 `task.pause {task_id,expect_task_revision,action,reason}` with `wait`, `block`,

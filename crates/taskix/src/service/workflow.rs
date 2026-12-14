@@ -502,8 +502,8 @@ impl Application {
         let mut done = json!({"command":"task.done","task":f.task_id,"workflow":{"expect_job_revision":f.expect_job_revision}});
         let policy = if let Some(answer) = f.assessment {
             ensure!(
-                answer.outcome == "ready",
-                "invalid: only verified work may finish"
+                matches!(answer.outcome.as_str(), "ready" | "verified"),
+                r#"invalid: assessment.outcome must be "ready" (alias "verified") after acceptance checks pass"#
             );
             json!(answer.review_policy)
         } else {
@@ -515,6 +515,7 @@ impl Application {
             {
                 return Ok(crate::response(
                     json!({"status":"needs_decision","assessment":answer,
+                            "instruction":"Keep valid answers. Set assessment.outcome to \"ready\" only after verifying all criteria. For a final Task, include assessment.review_policy for the whole Job (\"required\" or \"none\").",
                             "next":"verify_and_supply_assessment","task_id":f.task_id,"expect_task_revision":f.expect_task_revision,
                             "expect_job_revision":f.expect_job_revision,"final":context["final"]}),
                 ));
@@ -523,8 +524,11 @@ impl Application {
         };
         if context["final"] == true {
             ensure!(
-                !policy.is_null()
-                    && (context["review_policy"] != "required" || policy == "required"),
+                !policy.is_null(),
+                r#"invalid: the final Task requires assessment.review_policy ("required" or "none")"#
+            );
+            ensure!(
+                context["review_policy"] != "required" || policy == "required",
                 "conflict: required review cannot be downgraded"
             );
             done["completion_policy"] = policy;

@@ -169,6 +169,12 @@ new key. Conflicts and blocked preconditions use JSON-RPC errors. The adapter
 falls back to legacy guarded single-task intake only on method-not-found.
 No fallback follows a timeout or an ambiguous write.
 
+For a `task.finish` continuation, retain the evidence, revision guards and
+valid answers. Set `assessment.outcome` to `"ready"` after verification.
+Manual assessments also accept `"verified"` as an alias. The provider protocol
+still uses `"ready"`. A final Task requires `assessment.review_policy` for
+the entire Job and cannot downgrade required review.
+
 ### Reproducible supplement benchmark
 
 Build with `cargo build -p taskix`. To compare legacy tool calls with

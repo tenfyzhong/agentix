@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { discussionNotice } from "../discussion.mjs";
 import { lifecycleNotice } from "../lifecycle.mjs";
 import { runHook } from "../runtime.mjs";
+import { rpcToolSchema } from "../taskix-cli.mjs";
 import { startTaskix, taskService } from "./support/task-service.mjs";
 
 const root = new URL("../", import.meta.url);
@@ -35,6 +36,7 @@ test("Codex checkpoint notices direct the agent to its Taskix tool", () => {
     assert.match(discussion, /turn-1/);
     const lifecycle = lifecycleNotice({ structuredTool: true });
     assert.match(lifecycle, /"lifecycle\.classify"/);
+    assert.match(rpcToolSchema.properties.method.description, /needs_decision.*assessment\.outcome.*"ready"/);
     assert.doesNotMatch(discussion + lifecycle, /node |\.mjs/);
 });
 
@@ -414,7 +416,9 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
         plan: { mode: "create", body: "Check the transport." } });
     assert.equal(launched.task.phase, "EXECUTING");
     const verified = await run("task.finish", { task_id: launched.task.id, expect_task_revision: launched.task.revision,
-        expect_job_revision: launched.job.revision, evidence: [{ criterion: "Transport", observation: "RPC round trip passed" }] });
+        expect_job_revision: launched.job.revision, evidence: [{ criterion: "Transport", observation: "RPC round trip passed" }],
+        assessment: { outcome: "verified", review_policy: "required" } });
+    assert.equal(verified.task.status, "DONE");
     assert.equal(verified.job.status, "PENDING_REVIEW");
 });
 
