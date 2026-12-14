@@ -367,5 +367,5 @@ async fn telegram_dashboard_session_board_jobs_and_markdown_navigation_round_tri
 
 #[test]
 fn feishu_dashboard_session_board_jobs_and_markdown_navigation_round_trip() {
-    with_feishu_sdk_stack(browse_round_trip(false));
+    with_feishu_sdk_stack(|| browse_round_trip(false));
 }
