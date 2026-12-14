@@ -3,7 +3,7 @@
 The shell blocks below use the standalone Taskix CLI syntax. In Codex, use
 the Taskix MCP tool with the [structured argument rules](../SKILL.md).
 Use the same request format on every native host. Codex also takes `cwd` and
-`session_id`, plus `turn_id` for discussion classification. Select the service
+`session_id`, plus `turn_id` for intake and discussion classification. Select the service
 with `TASKIX_CONFIG`. For example:
 
 ```json
@@ -23,11 +23,9 @@ contain newlines and leading hyphens. For example,
 
 ## job.begin
 
-For a new Job with a single independent Task, use one native call after
-discussion selection. Supply the usual host fields on the outer request.
-Keep the classified title, goal and verbatim prompt. Merge all returned
-discussion guards into `job`, together with any Issue guards and review policy.
-Replace the example guards with the actual values.
+Use one service request for each phase. The examples omit host identity.
+Supply the current turn for intake. Replace the example revisions with
+`result.job.revision` and `result.task.revision` from the preceding phase.
 
 ```json
 {
@@ -35,26 +33,85 @@ Replace the example guards with the actual values.
   "params": {
     "job": {
       "title": "Verify the export",
-      "name": "Export",
-      "goal": "Confirm that the exported rows match the source",
       "prompt": "Check the export against the source",
-      "review_policy": "none",
-      "conversation_turns": ["TURN_ID"],
-      "conversation_revision": 3,
-      "conversation_target": "CLASSIFIER_TARGET"
+      "review_policy": "none"
     },
-    "task": {"title": "Compare the rows and report differences", "name": "Compare"}
+    "task": {"title": "Compare rows and report differences"}
   }
 }
 ```
 
-The manager supplies write keys. On success, use `result.job` and the claimed
-`result.task` in `PLANNING`. Check `current_plan`, batch the Plan write with
-`task.show`, then review the Plan and prerequisites before `task.start`.
-On failure inspect the successful prefix as for a batch. Reuse any records
-already created. Only fall back to the equivalent batch and separate claim
-if an older tool explicitly rejects `job.begin` as an unknown method before
-dispatch. Reconcile uncertain writes first.
+The single Task is claimed automatically. For a graph, replace `task` with
+`tasks: [{key, title, name?, depends_on?: [key]}]` and optionally `claim`
+with the key of a ready node. Omit the graph claim to register work only.
+The transaction includes up to 32 nodes, discussion binding and any claim.
+A failure rolls back the entire intake. Use `result.ids` for new IDs and
+`result.ready` for remaining ready nodes. A ready node still needs authorization.
+
+- For a related pending delivery use `job.supplement` with
+  `{job_id,expect_job_revision,prompt,tasks,claim}`. Use the verbatim additional
+  request. Old Tasks become prerequisites. Preserve the Issue and review policy.
+- For an ACTIVE Job use `job.resume` with `{job_id,expect_job_revision,task_id}`.
+  Supply `expect_task_revision` to claim an eligible TODO or system-blocked
+  Task. An existing owned lease returns its phase and available Plan.
+  Use separate recovery decisions for waiting, failed or manually blocked work.
+- To link an Issue, use `issue.inspect {id}`, read its full content and Milestone,
+  then pass `issue`, `issue_revision` and `issue_content_hash` together.
+- For `needs_decision` at intake, inspect pending turns as described below.
+  Always include the current turn. Supply `conversation_turns` and
+  `conversation_revision` inside `job` for creation or at the top level of
+  supplement/resume params. Preserve `conversation_target` when supplied.
+  Map the existing Job revision to `expect_job_revision`.
+
+## Reviewed launch and verified finish
+
+```json
+{
+  "method": "task.launch",
+  "params": {
+    "task_id": "TASK_ID",
+    "expect_task_revision": 2,
+    "plan": {"mode": "create", "body": "Compare counts and checksums."}
+  }
+}
+```
+
+For an existing Plan, review the returned Plan or read `plan.show {task}`.
+Use `mode: reuse` with the reviewed `version` and `hash`, or `mode: revise`
+with both guards and the new reviewed `body`. Wait for `EXECUTING`. For
+`plan_pending`, repair publication and retry the same request with the same
+key. Reassess any changes before starting.
+
+```json
+{
+  "method": "task.finish",
+  "params": {
+    "task_id": "TASK_ID",
+    "expect_task_revision": 4,
+    "expect_job_revision": 6,
+    "evidence": [
+      {"criterion": "Rows match", "observation": "Counts and checksums agree"}
+    ]
+  }
+}
+```
+
+With decisions disabled this submits the agent's verified result under the
+stored policy. With decisions enabled, an uncertain answer returns
+`needs_decision` without completing the Task. Inspect the missing evidence,
+keep valid answers and provide a complete `assessment` on a fresh call.
+Use `outcome: ready` only after verification. For a final Task include
+`review_policy: required` or `none` based on the entire Job. Required review
+cannot be downgraded here. For unfinished work, assess recovery and use
+`task.pause {task_id,expect_task_revision,action,reason}` with `wait`, `block`,
+`release` or `fail`. Read progress with `job.status {job_id}`.
+
+The adapter supplies write keys and retains lease secrets. For explicit
+retry across tool calls choose a unique `idempotency_key` before the first
+write and reuse it only for identical input. After adapter restart, restore
+ownership with `job.resume`. On older services, only a definite unknown
+method permits switching to individual operations. Legacy single-task
+`job.begin` needs explicit discussion guards and may return a successful prefix.
 
 ## Batch
 
@@ -80,7 +137,7 @@ Use `{"$id": 0}` as a parameter value or list element to insert the first
 call's `result.id`. Indices start at zero. For a new Job, put the complete
 `job.create` with all discussion and Issue guards first, use `"job": {"$id": 0}`
 in later calls and adjust Task indices. Keep `conversation.classify` and
-`lifecycle.classify` separate. Nested batches, `job.begin` and CLI arguments are invalid.
+`lifecycle.classify` separate. Nested batches, workflow writes and CLI arguments are invalid.
 
 The manager runs up to four adjacent independent reads together. It groups
 consecutive `task.add` calls for the same Job without explicit dependencies
@@ -281,7 +338,7 @@ taskix conversation attach --job JOB_ID --turn RELATED_TURN --turn CURRENT_TURN 
 
 `list` returns a bounded metadata index by default, including turn IDs, byte sizes, `revision`, `next_cursor`, and `complete`. `--full` includes original visible messages. Follow cursors until complete before concluding which turns are relevant. `show` retrieves one original turn and its binding. All commands require the actual host session. Attachment requires a session-associated ACTIVE Job and does not claim work or change its lifecycle.
 
-Before creation or follow-up, call the Taskix tool with `{"method":"conversation.classify","params":target}`. Codex takes the current `turn_id` from the hook notice. Pi/OMP/OpenCode supply it through their extensions. On a shell-only host, use the packaged read-only helper from the current-turn notice:
+For unresolved discussion selection or legacy creation and follow-up, call the Taskix tool with `{"method":"conversation.classify","params":target}`. Codex takes the current `turn_id` from the hook notice. Pi/OMP/OpenCode supply it through their extensions. On a shell-only host, use the packaged read-only helper from the current-turn notice:
 
 ```sh
 node /absolute/plugin/path/discussion.mjs HOST_SESSION < selection-request.json

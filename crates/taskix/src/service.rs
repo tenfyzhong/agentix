@@ -110,6 +110,7 @@ async fn run(path: &Path, logging: logging::LoggingConfig) -> Result<Value> {
         metrics,
         client_latency: client_latency::ClientLatency::default(),
         decisions: RwLock::new(Arc::new(decisions::Decisions::load(&path))),
+        generation: RwLock::new(agentix_task::new_id("config")),
         reload: Mutex::new(()),
         maintenance_error: RwLock::new(None),
     });
@@ -157,6 +158,7 @@ struct Application {
     metrics: agentix_metrics::Config,
     client_latency: client_latency::ClientLatency,
     decisions: RwLock<Arc<Result<Option<decisions::Decisions>>>>,
+    generation: RwLock<String>,
     reload: Mutex<()>,
     maintenance_error: RwLock<Option<String>>,
 }
@@ -189,6 +191,23 @@ impl RequestHandler for Endpoint {
 }
 
 impl Application {
+    async fn host_settings(&self) -> Result<Value> {
+        if std::env::var("TASKIX_TOML_SETTINGS").as_deref() != Ok("1") {
+            return Ok(Value::Null);
+        }
+        let decisions = self.decisions.read().await;
+        Ok(json!({
+            "task_language": std::env::var("TASKIX_LANG").ok(),
+            "antigravity_data_dir": std::env::var("TASKIX_ANTIGRAVITY_DATA_DIR").ok(),
+            "memory_enabled": self.location.enabled,
+            "decisions": decisions.as_ref().as_ref().ok().and_then(Option::as_ref)
+                .map(decisions::Decisions::host_settings),
+            "decision_metrics_enabled": std::env::var("TASKIX_DECISION_METRICS_ENABLED")
+                .is_ok_and(|value| matches!(value.to_ascii_lowercase().as_str(), "true" | "1")),
+            "decision_metrics_database": std::env::var("TASKIX_DECISION_METRICS_DB").ok(),
+        }))
+    }
+
     async fn dispatch(self: Arc<Self>, mut inbox: mpsc::Receiver<Request>) {
         let mut tasks = JoinSet::new();
         loop {
@@ -227,22 +246,7 @@ impl Application {
                 "memory":{"enabled":self.location.enabled},
                 "decisions": self.decision_status().await,
             })),
-            Some("host_settings") => {
-                if std::env::var("TASKIX_TOML_SETTINGS").as_deref() != Ok("1") {
-                    return Ok(Value::Null);
-                }
-                let decisions = self.decisions.read().await;
-                Ok(json!({
-                    "task_language": std::env::var("TASKIX_LANG").ok(),
-                    "antigravity_data_dir": std::env::var("TASKIX_ANTIGRAVITY_DATA_DIR").ok(),
-                    "memory_enabled": self.location.enabled,
-                    "decisions": decisions.as_ref().as_ref().ok().and_then(Option::as_ref)
-                        .map(decisions::Decisions::host_settings),
-                    "decision_metrics_enabled": std::env::var("TASKIX_DECISION_METRICS_ENABLED")
-                        .is_ok_and(|value| matches!(value.to_ascii_lowercase().as_str(), "true" | "1")),
-                    "decision_metrics_database": std::env::var("TASKIX_DECISION_METRICS_DB").ok(),
-                }))
-            }
+            Some("host_settings") => self.host_settings().await,
             Some("decision") => {
                 let config = self.decisions.read().await.clone();
                 let decisions = config
@@ -404,6 +408,7 @@ impl Application {
         }
         *self.tasks.write().await = updated;
         *self.decisions.write().await = Arc::new(Ok(decisions));
+        *self.generation.write().await = agentix_task::new_id("config");
         Ok(json!({"reloaded":true}))
     }
 }

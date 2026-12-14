@@ -13,7 +13,7 @@ const inputSchema = {
         ...rpcToolSchema.properties,
         cwd: { type: "string", description: "Absolute path of the current project or worktree." },
         session_id: { type: "string", description: "Current Codex session ID from Taskix hook context." },
-        turn_id: { type: "string", description: "Current discussion turn ID for conversation classification." },
+        turn_id: { type: "string", description: "Current discussion turn ID for job.begin, job.supplement, job.resume and conversation.classify." },
     },
     required: [...rpcToolSchema.required, "cwd", "session_id"],
     additionalProperties: false,

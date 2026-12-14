@@ -15,6 +15,9 @@ use sqlx::{
 
 use crate::{Outcome, Snapshot, TaskEvent, WriteOptions, mutations, new_id};
 
+#[path = "workflow_store.rs"]
+mod workflow;
+
 #[cfg(test)]
 #[path = "persist_tests.rs"]
 pub(crate) mod persist_tests;
@@ -490,6 +493,11 @@ impl Store {
         persist(tx, &before, &state, &command, &options, self.now()).await?;
         if matches!(command.as_str(), "project.rename" | "project.relocate") {
             crate::project_rename::rebase_registry(tx, &before, &state).await?;
+        }
+        if let Some(workflow) = request.get("workflow") {
+            result = self
+                .workflow_result(tx, workflow, &result, &options)
+                .await?;
         }
         let sequence = max_sequence(tx).await?;
         let outcome = Outcome {

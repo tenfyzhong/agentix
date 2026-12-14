@@ -383,7 +383,7 @@ for (const host of ["codex", "claude", "pi", "omp"]) {
             }
             assert.match(content, /Decision service deferred to the current Agent/);
             assert.match(content, /taskix context/);
-            assert.match(content, ["pi", "omp"].includes(host) ? /expect_revision/ : /--expect-revision/);
+            assert.match(content, ["pi", "omp"].includes(host) ? /job\.supplement.*expect_job_revision/ : /--expect-revision/);
             assert.match(content, /job_a/);
             assert.match(content, /issue_other/);
             assert.doesNotMatch(content, /Delegate once|Snapshot:|routing-classifier|routing-decision|private/);

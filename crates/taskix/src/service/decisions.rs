@@ -9,6 +9,9 @@ use std::{
 };
 use tokio::sync::{Mutex, Semaphore};
 
+#[path = "workflow_decisions.rs"]
+mod workflow;
+
 const BODY_LIMIT: usize = 24_000;
 const REPLY_LIMIT: usize = 1024 * 1024;
 

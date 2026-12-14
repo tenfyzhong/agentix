@@ -1,6 +1,6 @@
 # Taskix protocol reference
 
-This reference describes the native JSON-RPC implementation. The manager plugin adds two read-only classifiers, ordered batches and `job.begin`. A client calling Taskix through Codex uses the **tool arguments** below. A client implementing a Taskix transport needs the **service request and IPC frame** as well.
+This reference describes the native JSON-RPC implementation. The manager plugin adds two read-only classifiers and ordered batches. A client calling Taskix through Codex uses the **tool arguments** below. A client implementing a Taskix transport needs the **service request and IPC frame** as well.
 
 **Quick links** · [Tool call](#a-request-through-codex) · [Service envelope and errors](#service-request-result-and-errors) · [Plan walkthrough](#project-plan-and-task-sequence) · [Plugin classifiers](#manager-only-classifiers) · [Service methods](#service-method-catalogue) · [IPC operations](#local-ipc-v1-and-service-operations) · [Memory IPC](#memory-ipc-operations) · [Provider formats](#decision-provider-protocols)
 
@@ -140,22 +140,47 @@ Each row gives the native tool's `method` and `params`. Codex also needs the hos
 
 After a conflict or uncertain Plan write, inspect `task.show` again. If a Plan exists, review it with `plan.show` before making another write. Both Plan writes take exactly one of `body` and `file`. A `file` names an existing readable file. Passing a shell error as the file path yields a read error. For authored text, use `body` directly. The [task state machines](task-state-machines.md) describe transition preconditions.
 
-## Manager-only job.begin
+## Service workflow methods
 
-After discussion selection, [job.begin](../plugins/taskix-manager/skills/taskix-manager/references/commands.md#jobbegin)
-combines five service calls in a single native tool request. Supply guarded
-`job.create` fields under `params.job` including `prompt`, `conversation_turns`
-and `conversation_revision`. Supply only `title` and optional `name` under
-`params.task`. Each write uses its own host-derived key.
+The manager sends one JSON-RPC request per scenario. See the [workflow
+examples](../plugins/taskix-manager/skills/taskix-manager/references/commands.md#jobbegin).
+Supply `context.turn_id` on intake and `context.idempotency_key` on writes.
+The service resolves the actual path and Project. Task writes require the
+current lease token. The manager retains it privately for workflow responses.
 
-The manager runs `job.create`, then `task.add`, then concurrent `task.show`
-and `task.list` (ready only). It calls `task.claim` with `expect_revision`
-only if the same Task remains independent, unchanged and ready. Success
-returns the created Job and claimed Task in `result.job` and `result.task`,
-plus any projection warnings in `projection_pending`. Planning and execution
-remain separate. Failures use the batch error and successful prefix below.
-Earlier writes persist. A failed readiness check reports index 4 before
-dispatching the claim.
+| Method | Behavior |
+| --- | --- |
+| `job.begin` | Bind pending discussion, create a Job and graph, optionally claim one ready Task. |
+| `job.supplement` | Check the pending revision, retain the original delivery and snapshot previous dependencies. |
+| `job.resume` | Attach to ACTIVE work and return the owned Task or claim an explicitly eligible one. |
+| `task.launch` | Register and publish a reviewed Plan or verify its version and hash. Recheck the file, lease and dependencies before starting. |
+| `task.finish` | Check acceptance evidence, ask one combined decision if configured, guard both revisions and return the Job and ready Tasks. |
+| `task.pause` | Wait, block, release or fail with a reason and the owned revision. |
+| `job.status` | Read counts, ownership, blockers, Plan versions and review state. |
+| `issue.inspect` | Reconcile the selected document and return full Issue details. |
+| `session.prepare`, `session.touch` | Internal hook requests for tracking, settings, routing or lease maintenance and cancellation notices. |
+
+Intake stores one receipt and commits its graph, claim and discussion together.
+Launch uses a registration receipt followed by a guarded start because the
+filesystem has a separate commit boundary. Normal success returns `applied`.
+`plan_pending` preserves registration for retry. `needs_decision` returns
+references or partial answers. A continuation uses fresh authorization and a
+new key. Conflicts and blocked preconditions use JSON-RPC errors. The adapter
+falls back to legacy guarded single-task intake only on method-not-found.
+No fallback follows a timeout or an ambiguous write.
+
+### Reproducible supplement benchmark
+
+Build with `cargo build -p taskix`. To compare legacy tool calls with
+the three workflow calls in an isolated worktree, run the following in fish.
+
+```fish
+env AGENTIX_WORKFLOW_TASKIX=(realpath target/debug/taskix) AGENTIX_BENCH_WORKFLOW=1 node --test --test-name-pattern compare_pr plugins/taskix-manager/tests/workflow.test.mjs
+```
+
+The test reports handler calls, service requests, median and p95 over 20
+alternating pairs after warm-up. It disables model decisions and excludes
+the outer MCP transport, hooks, external work and agent generation.
 
 ## Manager-only batch
 
@@ -165,7 +190,7 @@ The manager checks all call envelopes, managed fields and reference indices
 before dispatch. Service parameter and business checks still run per call.
 Use `{"$id":0}` as a parameter value or array element to insert the first
 response's string `result.id`. Only earlier results can be referenced.
-Nested batches, `job.begin` and classifiers are excluded. See the
+Nested batches, workflow writes and classifiers are excluded. See the
 [agent example](../plugins/taskix-manager/skills/taskix-manager/references/commands.md#batch).
 
 The manager runs up to four adjacent independent reads concurrently. Each

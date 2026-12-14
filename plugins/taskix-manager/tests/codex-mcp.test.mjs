@@ -409,6 +409,13 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
     assert.equal(begun.task.phase, "PLANNING");
     assert.equal(begun.task.current_plan, null);
     assert.equal((await run("task.show", { id: begun.task.id })).lease.session_ref, session);
+    assert.equal(begun.task.lease.token, undefined);
+    const launched = await run("task.launch", { task_id: begun.task.id, expect_task_revision: begun.task.revision,
+        plan: { mode: "create", body: "Check the transport." } });
+    assert.equal(launched.task.phase, "EXECUTING");
+    const verified = await run("task.finish", { task_id: launched.task.id, expect_task_revision: launched.task.revision,
+        expect_job_revision: launched.job.revision, evidence: [{ criterion: "Transport", observation: "RPC round trip passed" }] });
+    assert.equal(verified.job.status, "PENDING_REVIEW");
 });
 
 test("installed Codex plugin records an attached /btw thread in its own linked Job", {

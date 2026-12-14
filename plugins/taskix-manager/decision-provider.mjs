@@ -6,6 +6,10 @@ const residentDecision = Symbol("resident decision");
 export async function hostEnvironment({ config = process.env.TASKIX_CONFIG, cwd, signal } = {}) {
     const settings = await requestTaskix({ op: "host_settings" }, { config, cwd, signal, timeout: 500 })
         .catch(() => null);
+    return settingsEnvironment(settings, config);
+}
+
+export function settingsEnvironment(settings, config = process.env.TASKIX_CONFIG) {
     if (!settings) return taskEnvironment(process.env, config);
     const decision = settings.decisions;
     return {

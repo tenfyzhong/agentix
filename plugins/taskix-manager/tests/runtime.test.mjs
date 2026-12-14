@@ -15,7 +15,9 @@ test("native_hook_guidance_uses_named_parameters", async () => {
     const result = await runHook({hook_event_name:"SessionStart",session_id:"s",cwd:"/work"},
         async () => ({result:{}}), {structuredTool:true,env:{TASKIX_DECISION_ENABLED:"false"}});
     const text = result.hookSpecificOutput.additionalContext;
-    assert.match(text, /job\.followup/);
+    for (const method of ["job.supplement", "job.resume", "task.launch", "task.finish", "issue.inspect"])
+        assert.ok(text.includes(method), method);
+    assert.doesNotMatch(text, /Before the final Task completes|After discussion selection/);
     assert.match(text, /issue_revision/);
     assert.match(text, /job\.begin/);
     assert.doesNotMatch(text, /--[a-z]/);
@@ -578,7 +580,7 @@ test("Pi and OMP explain pending Job followups at each prompt and protect retry 
             });
         const ctx = {cwd:"/work",sessionManager:{getSessionId:()=>"s"}};
         const result = await handlers.get("before_agent_start")({prompt:"Supplement"},ctx);
-        assert.match(result.message.content, /job\.followup/);
+        assert.match(result.message.content, /job\.supplement/);
         assert.match(result.message.content, /review_policy to none/);
         await tool.execute("followup-call",{args:["job","followup","job_previous","--prompt","Supplement"]},undefined,undefined,ctx);
         assert.equal(calls.at(-1).options.idempotencyKey, `${host}:s:followup-call`);
@@ -592,7 +594,7 @@ function assertGitDeliveryFollowupGuidance(content, native = false) {
     }
     assert.match(content, /before creating a new Job or choosing.*review policy/i);
     assert.match(content, native ? /"pending_review":true/ : /job list --pending-review/);
-    assert.match(content, native ? /job\.followup/ : /job followup/);
+    assert.match(content, native ? /job\.supplement/ : /job followup/);
     assert.match(content, /ACTIVE/);
     assert.match(content, /new Tasks/);
     assert.match(content, /dependencies/);

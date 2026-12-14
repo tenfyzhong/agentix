@@ -426,6 +426,11 @@ fn update_job(
     }
     if command == "job.followup" {
         if let Some(issue) = &state.jobs[i].issue_id {
+            ensure!(
+                request.get("workflow").is_none()
+                    || request.get("issue").is_none_or(|v| v == issue),
+                "conflict: cannot replace the original Issue"
+            );
             crate::issue::writable(state, issue)?;
         }
         return followup_job(state, i, request, options, now);
@@ -581,6 +586,26 @@ fn update_task(
         "conflict: Job is archived or cancelled"
     );
     let command = required(request, "command")?;
+    if let Some(workflow) = request.get("workflow") {
+        ensure!(
+            task.project_id == workflow["project"] && state.jobs[j].status == JobStatus::Active,
+            "conflict: expected an ACTIVE Job in this Project"
+        );
+        ensure!(
+            task.status == TaskStatus::InProgress
+                && state
+                    .leases
+                    .iter()
+                    .any(|l| l.task_id == task.id && l.executor_ref == options.actor_ref),
+            "conflict: workflow requires current ownership"
+        );
+        if let Some(revision) = workflow.get("expect_job_revision") {
+            ensure!(
+                *revision == state.jobs[j].revision,
+                "conflict: Job revision changed"
+            );
+        }
+    }
     let finish_human =
         command == "task.done" && options.actor_ref == "user:obsidian" && !task.status.terminal();
     if command != "task.claim" && !finish_human {

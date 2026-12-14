@@ -48,6 +48,7 @@ pub use model::*;
 pub use project::{ProjectDirectory, git_identity};
 pub use projection::Service;
 pub use store::Store;
+pub mod workflow;
 
 #[cfg(test)]
 mod event_retention_benchmark;

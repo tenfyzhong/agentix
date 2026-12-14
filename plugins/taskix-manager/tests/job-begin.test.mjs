@@ -17,6 +17,7 @@ function fixture(overrides = {}) {
     };
     let tool;
     const rpc = async (method, params, options) => {
+        if (method === "job.begin") throw Object.assign(new Error("Unknown method"), { code: -32601 });
         calls.push({ method, params, key: options.idempotencyKey });
         const reply = replies[method];
         if (reply instanceof Error) throw reply;
@@ -87,4 +88,26 @@ test("job_begin_never_claims_changed_or_unready_tasks_and_reports_partial_writes
     const failed = await fixture({ "task.add": new Error("rejected") }).run();
     assert.equal(failed.error.index, 1);
     assert.equal(failed.result.length, 1);
+});
+
+test("workflow_does_not_reactivate_replayed_leases_or_repeat_an_ambiguous_write", async () => {
+    let tool;
+    const seen = [];
+    const rpc = async method => {
+        seen.push(method);
+        if (method === "job.begin" && seen.length === 1) throw new Error("timed out");
+        if (method === "job.begin") return { ok: true, result: { task: { ...claimed, lease: { token: "private" } } } };
+        if (method === "task.pause") return { ok: true, result: { task: { ...claimed, revision: 3, lease: null } } };
+        throw new Error("Unexpected " + method);
+    };
+    registerExtension({ on() {}, registerTool(value) { tool = value; } }, "codex",
+        undefined, undefined, undefined, {}, rpc);
+    const ctx = { cwd: "/repo", turnId: "turn", sessionManager: { getSessionId: () => "s" } };
+    const call = (key, method, params) => tool.execute(key, { method, params }, undefined, undefined, ctx);
+    await assert.rejects(call("a", "job.begin", { job, task }), /timed out/);
+    assert.deepEqual(seen, ["job.begin"]);
+    await call("a", "job.begin", { job, task });
+    await call("b", "task.pause", { task_id: "task", expect_task_revision: 2, action: "wait", reason: "Input" });
+    await call("a", "job.begin", { job, task });
+    await assert.rejects(call("c", "task.launch", { task_id: "task" }), /Missing workflow lease/);
 });

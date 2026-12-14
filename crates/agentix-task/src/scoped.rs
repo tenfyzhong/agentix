@@ -291,7 +291,8 @@ pub(crate) async fn request_scope(conn: &mut SqliteConnection, request: &Value) 
     // Other lifecycle checks use SQL summaries of the unmaterialized siblings.
     if matches!(
         command,
-        "job.cancel"
+        "job.status"
+            | "job.cancel"
             | "job.approve"
             | "job.followup"
             | "job.delete"
@@ -316,7 +317,7 @@ pub(crate) async fn request_scope(conn: &mut SqliteConnection, request: &Value) 
     }
     if matches!(
         command,
-        "task.start" | "task.depend" | "task.retry" | "task.reopen"
+        "job.status" | "task.start" | "task.depend" | "task.retry" | "task.reopen"
     ) {
         scope.dependencies(conn, false).await?;
     }

@@ -739,6 +739,7 @@ for (const method of ['batch', 'job.begin']) {
             runner: async () => ({ result: owned ? { lease: { token: 'owned' } } : {} }),
             rpcRunner: async method => {
                 const task = { id: 'task_new', job_id: 'job', revision: 1, dependencies: [], status: 'TODO' };
+                if (method === 'job.begin') throw Object.assign(new Error('Unknown method'), { code: -32601 });
                 if (method === 'job.create') return { ok: true, result: { id: 'job' } };
                 if (method === 'task.add' || (method === 'task.show' && !owned)) return { ok: true, result: task };
                 if (method === 'task.list') return { ok: true, result: [task] };

@@ -6,6 +6,9 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{path::PathBuf, sync::LazyLock};
 
+#[path = "workflow.rs"]
+mod workflow;
+
 // Use the same method names, field names, conflicts and defaults as the
 // command model. Decode values with serde so JSON types survive dispatch.
 static METHODS: LazyLock<clap::Command> = LazyLock::new(|| {
@@ -20,6 +23,7 @@ struct HostContext {
     cwd: PathBuf,
     session: String,
     executor: String,
+    turn_id: Option<String>,
     lease_token: Option<String>,
     idempotency_key: Option<String>,
 }
@@ -47,6 +51,24 @@ impl Application {
         else {
             return error(-32600, "Invalid JSON-RPC request".into());
         };
+        if workflow::METHODS.contains(&method) {
+            let host = match host_context(&request) {
+                Ok(host) => host,
+                Err(err) => return error(-32602, err.to_string()),
+            };
+            let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+            return match self.workflow(method, params, host).await {
+                Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
+                Err(err) => error(
+                    if err.is::<serde_json::Error>() {
+                        -32602
+                    } else {
+                        -32000
+                    },
+                    format!("{err:#}"),
+                ),
+            };
+        }
         if method == "task.add-many" {
             let items = match decode_additions(&request) {
                 Ok(items) => items,
@@ -137,7 +159,7 @@ fn decode_additions(request: &Value) -> Result<Vec<(Value, agentix_task::WriteOp
         .collect()
 }
 
-fn decode(method: &str, leaf: &clap::Command, request: &Value) -> Result<Cli> {
+fn host_context(request: &Value) -> Result<HostContext> {
     let host: HostContext = serde_json::from_value(request["context"].clone())?;
     ensure!(
         host.cwd.is_absolute()
@@ -149,6 +171,11 @@ fn decode(method: &str, leaf: &clap::Command, request: &Value) -> Result<Cli> {
         request.get("params").is_none_or(Value::is_object),
         "Expected named JSON parameters"
     );
+    Ok(host)
+}
+
+fn decode(method: &str, leaf: &clap::Command, request: &Value) -> Result<Cli> {
+    let host = host_context(request)?;
     let mut parameters: Parameters = request
         .get("params")
         .cloned()

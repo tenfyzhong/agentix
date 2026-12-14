@@ -391,3 +391,88 @@ async fn archived_relative_paths_stay_inside_vault_and_render_relative_links() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn workflow_plan_does_not_flush_unrelated_pending_documents() {
+    let (_dir, service, id) = export_fixture().await;
+    service.sync().await.unwrap();
+    let service = service.with_deferred_projections();
+    let project = service.store.task_result(&id).await.unwrap()["project_id"].clone();
+    let other = service
+        .execute(
+            json!({"command":"job.create","project":project,"title":"Later"}),
+            WriteOptions::default(),
+        )
+        .await
+        .unwrap()
+        .result;
+    let (request, options, source) = launch_inputs(&service, &id).await;
+    let outcome = service.launch(request, options, source).await.unwrap();
+    assert_eq!(outcome.result["task"]["phase"], "EXECUTING");
+    assert!(
+        service
+            .store
+            .document_generation(&format!("job:{}", other["id"].as_str().unwrap()))
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+async fn launch_inputs(service: &Service, id: &str) -> (Value, WriteOptions, Value) {
+    let task = service
+        .execute(
+            json!({"command":"task.claim","task":id,"session":"s","executor":"agent:test:s"}),
+            WriteOptions::default(),
+        )
+        .await
+        .unwrap()
+        .result;
+    let options = WriteOptions {
+        actor_ref: "agent:test:s".into(),
+        session_ref: Some("s".into()),
+        lease_token: Some(task["lease"]["token"].as_str().unwrap().to_owned()),
+        expected_revision: Some(task["revision"].as_i64().unwrap()),
+        idempotency_key: Some("launch".into()),
+        ..Default::default()
+    };
+
+    (
+        json!({"command":"task.start","task":id,"workflow":{"project":task["project_id"]}}),
+        options,
+        json!({"command":"task.launch","params":{"plan":{"mode":"create","body":"Verify this."}}}),
+    )
+}
+
+#[tokio::test]
+async fn workflow_plan_retry_after_failed_publication_keeps_one_version() {
+    let (dir, service, id) = export_fixture().await;
+    service.sync().await.unwrap();
+    let service = service.with_deferred_projections();
+    let (request, options, source) = launch_inputs(&service, &id).await;
+    let state = service.store.task_document_snapshot(&id).await.unwrap();
+    let path = service
+        .safe_path(
+            &crate::naming::task_path(&state, &state.tasks[state.task_index(&id).unwrap()])
+                .unwrap(),
+        )
+        .unwrap();
+    let parent = path.parent().unwrap();
+    let backup = dir.path().join("backup");
+    std::fs::rename(parent, &backup).unwrap();
+    std::fs::write(parent, "publication blocked").unwrap();
+    let failed = service
+        .launch(request.clone(), options.clone(), source.clone())
+        .await
+        .unwrap();
+    assert_eq!(failed.result["status"], "plan_pending");
+    assert_eq!(
+        service.store.task_result(&id).await.unwrap()["phase"],
+        "PLANNING"
+    );
+    std::fs::remove_file(parent).unwrap();
+    std::fs::rename(&backup, parent).unwrap();
+    let result = service.launch(request, options, source).await.unwrap();
+    assert_eq!(result.result["task"]["phase"], "EXECUTING");
+    assert_eq!(service.plan(&id).await.unwrap()["version"], 1);
+}

@@ -896,7 +896,7 @@ for (const host of ["codex", "claude", "pi", "omp"]) for (const changed of [fals
     }
     assert.equal(requests, 1, "each host tries Jev once before main-Agent fallback");
     assert.match(content, /Decision service deferred to the current Agent/);
-    assert.match(content, host === "claude" ? /--expect-revision/ : /expect_revision/);
+    assert.match(content, host === "claude" ? /--expect-revision/ : /job\.supplement.*expect_job_revision/);
     assert.doesNotMatch(content, /Delegate once|Snapshot:/);
     const facts = JSON.parse(content.slice(content.lastIndexOf("\n") + 1));
     assert.ok(facts.candidate_ids.includes(f.job.id));

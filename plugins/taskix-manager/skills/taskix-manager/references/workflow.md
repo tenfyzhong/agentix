@@ -13,7 +13,7 @@ This is a skill setting. Do not translate generated sections. taskix stores supp
 
 ## Local tracking policy
 
-Before automatically creating or resuming tracked work, call the Taskix tool
+Use the current prompt hook’s tracking decision and the server checks on native workflow methods. When no such check covers the current path, call the Taskix tool
 with `{"method":"project.check","params":{}}` for the current directory. On a shell-only
 host, run `taskix project check --json`. If `result.tracking.enabled` is false,
 answer and work without automatic Taskix tracking. Do not register a Project,
@@ -24,23 +24,18 @@ records and lease cleanup are preserved. See the plugin README for
 
 ## Begin or resume
 
-On native hosts, after resolving ownership, Issue, review policy and discussion,
-use [job.begin](commands.md#jobbegin) for a new Job with exactly one independent
-Task that this session will claim. It performs the Job and Task writes,
-dependency and readiness checks, and guarded claim in steps 3–6 below.
-On success continue at step 7 with `result.task`. Keep the full Task graph
-when the work requires more than one Task.
+On native hosts, follow the [scenario methods](commands.md#jobbegin) first.
+Resolve ownership, Issue and review policy. Send the current turn, verbatim
+request and graph once through `job.begin` or `job.supplement`. Use `job.resume`
+for ACTIVE work. The service performs discussion selection, readiness checks
+and the requested claim. Use `task.launch` after reviewing the Plan and
+`task.finish` after acceptance checks. These methods implement the matching
+steps below. Do not repeat them with individual reads, classifiers or writes.
+Resolve a returned `needs_decision` before continuing. Group independent
+remaining calls using [batch](commands.md#batch).
 
-For other operations, native hosts must group consecutive service calls in a
-[batch](commands.md#batch) whenever their inputs and authorization are known.
-After routing and discussion selection, send the guarded Job write, known
-Task additions with dependencies, `task.show` checks and `task.list` with
-`ready: true` together. Keep sibling additions adjacent and group verification
-reads after them so the manager can combine writes and overlap independent
-reads. Inspect the results before claiming. After reviewing
-the claim, group a Plan write with the Task refresh, then verify the Plan
-and prerequisites before starting. Always stop for a decision, including
-tracking policy, classifier results, ownership and acceptance checks.
+The individual commands below apply to shell hosts, older services and
+operations outside a scenario. Preserve the same authorization rules.
 
 When the host supplies a `Taskix route`, use its selected Job and single Issue ID instead
 of repeating candidate discovery or semantic classification. `followup` still
@@ -72,11 +67,11 @@ dependencies, review policy or explicit execution authorization.
 
 Git and gh delivery requests such as `git commit`, `git push`, `gh pr create`, and `gh pr edit` also supplement a pending Job when they concern its changes, even if the prompt only says "commit" or "create a PR". Resolve that ownership before creating a Job or choosing a review policy. Use the conversation and repository/worktree evidence to confirm the delivery; if `context.previous_job` is absent, inspect the current Project with `job list --pending-review` rather than assuming the request is independent. Tool names alone do not establish relevance. For a match, run `job followup` before delivery work, then add new Tasks to the same ACTIVE Job with the old Tasks as dependencies. Preserve the whole Job's review policy: a Git-only supplement to an implementation Job still requires review. Only independent operational Jobs use `none`; unrelated requests and requests after COMPLETED get new Jobs.
 
-## Optional decision lifecycle decisions
+## Separate lifecycle decisions
 
 When `TASKIX_DECISION_ENABLED` is `true` or `1` (or legacy Typesafe enablement is configured), use the decision service first for the supported semantic decisions. The host classifies prompt intent, Job ownership, Issue association and review policy together. Apply the routed `review_policy` to new Jobs; preserve an existing `required` policy and upgrade `none` before adding code work. A confident `approve`, `reject` or `cancel` route represents the current user's explicit Job instruction, not Agent self-approval. Keep the supplied expected revision. Approval of a plan is permission to work, not delivery acceptance. Ambiguous wording returns to the main Agent.
 
-For Task transitions during work, call the Taskix tool with `{"method":"lifecycle.classify","params":input}`. On a shell-only host, invoke the read-only packaged `lifecycle.mjs` helper with the actual host session ID and a JSON input on stdin. This is a plugin operation.
+For transitions outside `task.finish` or a legacy workflow, call the Taskix tool with `{"method":"lifecycle.classify","params":input}`. On a shell-only host, invoke the read-only packaged `lifecycle.mjs` helper with the actual host session ID and a JSON input on stdin. This is a plugin operation.
 
 - `kind: "recovery"`: supply `job_id`, the verbatim current user `prompt`, and optional `task_id`. Without a Task ID decision service chooses among the existing bounded unfinished candidates. Supply the exact Task ID to reopen a DONE/CANCELLED Task. It assesses whether waiting/blocking reasons are resolved, or an explicit retry/reopen/cancel/release is requested. An unrelated reply or unresolved obstacle keeps the Task unchanged.
 - `kind: "outcome"`: supply `job_id`, the owned `task_id`, current user `prompt`, and recent visible `history` messages (`role` and `text`). Assess before deciding between continue, wait, block, fail or ready. Include concrete acceptance evidence in visible assistant text; never send raw tool output, source files, reasoning or credentials. Do not fabricate a user message or evidence to elicit the intended answer.
@@ -91,7 +86,7 @@ Disabled or incomplete configuration, provider errors, uncertainty, missing evid
 
 Hosts stage visible turns in session-local SQLite drafts before a Job exists. Discussion alone does not create a Job or an Obsidian note. Drafts survive host restarts and expire after 30 days of session inactivity. When the user requests implementation, select all and only the pending turns related to that deliverable, including earlier questions, alternatives, decisions, revisions, and the current implementation request. Do not select unrelated discussions or move turns already owned by another Job.
 
-Before `job create`, `job followup`, or continuing an ACTIVE Job, select the related turns through the Taskix tool with `{"method":"conversation.classify","params":target}`. Supply the final target title, goal, and verbatim current prompt, including `job_id` for an existing Job. In Codex pass the current `turn_id` from the hook. Pi, OMP, OpenCode, and Antigravity supply it from their session integration. On a shell-only host, use the read-only discussion helper advertised in the current-turn notice.
+For unresolved selection or individual `job create`, `job followup` or ACTIVE Job attachment, select the related turns through the Taskix tool with `{"method":"conversation.classify","params":target}`. Supply the final target title, goal, and verbatim current prompt, including `job_id` for an existing Job. In Codex pass the current `turn_id` from the hook. Pi, OMP, OpenCode, and Antigravity supply it from their session integration. On a shell-only host, use the read-only discussion helper advertised in the current-turn notice.
 
 - For `status: selected`, merge the returned `params` into the write, preserving every guard. Use them on `job create` or `job followup`; for an ACTIVE Job use `conversation attach --job JOB_ID` before execution. Keep the target and current prompt identical to the classified values. Normal routing, Issue, claim, Plan, and review gates still apply.
 - For `status: agent`, inspect `conversation.list` and read original turns with `conversation.show` or paginated `conversation.list` with `full: true`. Follow `next_cursor` until `complete` is true. Decide relevance from the full discussion and target, including alternatives that led to the final decision. Always include the current turn. In a native tool call, pass a `conversation_turns` array to `job.create` or `job.followup`, or a `turns` array to `conversation.attach`. Include the observed integer `conversation_revision` and the existing Job's integer `expect_revision`. In the CLI, repeat `--conversation-turn` or `--turn` and pass `--conversation-revision` and `--expect-revision` as applicable. If candidates or the target change, read and assess again with fresh revision guards.
@@ -162,4 +157,4 @@ identity for manual writes; do not bypass evidence rules by claiming human autho
 
 ## Job verification
 
-When the decision service is enabled, perform the completion checkpoint above before the final transition. Its selected destination is persisted as review policy. When all non-cancelled Tasks are DONE and at least one exists, `review_policy: required` Jobs enter PENDING_REVIEW, while `review_policy: none` Jobs go directly to COMPLETED. Investigation-only, document-only, and simple git commit/push Jobs use `none` and need no separate human approval to complete. Do not downgrade a Job containing code changes merely because its final Task is documentation or Git delivery. The remaining review workflow applies to `required` Jobs. Return the delivery for verification; do not approve your own delivery unless the user explicitly authorizes that verification. Inspect pending work with `job list --pending-review`; `--active` selects only ACTIVE. A reviewer uses `job approve` after acceptance or `job reject --reason` to return it to ACTIVE. Rejection preserves DONE Tasks. Reopen suitable Tasks or add repair Tasks, then verify and finish them; use `job submit` to resubmit unchanged ready work explicitly. Metadata edits and sync do not resubmit a rejected Job. Archive only COMPLETED/CANCELLED Jobs; pending review blocks Project archival. Closed Jobs do not imply accepted Issues: submit and obtain human Issue acceptance separately.
+When the decision service is enabled, `task.finish` performs the completion checkpoint. For individual transitions perform it before the final write. Its selected destination is persisted as review policy. When all non-cancelled Tasks are DONE and at least one exists, `review_policy: required` Jobs enter PENDING_REVIEW, while `review_policy: none` Jobs go directly to COMPLETED. Investigation-only, document-only, and simple git commit/push Jobs use `none` and need no separate human approval to complete. Do not downgrade a Job containing code changes merely because its final Task is documentation or Git delivery. The remaining review workflow applies to `required` Jobs. Return the delivery for verification; do not approve your own delivery unless the user explicitly authorizes that verification. Inspect pending work with `job list --pending-review`; `--active` selects only ACTIVE. A reviewer uses `job approve` after acceptance or `job reject --reason` to return it to ACTIVE. Rejection preserves DONE Tasks. Reopen suitable Tasks or add repair Tasks, then verify and finish them; use `job submit` to resubmit unchanged ready work explicitly. Metadata edits and sync do not resubmit a rejected Job. Archive only COMPLETED/CANCELLED Jobs; pending review blocks Project archival. Closed Jobs do not imply accepted Issues: submit and obtain human Issue acceptance separately.

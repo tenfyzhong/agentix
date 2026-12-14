@@ -54,6 +54,8 @@ test('Codex stages the current turn before tools and preserves its identity on S
     const event={session_id:'s',turn_id:'turn',transcript_path:path,cwd:dir};
     await runHook({...event,hook_event_name:'PreToolUse'},runner,{cacheDir:dir});
     assert.equal(captures[0]?.turn_id,'turn');
+    await runHook({...event,cwd:join(dir, 'worktree'),hook_event_name:'PreToolUse'},runner,{cacheDir:dir});
+    assert.equal(captures.length,1);
     await runHook({...event,hook_event_name:'PreToolUse'},runner,{cacheDir:dir});
     assert.equal(captures.length,1,'one draft write per initial turn, not per tool');
     await runHook({...event,hook_event_name:'Stop'},runner,{cacheDir:dir});
@@ -178,4 +180,27 @@ test("discussion_cli_recognizes_a_symlinked_plugin_directory", async t => {
     });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(JSON.parse(result.stdout).reason, "missing_target");
+});
+
+test('routing_receipts_follow_project_identity_and_config_generation', async t => {
+    const { routingReceipt } = await import('../routing-state.mjs');
+    const dir = await mkdtemp(join(tmpdir(), 'taskix-routing-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const event = { session_id: 's', turn_id: 't', cwd: '/repo', project_id: 'project', generation: 'config' };
+    await routingReceipt(event, 'write', dir);
+    assert.equal(await routingReceipt({ ...event, cwd: '/worktree' }, 'read', dir), true);
+    assert.equal(await routingReceipt({ ...event, project_id: 'other' }, 'read', dir), false);
+    assert.equal(await routingReceipt({ ...event, generation: 'new' }, 'read', dir), false);
+    await routingReceipt({ session_id: event.session_id, cwd: '/worktree' }, 'clear', dir);
+    assert.equal(await routingReceipt(event, 'read', dir), false);
+});
+
+test('discussion_decision_omits_bound_conversation_without_truncating_pending_turns', async () => {
+    const { selectDiscussion } = await import('../discussion.mjs');
+    const job = { id: 'job', title: 'Cards', prompt: 'Original', status: 'ACTIVE', revision: 3,
+        conversation: [{ text: 'x'.repeat(25000) }] };
+    const runner = async args => ({ result: args[0] === 'conversation' ? pending : job });
+    const reply = await selectDiscussion({ target: { ...target, job_id: job.id }, current_turn: 'now' },
+        { session: 's' }, runner, { env, fetch: async (_url, init) => ({ ok: true, json: async () => answer(JSON.parse(init.body)) }) });
+    assert.equal(reply.status, 'selected');
 });
