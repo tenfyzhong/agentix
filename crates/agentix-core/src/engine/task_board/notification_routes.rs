@@ -3,7 +3,7 @@ use std::{collections::HashSet, time::Duration};
 
 use agentix_task::{JobSessionRoutes, TaskEvent};
 
-use super::{error, notification_actor_owner};
+use super::{TaskNotificationRecipients, error, notification_actor_owner};
 use crate::{AgentKind, ConversationRef, Engine, EngineError, SessionId, SessionKey};
 
 const SESSION_LOOKUP_BUDGET: Duration = Duration::from_secs(1);
@@ -43,7 +43,7 @@ impl Engine {
     pub(in crate::engine) async fn task_session_destinations(
         &self,
         event: &TaskEvent,
-    ) -> Result<Vec<(ConversationRef, Option<String>)>, EngineError> {
+    ) -> Result<TaskNotificationRecipients, EngineError> {
         let job = if let Some(job_id) = event.job_id.as_deref()
             && let Some(service) = self.tasks.backend.as_deref()
         {
@@ -58,6 +58,7 @@ impl Engine {
         let owner = notification_actor_owner(event);
         let mut references = HashSet::new();
         let mut tried = HashSet::new();
+        let mut fallback_session = None;
         for (reference, backend) in session_candidates(event, job.as_ref()) {
             let Some(reference) = reference.filter(|value| !value.is_empty()) else {
                 continue;
@@ -71,11 +72,41 @@ impl Engine {
             if tried.insert(session.clone()) {
                 let routes = self.task_routes_for_session(&session, owner).await?;
                 if !routes.is_empty() {
-                    return Ok(routes);
+                    return Ok(TaskNotificationRecipients {
+                        session_title: Some(self.task_notification_title(&session).await),
+                        destinations: routes,
+                    });
                 }
+                // A direct chat may be attached to an unrelated session.
+                fallback_session.get_or_insert(session);
             }
         }
-        Ok(Vec::new())
+        let chats = self.task_notification_direct_chats(owner).await?;
+        let session_title = match fallback_session {
+            Some(session) if !chats.is_empty() => {
+                Some(self.task_notification_title(&session).await)
+            }
+            _ => None,
+        };
+        Ok(TaskNotificationRecipients {
+            session_title,
+            destinations: chats
+                .into_iter()
+                .map(|(chat, owner)| (chat, Some(owner)))
+                .collect(),
+        })
+    }
+
+    async fn task_notification_title(&self, session: &SessionId) -> String {
+        self.sessions
+            .refresh_session_title(self.agent.clone(), session)
+            .await;
+        self.sessions.await_background_title(session).await;
+        // A preview can contain prompt text that should not be copied into notifications.
+        self.sessions
+            .named_title(session)
+            .await
+            .unwrap_or_else(|| crate::engine::short_identifier(session.native_str()).to_owned())
     }
 
     async fn task_notification_session(
