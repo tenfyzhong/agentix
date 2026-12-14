@@ -21,6 +21,66 @@ const writeActions = new Set([
     "undepend",
 ]);
 
+const classifiers = new Set(["lifecycle.classify", "conversation.classify"]);
+
+function validateNativeCall({ method, params, args }) {
+    if (typeof method !== "string" || !/^[a-z][a-z-]*(?:\.[a-z][a-z-]*)*$/.test(method)
+        || !params || typeof params !== "object" || Array.isArray(params) || args !== undefined)
+        throw new Error("Taskix requires a method and named JSON params");
+    for (const key of ["config", "session", "executor", "lease_token", "actor", "json", "offline"]) {
+        if (Object.hasOwn(params, key)) throw new Error(`Parameter managed by the host: ${key}`);
+    }
+}
+
+// Only substitute explicit ID references in parameter values and ID lists.
+// Never interpolate authored text or expose arbitrary fields from a response.
+function batchParams(params, index, results) {
+    function resolveId(value) {
+        if (Array.isArray(value)) return value.map(resolveId);
+        if (!value || typeof value !== "object" || !Object.hasOwn(value, "$id")) return value;
+        const ref = value.$id;
+        if (Object.keys(value).length !== 1 || !Number.isInteger(ref) || ref < 0 || ref >= index)
+            throw new Error(`Invalid batch ID reference at index ${index}`);
+        if (!results) return value;
+        const id = results[ref].result?.id;
+        if (typeof id !== "string" || !id) throw new Error(`Batch result ${ref} has no ID`);
+        return id;
+    }
+    return Object.fromEntries(Object.entries(params).map(([key, value]) => [key, resolveId(value)]));
+}
+
+async function runBatch(params, signal, execute) {
+    const { calls } = params;
+    if (Object.keys(params).length !== 1 || !Array.isArray(calls) || !calls.length || calls.length > 32)
+        throw new Error("Taskix batch requires 1 to 32 calls");
+    // Reject malformed envelopes before committing any earlier writes.
+    for (const [index, call] of calls.entries()) {
+        if (!call || Object.keys(call).some(key => key !== "method" && key !== "params")
+            || call.method === "batch" || classifiers.has(call.method))
+            throw new Error(`Invalid batch call at index ${index}. Use a single service method and params.`);
+        validateNativeCall(call);
+        batchParams(call.params, index);
+    }
+    const result = [];
+    for (const [index, call] of calls.entries()) {
+        const { method } = call;
+        const failure = error => ({
+            ok: false, result,
+            error: { index, method, message: error?.message ?? String(error), code: error?.code },
+        });
+        try {
+            signal?.throwIfAborted();
+            const fields = batchParams(call.params, index, result);
+            const reply = await execute(index, { method, params: fields });
+            if (reply.ok === false) return failure(reply.error);
+            result.push(reply);
+        } catch (error) {
+            return failure(error);
+        }
+    }
+    return { ok: true, result };
+}
+
 function skillContext(context, env = taskEnvironment()) {
     return {
         ...context,
@@ -206,7 +266,7 @@ export async function runHook(event, runner = runTaskix, routing = {}) {
         discussion = await stageTranscript(event, runner, options, routing.cacheDir, routing);
     }
     if (operation === "session-start") {
-        const toolHint = routing.structuredTool ? " Use the Taskix MCP tool for Taskix operations." : "";
+        const toolHint = routing.structuredTool ? " Use the Taskix MCP tool for Taskix operations. Prefer batch for consecutive calls that need no intervening decision." : "";
         if (enabled) return { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: `Task session: ${event.session_id}. Taskix routes each prompt before execution. Use taskix-manager for tracked work.${toolHint} ${lifecycleNotice(routing)}` } };
         const context = await runner(["context"], options);
         return {
@@ -268,11 +328,10 @@ export function registerExtension(
     // Retries of one host call must retain the original authorization input,
     // even when the first attempt committed and released the current lease.
     const requestTokens = new Map();
-    const optionsFor = (ctx) => ({
-        cwd: ctx.cwd,
-        session: ctx.sessionManager.getSessionId(),
-        executor: `agent:${host}:${ctx.sessionManager.getSessionId()}`,
-    });
+    const optionsFor = (ctx) => {
+        const session = ctx.sessionManager.getSessionId();
+        return { cwd: ctx.cwd, session, executor: `agent:${host}:${session}` };
+    };
     const stateFor = (ctx) =>
         active?.options.session === optionsFor(ctx).session ? active : undefined;
     const pause = (state) => {
@@ -512,6 +571,70 @@ export function registerExtension(
             },
         };
     });
+    async function executeOne(toolCallId, params, options, ctx) {
+        const { method, params: fields, args } = params;
+        const native = method !== undefined;
+        let kind, command, identifier, explicitKey;
+        if (native) {
+            [kind, command] = method.split(".");
+            identifier = kind === "plan" ? fields.task : fields.id;
+            explicitKey = fields.idempotency_key;
+        } else {
+            // Older hosts can finish calls issued against the previous tool schema.
+            const parsed = parseTaskixArgs(args);
+            validateManagedOptions(args, parsed);
+            const config = parsed.options.findLast(option => option.name === "--config");
+            if (config) {
+                if (!config.value) throw new Error("--config requires a file path");
+                options.config = config.value;
+            }
+            [kind, command, identifier] = parsed.positional;
+            explicitKey = parsed.options.find(option => option.name === "--idempotency-key")?.value;
+        }
+        if (native ? classifiers.has(method) : command === "classify" && (kind === "lifecycle" || kind === "conversation")) {
+            if (!native && (args.length !== 3 || args[0] !== kind || args[1] !== command))
+                throw new Error(`${kind} classify requires exactly one JSON argument`);
+            const input = native ? fields : JSON.parse(identifier);
+            if (native) options.rpc = rpcRunner;
+            return kind === "lifecycle"
+                ? assessLifecycle(input, options, commandRunner, routing)
+                : selectDiscussion({ target: input, current_turn: stateFor(ctx)?.turn ?? ctx.turnId },
+                    options, commandRunner, routing);
+        }
+        let key;
+        if (writeActions.has(command)) {
+            if (explicitKey === undefined) options.idempotencyKey = `${host}:${options.session}:${toolCallId}`;
+            key = options.idempotencyKey ?? explicitKey;
+        }
+        const planWrite = kind === "plan" && ["create", "revise"].includes(command);
+        const taskWrite = kind === "task" && command !== "claim" && (writeActions.has(command) || command === "heartbeat");
+        if (identifier && (planWrite || taskWrite)) {
+            const currentToken = async () => {
+                const task = native ? await rpcRunner("task.show", { id: identifier }, options)
+                    : await commandRunner(["task", "show", "--", identifier], options);
+                const lease = task.result.lease;
+                return lease && lease.session_ref === options.session ? lease.token : undefined;
+            };
+            const selected = selectedTaskixConfig(options.config);
+            const service = selected && (selected.startsWith("~/") ? selected : resolve(options.cwd || process.cwd(), selected));
+            const scopedKey = key && JSON.stringify([service, options.session, key]);
+            let pending = scopedKey && requestTokens.get(scopedKey);
+            if (!pending) {
+                pending = currentToken();
+                if (scopedKey) {
+                    requestTokens.set(scopedKey, pending);
+                    if (requestTokens.size > 512) requestTokens.delete(requestTokens.keys().next().value);
+                }
+            }
+            try {
+                options.token = await pending;
+            } catch (error) {
+                if (scopedKey && requestTokens.get(scopedKey) === pending) requestTokens.delete(scopedKey);
+                throw error;
+            }
+        }
+        return native ? rpcRunner(method, fields, options) : commandRunner(args, options);
+    }
     api.registerTool({
         name: "taskix",
         label: "Task board",
@@ -519,76 +642,12 @@ export function registerExtension(
             "Manage Project/Milestone/Issue/Job/Task/Plan through taskix. Supply a method and named JSON params. The host supplies session, executor, and the current lease token. Use the taskix-manager skill for workflow and document rules.",
         parameters,
         async execute(toolCallId, params, signal, _onUpdate, ctx) {
+            if (params.method !== undefined) validateNativeCall(params);
             const options = { ...optionsFor(ctx), signal };
-            const { method, params: fields, args } = params;
-            const native = method !== undefined;
-            let kind, command, identifier, explicitKey;
-            if (native) {
-                if (typeof method !== "string" || !/^[a-z][a-z-]*(?:\.[a-z][a-z-]*)*$/.test(method)
-                    || !fields || typeof fields !== "object" || Array.isArray(fields) || args !== undefined)
-                    throw new Error("Taskix requires a method and named JSON params");
-                for (const key of ["config", "session", "executor", "lease_token", "actor", "json", "offline"]) {
-                    if (Object.hasOwn(fields, key)) throw new Error(`Parameter managed by the host: ${key}`);
-                }
-                [kind, command] = method.split(".");
-                identifier = kind === "plan" ? fields.task : fields.id;
-                explicitKey = fields.idempotency_key;
-            } else {
-                // Older hosts can finish calls issued against the previous tool schema.
-                const parsed = parseTaskixArgs(args);
-                validateManagedOptions(args, parsed);
-                const config = parsed.options.findLast(option => option.name === "--config");
-                if (config) {
-                    if (!config.value) throw new Error("--config requires a file path");
-                    options.config = config.value;
-                }
-                [kind, command, identifier] = parsed.positional;
-                explicitKey = parsed.options.find(option => option.name === "--idempotency-key")?.value;
-            }
-            if (native ? ["lifecycle.classify", "conversation.classify"].includes(method) : command === "classify" && (kind === "lifecycle" || kind === "conversation")) {
-                if (!native && (args.length !== 3 || args[0] !== kind || args[1] !== command))
-                    throw new Error(`${kind} classify requires exactly one JSON argument`);
-                const input = native ? fields : JSON.parse(identifier);
-                if (native) options.rpc = rpcRunner;
-                const result = kind === "lifecycle"
-                    ? await assessLifecycle(input, options, commandRunner, routing)
-                    : await selectDiscussion({ target: input, current_turn: stateFor(ctx)?.turn ?? ctx.turnId },
-                        options, commandRunner, routing);
-                return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
-            }
-            let key;
-            if (writeActions.has(command)) {
-                if (explicitKey === undefined) options.idempotencyKey = `${host}:${options.session}:${toolCallId}`;
-                key = options.idempotencyKey ?? explicitKey;
-            }
-            const planWrite = kind === "plan" && ["create", "revise"].includes(command);
-            const taskWrite = kind === "task" && command !== "claim" && (writeActions.has(command) || command === "heartbeat");
-            if (identifier && (planWrite || taskWrite)) {
-                const currentToken = async () => {
-                    const task = native ? await rpcRunner("task.show", { id: identifier }, options)
-                        : await commandRunner(["task", "show", "--", identifier], options);
-                    const lease = task.result.lease;
-                    return lease && lease.session_ref === options.session ? lease.token : undefined;
-                };
-                const selected = selectedTaskixConfig(options.config);
-                const service = selected && (selected.startsWith("~/") ? selected : resolve(options.cwd || process.cwd(), selected));
-                const scopedKey = key && JSON.stringify([service, options.session, key]);
-                let pending = scopedKey && requestTokens.get(scopedKey);
-                if (!pending) {
-                    pending = currentToken();
-                    if (scopedKey) {
-                        requestTokens.set(scopedKey, pending);
-                        if (requestTokens.size > 512) requestTokens.delete(requestTokens.keys().next().value);
-                    }
-                }
-                try {
-                    options.token = await pending;
-                } catch (error) {
-                    if (scopedKey && requestTokens.get(scopedKey) === pending) requestTokens.delete(scopedKey);
-                    throw error;
-                }
-            }
-            const result = native ? await rpcRunner(method, fields, options) : await commandRunner(args, options);
+            const result = params.method === "batch"
+                ? await runBatch(params.params, signal, (index, call) =>
+                    executeOne(`${toolCallId}:batch:${index}`, call, { ...options }, ctx))
+                : await executeOne(toolCallId, params, options, ctx);
             return {
                 content: [{ type: "text", text: JSON.stringify(result) }],
                 details: result,

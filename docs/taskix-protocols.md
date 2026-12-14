@@ -1,6 +1,6 @@
 # Taskix protocol reference
 
-This reference describes the native JSON-RPC implementation at commit `0673d31`. The service exposes 108 named methods. The manager plugin adds two read-only classifiers. A client calling Taskix through Codex uses the **tool arguments** below. A client implementing a Taskix transport needs the **service request and IPC frame** as well.
+This reference describes the native JSON-RPC implementation at commit `0673d31`. The service exposes 108 named methods. The manager plugin adds two read-only classifiers and ordered batches. A client calling Taskix through Codex uses the **tool arguments** below. A client implementing a Taskix transport needs the **service request and IPC frame** as well.
 
 **Quick links** · [Tool call](#a-request-through-codex) · [Service envelope and errors](#service-request-result-and-errors) · [Plan walkthrough](#project-plan-and-task-sequence) · [Plugin classifiers](#manager-only-classifiers) · [All 108 service methods](#service-method-catalogue) · [IPC operations](#local-ipc-v1-and-service-operations) · [Memory IPC](#memory-ipc-operations) · [Provider formats](#decision-provider-protocols)
 
@@ -139,6 +139,25 @@ Each row gives the native tool's `method` and `params`. Codex also needs the hos
 | Start execution | `task.start` | `{"id":"task_EXAMPLE"}` | Verify phase `EXECUTING`. Dependencies must be satisfied. |
 
 After a conflict or uncertain Plan write, inspect `task.show` again. If a Plan exists, review it with `plan.show` before making another write. Both Plan writes take exactly one of `body` and `file`. A `file` names an existing readable file. Passing a shell error as the file path yields a read error. For authored text, use `body` directly. The [task state machines](task-state-machines.md) describe transition preconditions.
+
+## Manager-only batch
+
+The native tool accepts `{"method":"batch","params":{"calls":[...]}}` with
+1–32 ordered `{method, params}` service calls. Supply the usual outer host fields.
+The manager checks all call envelopes, managed fields and reference indices
+before dispatch. Service parameter and business checks still run per call.
+Use `{"$id":0}` as a parameter value or array element to insert the first
+response's string `result.id`. Only earlier results can be referenced.
+Nested batches and classifiers are excluded. See the
+[agent example](../plugins/taskix-manager/skills/taskix-manager/references/commands.md#batch).
+
+One host call still issues individual service requests, including any lease
+lookups. Each generated write key includes the zero-based call index. On
+success, `{ok:true, result:[...]}` contains the full ordered Taskix envelopes.
+An execution failure stops dispatch and returns `ok:false`, the successful
+prefix in `result`, and `error` with `index`, `method`, `message` and optional
+`code`. MCP marks the result as an error. Earlier commits persist. Check
+state after a timeout before retrying any write under a new host call ID.
 
 ## Manager-only classifiers
 

@@ -24,6 +24,15 @@ records and lease cleanup are preserved. See the plugin README for
 
 ## Begin or resume
 
+On hosts with a native Taskix tool, group consecutive service calls in a
+[batch](commands.md#batch) whenever their inputs and authorization are known.
+After routing and discussion selection, send the guarded Job write, known
+Task additions with dependencies, `task.show` checks and `task.list` with
+`ready: true` together. Inspect the results before claiming. After reviewing
+the claim, group a Plan write with the Task refresh, then verify the Plan
+and prerequisites before starting. Always stop for a decision, including
+tracking policy, classifier results, ownership and acceptance checks.
+
 When the host supplies a `Taskix route`, use its selected Job and single Issue ID instead
 of repeating candidate discovery or semantic classification. `followup` still
 requires `job followup` with the supplied `--expect-revision`; `resume` continues an ACTIVE Job and

@@ -23,7 +23,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
         try {
             const result = await tool(`${instance}:${extra.requestId}`, request.params.arguments, identity, extra.signal);
             outcome = result.details?.ok === false ? 'error' : 'success';
-            return { content: result.content };
+            return { content: result.content, isError: outcome === 'error' };
         } finally {
             void reportClientLatency({ client: identity?.client, activity: 'mcp',
                 duration_ms: performance.now() - started, outcome }, identity?.cwd);

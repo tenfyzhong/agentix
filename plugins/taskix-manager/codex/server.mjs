@@ -44,7 +44,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { requestId, 
             cwd, turnId: turn_id, sessionManager: { getSessionId: () => session_id },
         });
         outcome = result.details?.ok === false ? "error" : "success";
-        return { content: result.content, structuredContent: result.details };
+        return { content: result.content, structuredContent: result.details, isError: outcome === "error" };
     } catch (error) {
         return { isError: true, content: [{ type: "text", text: error.message }] };
     } finally {

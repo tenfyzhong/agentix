@@ -727,6 +727,33 @@ test('opencode2 restored execution starts renewal only after a new successful st
     await cleanup();
 });
 
+test('opencode_restores_renewal_after_a_batch_claim_even_if_a_later_call_fails', async () => {
+    const first = fixture(), stop = await first.start();
+    await first.prompt('s', 'msg_original');
+    const store = structuredClone(first.store);
+    await stop();
+    let owned = false;
+    const f = fixture({
+        store,
+        runner: async () => ({ result: owned ? { lease: { token: 'owned' } } : {} }),
+        rpcRunner: async method => {
+            if (method !== 'task.claim') throw new Error('Read failed');
+            owned = true;
+            return { ok: true, result: { id: 'task_new' } };
+        },
+    });
+    const cleanup = await f.start();
+    await f.hooks.get('context')({ sessionID: 's', system: [] });
+    assert.equal(f.timers.size, 0);
+    const result = await f.tools.get('taskix').execute({ method: 'batch', params: { calls: [
+        { method: 'task.claim', params: { id: 'task_new' } },
+        { method: 'task.show', params: { id: 'task_new' } },
+    ] } }, { sessionID: 's', id: 'call_batch' });
+    assert.equal(JSON.parse(result.content).ok, false);
+    assert.equal(f.timers.size, 1);
+    await cleanup();
+});
+
 test('opencode2 Taskix uses direct native calls so CodeMode cannot alias independent write identities', async () => {
     const f = fixture(),
         cleanup = await f.start();

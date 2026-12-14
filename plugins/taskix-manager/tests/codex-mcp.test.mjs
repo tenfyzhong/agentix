@@ -158,6 +158,36 @@ test("codex_sends_named_json_rpc_parameters_to_the_service", {
     assert.equal(calls[0].args, undefined);
 });
 
+test("codex_batch_reports_committed_results_and_stops_at_the_first_error", {
+    skip: process.platform === "win32",
+}, async t => {
+    const requests = [];
+    const { root: cwd, config } = await taskService(t, request => {
+        requests.push(request);
+        const reply = { jsonrpc: "2.0", id: request.id };
+        if (request.method === "task.add")
+            return { ...reply, error: { code: -32000, message: "Task rejected" } };
+        return { ...reply, result: { schema_version: 1, ok: true, sequence: 7, result: { id: "job_one" } } };
+    });
+    const call = await connect(t, { ...process.env, HOME: cwd, TASKIX_CONFIG: config });
+    const response = await call({ cwd, session_id: "native", method: "batch", params: { calls: [
+        { method: "job.create", params: { title: "Example" } },
+        { method: "task.add", params: { job: { $id: 0 }, title: "Test" } },
+        { method: "task.list", params: { job: { $id: 0 } } },
+    ] } });
+    assert.deepEqual(requests.map(r => r.method), ["job.create", "task.add"]);
+    assert.equal(requests[1].params.job, "job_one");
+    assert.equal(response.isError, true);
+    const details = JSON.parse(response.content[0].text);
+    assert.deepEqual(response.structuredContent, details);
+    assert.equal(details.ok, false);
+    assert.equal(details.error.index, 1);
+    assert.equal(details.error.method, "task.add");
+    assert.match(details.error.message, /Task rejected/);
+    assert.equal(details.result.length, 1);
+    assert.equal(details.result[0].sequence, 7);
+});
+
 test("codex_rejects_host_settings_and_legacy_args_before_dispatch", async t => {
     const cwd = await mkdtemp(join(tmpdir(), "codex-invalid-rpc-"));
     t.after(() => rm(cwd, { recursive: true, force: true }));
@@ -226,7 +256,15 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
     assert.equal(scalarTurn.isError, true);
     assert.match(scalarTurn.content[0].text, /invalid type.*sequence/);
     assert.deepEqual(await run("job.list", { project: project.id }), []);
-    const job = await run("job.create", create);
+    const [creation, addition, ready] = await run("batch", { calls: [
+        { method: "job.create", params: create },
+        { method: "task.add", params: { job: { $id: 0 }, title: "MCP task" } },
+        { method: "task.list", params: { job: { $id: 0 }, ready: true } },
+    ] });
+    const job = await run("job.show", { id: creation.result.id });
+    const task = addition.result;
+    assert.equal(task.job_id, job.id);
+    assert.deepEqual(ready.result.map(entry => entry.id), [task.id]);
     assert.equal((await run("conversation.show", { turn: "turn-1" })).job_id, job.id);
     const otherScope = { session_id: "unrelated-session" };
     const staged = await invoke("hook.record", { file: messages }, otherScope);
@@ -239,7 +277,6 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
     assert.equal(foreignAttach.isError, true);
     assert.match(foreignAttach.content[0].text, /Job belongs to another session/);
     assert.equal((await run("job.show", { id: job.id })).revision, job.revision);
-    const task = await run("task.add", { job: job.id, title: "MCP task" });
     assert.equal((await run("task.list", { job: job.id }))[0].id, task.id);
     const claimed = await run("task.claim", { id: task.id });
     const rejected = await invoke("plan.create", { task: task.id, body: "Wrong session" }, { session_id: "another-session" });

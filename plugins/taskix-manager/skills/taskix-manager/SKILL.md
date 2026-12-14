@@ -18,6 +18,11 @@ separate field. Supply a dot-separated `method` and a `params` object, for examp
 The host supplies the executor, session and current lease. Pass numbers, arrays,
 booleans and text as JSON values. If the tool or service is unavailable, report the failure to the user.
 
+On native hosts, prefer one `batch` tool call for consecutive operations that
+need no intervening decision. After discussion selection, group `job.create`,
+`task.add` and verification reads using [batch ID references](references/commands.md#batch).
+Keep tracking checks, classifiers and any required review separate.
+
 After claiming a Task, check `current_plan` in the claim result or in
 `task.show`. If it is null, publish the first Plan with
 `{"method":"plan.create","params":{"task":"TASK_ID","body":"Plan text"}}`.

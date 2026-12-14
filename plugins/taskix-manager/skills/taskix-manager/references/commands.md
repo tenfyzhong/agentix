@@ -21,11 +21,43 @@ booleans such as `ready` retain their JSON types. A body or search query may
 contain newlines and leading hyphens. For example,
 `{"method":"memory.search","params":{"query":"--json"}}` searches for literal text.
 
+## Batch
+
+Use one native tool call for 1–32 ordered service calls. Supply host fields
+once on the outer request. For example, after selecting an existing Job,
+add two Tasks and check which can start.
+
+```json
+{
+  "method": "batch",
+  "params": {
+    "calls": [
+      {"method": "task.add", "params": {"job": "JOB_ID", "name": "Build", "title": "Build and test the API"}},
+      {"method": "task.add", "params": {"job": "JOB_ID", "name": "Integrate", "title": "Verify the client", "dependencies": [{"$id": 0}]}},
+      {"method": "task.list", "params": {"job": "JOB_ID", "ready": true}}
+    ]
+  }
+}
+```
+
+Use `{"$id": 0}` as a parameter value or list element to insert the first
+call's `result.id`. Indices start at zero. For a new Job, put the complete
+`job.create` with all discussion and Issue guards first, use `"job": {"$id": 0}`
+in later calls and adjust Task indices. Keep `conversation.classify` and
+`lifecycle.classify` separate. Nested batches and CLI arguments are invalid.
+
+Read `result` as an ordered array of successful Taskix envelopes. On
+`ok: false`, check `error.index`, `error.method` and `error.message`. Earlier
+writes remain committed and later calls are skipped. Reconcile uncertain
+writes before retrying. Avoid replaying successful steps under a new call ID.
+
+## Decision configuration
+
 Provider identity (`TASKIX_DECISION_PROVIDER`) is separate from protocol (`TASKIX_DECISION_PROTOCOL=typesafe|openai_decisions|gemini`). Built-ins default to their matching protocol; third parties supply protocol, endpoint, key and model. See the [decision configuration guide](https://github.com/tenfyzhong/agentix/blob/main/docs/decision-providers.md).
 
 Optional host routing uses `TASKIX_DECISION_ENABLED=true`, `TASKIX_DECISION_URL` (full evaluation endpoint), and `TASKIX_DECISION_API_KEY`. Missing configuration preserves the existing workflow. A confident host `Taskix route` supplies selected Job/single Issue ID; use those in the normal guarded commands below. Uncertain or failed classification returns directly to the current main Agent without a classifier subagent. Read the selected Job and pass its current revision with `--expect-revision` on fallback followup.
 
-Issue and Milestone commands:
+## Issue and Milestone commands
 
 ```sh
 taskix milestone create --project prj_ID --title 'MVP' --goal 'Ship login' --order 1 --due-date 2026-10-20 --json
