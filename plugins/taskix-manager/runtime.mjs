@@ -22,8 +22,16 @@ const writeActions = new Set([
 ]);
 
 const classifiers = new Set(["lifecycle.classify", "conversation.classify"]);
+// Keep unknown methods, implicit registration, sync and lifecycle changes as barriers.
+const batchReads = new Set([
+    "project.show", "project.list", "job.show", "job.list", "task.show", "task.list",
+    "plan.show", "issue.show", "issue.list", "milestone.show", "milestone.list",
+    "conversation.show", "conversation.list", "event.list",
+]);
+const readConcurrency = 4;
 
 function validateNativeCall({ method, params, args }) {
+    if (method === "task.add-many") throw new Error("Use batch for grouped task additions");
     if (typeof method !== "string" || !/^[a-z][a-z-]*(?:\.[a-z][a-z-]*)*$/.test(method)
         || !params || typeof params !== "object" || Array.isArray(params) || args !== undefined)
         throw new Error("Taskix requires a method and named JSON params");
@@ -34,46 +42,103 @@ function validateNativeCall({ method, params, args }) {
 
 // Only substitute explicit ID references in parameter values and ID lists.
 // Never interpolate authored text or expose arbitrary fields from a response.
-function batchParams(params, index, results) {
+function batchParams(params, index, lookup) {
     function resolveId(value) {
         if (Array.isArray(value)) return value.map(resolveId);
         if (!value || typeof value !== "object" || !Object.hasOwn(value, "$id")) return value;
         const ref = value.$id;
         if (Object.keys(value).length !== 1 || !Number.isInteger(ref) || ref < 0 || ref >= index)
             throw new Error(`Invalid batch ID reference at index ${index}`);
-        if (!results) return value;
-        const id = results[ref].result?.id;
-        if (typeof id !== "string" || !id) throw new Error(`Batch result ${ref} has no ID`);
-        return id;
+        return lookup(ref);
     }
     return Object.fromEntries(Object.entries(params).map(([key, value]) => [key, resolveId(value)]));
 }
 
-async function runBatch(params, signal, execute) {
+function validateBatch(params) {
     const { calls } = params;
     if (Object.keys(params).length !== 1 || !Array.isArray(calls) || !calls.length || calls.length > 32)
         throw new Error("Taskix batch requires 1 to 32 calls");
     // Reject malformed envelopes before committing any earlier writes.
-    for (const [index, call] of calls.entries()) {
+    return calls.map((call, index) => {
         if (!call || Object.keys(call).some(key => key !== "method" && key !== "params")
             || call.method === "batch" || classifiers.has(call.method))
             throw new Error(`Invalid batch call at index ${index}. Use a single service method and params.`);
         validateNativeCall(call);
-        batchParams(call.params, index);
+        let lastRef = -1;
+        batchParams(call.params, index, ref => { lastRef = Math.max(lastRef, ref); });
+        return { ...call, lastRef };
+    });
+}
+
+function siblingAdditions(calls, start, resolve) {
+    const items = [];
+    for (let i = start; i < calls.length; i++) {
+        const { method, params, lastRef } = calls[i];
+        if (method !== "task.add" || lastRef >= start || params.dependencies?.length) break;
+        // A bad later reference must not prevent an earlier write from running.
+        let fields;
+        try { fields = resolve(i); } catch { break; }
+        if (typeof fields.job !== "string" || (items.length && fields.job !== items[0].job)) break;
+        items.push(fields);
     }
+    return items;
+}
+
+async function runBatch(params, signal, execute, addMany) {
+    const calls = validateBatch(params);
     const result = [];
-    for (const [index, call] of calls.entries()) {
-        const { method } = call;
-        const failure = error => ({
-            ok: false, result,
-            error: { index, method, message: error?.message ?? String(error), code: error?.code },
-        });
+    const resolve = index => batchParams(calls[index].params, index, ref => {
+        const id = result[ref].result?.id;
+        if (typeof id !== "string" || !id) throw new Error(`Batch result ${ref} has no ID`);
+        return id;
+    });
+    const failure = error => ({
+        ok: false, result,
+        error: { index: result.length, method: calls[result.length].method,
+            message: error?.message ?? String(error), code: error?.code },
+    });
+    let canGroup = true;
+    while (result.length < calls.length) {
+        const start = result.length;
+        const { method } = calls[start];
         try {
             signal?.throwIfAborted();
-            const fields = batchParams(call.params, index, result);
-            const reply = await execute(index, { method, params: fields });
-            if (reply.ok === false) return failure(reply.error);
-            result.push(reply);
+            if (canGroup && method === "task.add") {
+                const items = siblingAdditions(calls, start, resolve);
+                if (items.length > 1) {
+                    let group;
+                    try {
+                        group = await addMany(start, items);
+                    } catch (error) {
+                        // Only decode failures guarantee that no write was dispatched.
+                        if (![-32601, -32602].includes(error.code)) throw error;
+                        canGroup = false;
+                        continue;
+                    }
+                    if (!Array.isArray(group?.items) || (group.error
+                        ? group.items.length >= items.length : group.items.length !== items.length))
+                        throw new Error("Invalid task.add-many response");
+                    result.push(...group.items);
+                    if (group.error) return failure(group.error);
+                    continue;
+                }
+            }
+            let end = start + 1;
+            if (batchReads.has(method)) {
+                while (end < calls.length && end - start < readConcurrency &&
+                    batchReads.has(calls[end].method) && calls[end].lastRef < start) end++;
+            }
+            // Drain the entire read window, then expose only the ordered successful prefix.
+            const replies = await Promise.allSettled(calls.slice(start, end).map(async (call, offset) => {
+                signal?.throwIfAborted();
+                const index = start + offset;
+                return execute(index, { method: call.method, params: resolve(index) });
+            }));
+            for (const reply of replies) {
+                if (reply.status === "rejected") return failure(reply.reason);
+                if (reply.value.ok === false) return failure(reply.value.error);
+                result.push(reply.value);
+            }
         } catch (error) {
             return failure(error);
         }
@@ -571,6 +636,7 @@ export function registerExtension(
             },
         };
     });
+    const writeKey = (session, callId) => `${host}:${session}:${callId}`;
     async function executeOne(toolCallId, params, options, ctx) {
         const { method, params: fields, args } = params;
         const native = method !== undefined;
@@ -603,7 +669,7 @@ export function registerExtension(
         }
         let key;
         if (writeActions.has(command)) {
-            if (explicitKey === undefined) options.idempotencyKey = `${host}:${options.session}:${toolCallId}`;
+            if (explicitKey === undefined) options.idempotencyKey = writeKey(options.session, toolCallId);
             key = options.idempotencyKey ?? explicitKey;
         }
         const planWrite = kind === "plan" && ["create", "revise"].includes(command);
@@ -644,9 +710,16 @@ export function registerExtension(
         async execute(toolCallId, params, signal, _onUpdate, ctx) {
             if (params.method !== undefined) validateNativeCall(params);
             const options = { ...optionsFor(ctx), signal };
+            const stepId = index => `${toolCallId}:batch:${index}`;
+            const addMany = async (start, fields) => {
+                const items = fields.map((params, offset) => ({
+                    idempotency_key: writeKey(options.session, stepId(start + offset)), ...params,
+                }));
+                return (await rpcRunner("task.add-many", { items }, options)).result;
+            };
             const result = params.method === "batch"
                 ? await runBatch(params.params, signal, (index, call) =>
-                    executeOne(`${toolCallId}:batch:${index}`, call, { ...options }, ctx))
+                    executeOne(stepId(index), call, { ...options }, ctx), addMany)
                 : await executeOne(toolCallId, params, options, ctx);
             return {
                 content: [{ type: "text", text: JSON.stringify(result) }],

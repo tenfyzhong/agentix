@@ -205,7 +205,51 @@ async fn task_add_rpc_creates_dependencies_atomically() {
         .await
         .unwrap();
     assert_eq!(cli["result"]["dependencies"], expected, "{cli}");
+    check_grouped_additions(&client, dir.path(), job).await;
     server.kill().await.unwrap();
+}
+
+async fn check_grouped_additions(client: &IpcClient, cwd: &std::path::Path, job: &Value) {
+    let call = async |method: &str, params: Value| {
+        client
+            .call(json!({
+                "jsonrpc":"2.0", "id":2, "method":method, "params":params,
+                "context":{"cwd":cwd,"session":"rpc-test","executor":"agent:codex:rpc-test"}
+            }))
+            .await
+            .unwrap()
+    };
+    let a = json!({"job":job,"title":"A","idempotency_key":"task-a"});
+    let b = json!({"job":job,"title":"B","idempotency_key":"task-b"});
+    let bad = json!({"job":job,"title":"conflict","idempotency_key":"task-a"});
+    let params =
+        json!({"items":[a,b,bad,{"job":job,"title":"Skipped","idempotency_key":"task-c"}]});
+    let before = call("job.show", json!({"id":job})).await;
+    let reply = call("task.add-many", params.clone()).await;
+    let group = &reply["result"]["result"];
+    assert_eq!(group["items"].as_array().map(Vec::len), Some(2), "{reply}");
+    assert_eq!(group["error"]["code"], -32000);
+    let items = &group["items"];
+    assert_eq!(items[0]["result"]["last_session"], "rpc-test");
+    assert_eq!(
+        items[1]["result"]["position"].as_i64(),
+        items[0]["result"]["position"].as_i64().map(|n| n + 1)
+    );
+    assert_eq!(call("task.add-many", params).await, reply);
+    assert_eq!(call("task.add", b).await["result"], items[1]);
+    let after = call("job.show", json!({"id":job})).await;
+    assert_eq!(
+        after["result"]["result"]["revision"].as_i64(),
+        before["result"]["result"]["revision"]
+            .as_i64()
+            .map(|n| n + 2)
+    );
+    let invalid = call(
+        "task.add-many",
+        json!({"items":[a,{"job":job,"title":"X","session":"other"}]}),
+    )
+    .await;
+    assert_eq!(invalid["error"]["code"], -32602);
 }
 
 async fn start(command: &mut tokio::process::Command, client: &IpcClient) -> tokio::process::Child {

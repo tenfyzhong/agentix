@@ -1,8 +1,8 @@
 # Taskix protocol reference
 
-This reference describes the native JSON-RPC implementation at commit `0673d31`. The service exposes 108 named methods. The manager plugin adds two read-only classifiers and ordered batches. A client calling Taskix through Codex uses the **tool arguments** below. A client implementing a Taskix transport needs the **service request and IPC frame** as well.
+This reference describes the native JSON-RPC implementation. The manager plugin adds two read-only classifiers and ordered batches. A client calling Taskix through Codex uses the **tool arguments** below. A client implementing a Taskix transport needs the **service request and IPC frame** as well.
 
-**Quick links** · [Tool call](#a-request-through-codex) · [Service envelope and errors](#service-request-result-and-errors) · [Plan walkthrough](#project-plan-and-task-sequence) · [Plugin classifiers](#manager-only-classifiers) · [All 108 service methods](#service-method-catalogue) · [IPC operations](#local-ipc-v1-and-service-operations) · [Memory IPC](#memory-ipc-operations) · [Provider formats](#decision-provider-protocols)
+**Quick links** · [Tool call](#a-request-through-codex) · [Service envelope and errors](#service-request-result-and-errors) · [Plan walkthrough](#project-plan-and-task-sequence) · [Plugin classifiers](#manager-only-classifiers) · [Service methods](#service-method-catalogue) · [IPC operations](#local-ipc-v1-and-service-operations) · [Memory IPC](#memory-ipc-operations) · [Provider formats](#decision-provider-protocols)
 
 ## Interfaces and versions
 
@@ -151,8 +151,27 @@ response's string `result.id`. Only earlier results can be referenced.
 Nested batches and classifiers are excluded. See the
 [agent example](../plugins/taskix-manager/skills/taskix-manager/references/commands.md#batch).
 
-One host call still issues individual service requests, including any lease
-lookups. Each generated write key includes the zero-based call index. On
+The manager runs up to four adjacent independent reads concurrently. Each
+window ends before a write, a reference into that window or an operation
+outside the read allowlist. Already dispatched reads can finish after an error.
+The manager reports the first failure in input order and skips later windows.
+
+Consecutive `task.add` calls for one Job with no explicit prerequisites use
+one `task.add-many` RPC. The adapter sends each item's original write key.
+Services without this method return `-32601`. Both that error and a
+pre-dispatch decoding error (`-32602`) allow serial fallback. Transport
+failures never trigger automatic replay. Other writes and lease lookups
+retain their usual RPCs.
+
+For an exact unlinked Job ID, the service uses one SQLite write transaction
+and one savepoint per addition. Each Task retains its receipt, sequence and
+events. A failed step rolls back to its savepoint and the service commits
+the successful prefix. Linked Issues, ID prefixes and missing Jobs take
+the regular per-item path for document reconciliation and replay checks.
+The service reply's inner result contains `items` (successful envelopes)
+and `error` (null or a code and message for the next item).
+
+Each generated write key includes the zero-based call index. On
 success, `{ok:true, result:[...]}` contains the full ordered Taskix envelopes.
 An execution failure stops dispatch and returns `ok:false`, the successful
 prefix in `result`, and `error` with `index`, `method`, `message` and optional
@@ -240,6 +259,7 @@ Methods below are available at the service JSON-RPC boundary. Required and optio
 | Method | Required | Optional | Operation |
 | --- | --- | --- | --- |
 | `task.add` | `job: string`<br>`title: string` | `name: string`<br>`dependencies: string[]=[]` | Create a Task with its dependency links in one transaction and generate its note without publishing a Plan. |
+| `task.add-many` | `items: object[]` | — | Internal RPC for [manager batches](#manager-only-batch). Supply 2–32 independent `task.add` parameter objects for one Job, each with its own `idempotency_key`. |
 | `task.update` | `id: string` | `name: string`<br>`title: string`<br>`position: integer` | Change a Task's display name, title, or board position. |
 | `task.list` | — | `job: string`<br>`ready: boolean=false`<br>`status: string` | List Tasks, optionally filtered by Job, Project, status, or readiness. |
 | `task.show` | `id: string` | — | Show a Task's status, dependencies, Plan reference, and current lease. |

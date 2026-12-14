@@ -47,6 +47,26 @@ impl Application {
         else {
             return error(-32600, "Invalid JSON-RPC request".into());
         };
+        if method == "task.add-many" {
+            let items = match decode_additions(&request) {
+                Ok(items) => items,
+                Err(err) => return error(-32602, err.to_string()),
+            };
+            let tasks = self.tasks.read().await.clone();
+            return match tasks.add_tasks(items).await {
+                Ok((outcomes, failure)) => {
+                    let items = outcomes
+                        .iter()
+                        .map(crate::mutation_response)
+                        .collect::<Vec<_>>();
+                    let failure =
+                        failure.map(|err| json!({"code":-32000,"message":format!("{err:#}")}));
+                    let result = crate::response(json!({"items":items,"error":failure}));
+                    json!({"jsonrpc":"2.0","id":id,"result":result})
+                }
+                Err(err) => error(-32000, format!("{err:#}")),
+            };
+        }
         let mut leaf = &*METHODS;
         for name in method.split('.') {
             let Some(child) = leaf.find_subcommand(name) else {
@@ -79,6 +99,42 @@ impl Application {
             Err(err) => error(-32000, format!("{err:#}")),
         }
     }
+}
+
+fn decode_additions(request: &Value) -> Result<Vec<(Value, agentix_task::WriteOptions)>> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Group {
+        items: Vec<Value>,
+    }
+    let Group { items } = serde_json::from_value(request["params"].clone())?;
+    ensure!(
+        (2..=32).contains(&items.len()),
+        "expected 2 to 32 task additions"
+    );
+    ensure!(
+        request["context"]["idempotency_key"].is_null(),
+        "supply a key per task"
+    );
+    let leaf = METHODS
+        .find_subcommand("task")
+        .and_then(|cmd| cmd.find_subcommand("add"))
+        .context("missing task.add method")?;
+    items
+        .into_iter()
+        .map(|params| {
+            let cli = decode(
+                "task.add",
+                leaf,
+                &json!({"params":params,"context":request["context"]}),
+            )?;
+            let Command::Task { action } = &cli.command else {
+                anyhow::bail!("expected Task command");
+            };
+            ensure!(cli.idempotency_key.is_some(), "expected a key per task");
+            Ok((crate::task_add_request(action)?, cli.options()))
+        })
+        .collect()
 }
 
 fn decode(method: &str, leaf: &clap::Command, request: &Value) -> Result<Cli> {

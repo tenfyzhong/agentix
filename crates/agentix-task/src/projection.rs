@@ -160,6 +160,41 @@ impl Service {
         Ok(json!({"documents":self.config.documents,"notes":notes}))
     }
 
+    /// Group sibling creations while retaining each mutation's receipt and event.
+    /// A rejected item rolls back to its savepoint and ends the successful prefix.
+    pub async fn add_tasks(
+        &self,
+        items: Vec<(Value, WriteOptions)>,
+    ) -> Result<(Vec<Outcome>, Option<anyhow::Error>)> {
+        ensure!((2..=32).contains(&items.len()), "invalid task group size");
+        let job = required(&items[0].0, "job")?;
+        for (request, _) in &items {
+            ensure!(
+                request["command"] == "task.add"
+                    && request["job"] == job
+                    && request.get("dependencies").is_none(),
+                "expected independent task additions to one Job"
+            );
+        }
+        self.store.reap_expired().await?;
+        if let Some((mut outcomes, failure)) = self.store.try_add_tasks(job, &items).await? {
+            if let Some(last) = outcomes.last_mut() {
+                self.sync_mutation_outcome("task.add", last).await?;
+            }
+            return Ok((outcomes, failure));
+        }
+        // Linked Issues require document reconciliation. Keep the normal guarded
+        // path there, including its receipt check before any vault access.
+        let mut outcomes = Vec::with_capacity(items.len());
+        for (request, options) in items {
+            match self.execute(request, options).await {
+                Ok(outcome) => outcomes.push(outcome),
+                Err(error) => return Ok((outcomes, Some(error))),
+            }
+        }
+        Ok((outcomes, None))
+    }
+
     #[allow(clippy::too_many_lines)] // Keep document observation, replay and guarded writes in one boundary.
     pub async fn execute(&self, mut request: Value, mut options: WriteOptions) -> Result<Outcome> {
         crate::issue::validate_public_hashes(&request)?;

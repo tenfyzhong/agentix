@@ -46,9 +46,15 @@ call's `result.id`. Indices start at zero. For a new Job, put the complete
 in later calls and adjust Task indices. Keep `conversation.classify` and
 `lifecycle.classify` separate. Nested batches and CLI arguments are invalid.
 
+The manager runs up to four adjacent independent reads together. It groups
+consecutive `task.add` calls for the same Job without explicit dependencies
+on supporting services. Preserve the original task graph and let the manager
+choose the schedule.
+
 Read `result` as an ordered array of successful Taskix envelopes. On
 `ok: false`, check `error.index`, `error.method` and `error.message`. Earlier
-writes remain committed and later calls are skipped. Reconcile uncertain
+writes remain committed. Reads already in flight can finish, and later
+writes are skipped. Reconcile uncertain
 writes before retrying. Avoid replaying successful steps under a new call ID.
 
 ## Decision configuration

@@ -52,6 +52,56 @@ async fn export_fixture() -> (tempfile::TempDir, Service, String) {
 }
 
 #[tokio::test]
+async fn failed_group_receipt_rolls_back_only_its_task_and_job_revision() {
+    let (_dir, service, task) = export_fixture().await;
+    let record = service.store.task_result(&task).await.unwrap();
+    let job = record["job_id"].as_str().unwrap();
+    let before = service.store.job_record(job).await.unwrap();
+    sqlx::query(
+        "CREATE TRIGGER reject_second BEFORE INSERT ON idempotency_keys
+         WHEN NEW.key='second' BEGIN SELECT RAISE(ABORT,'receipt failure'); END",
+    )
+    .execute(&service.store.pool)
+    .await
+    .unwrap();
+    let items = ["first", "second", "skipped"].map(|key| {
+        (
+            json!({"command":"task.add","job":job,"title":key}),
+            WriteOptions {
+                idempotency_key: Some(key.to_owned()),
+                ..WriteOptions::default()
+            },
+        )
+    });
+    let (outcomes, error) = service.add_tasks(Vec::from(items)).await.unwrap();
+    assert!(format!("{:#}", error.unwrap()).contains("receipt failure"));
+    assert_eq!(outcomes.len(), 1);
+    let after = service.store.job_record(job).await.unwrap();
+    assert_eq!(after.revision, before.revision + 1);
+    let tasks = service
+        .store
+        .tasks(Some(job), None, None, false)
+        .await
+        .unwrap();
+    assert_eq!(tasks.len(), 2);
+    assert!(tasks.iter().any(|t| t.title == "first"));
+}
+
+#[tokio::test]
+async fn grouped_additions_report_missing_jobs_at_the_first_item() {
+    let (_dir, service, _) = export_fixture().await;
+    let additions = ["A", "B"].map(|title| {
+        (
+            json!({"command":"task.add","job":"job_missing","title":title}),
+            WriteOptions::default(),
+        )
+    });
+    let (outcomes, error) = service.add_tasks(Vec::from(additions)).await.unwrap();
+    assert!(outcomes.is_empty());
+    assert!(error.unwrap().to_string().contains("job_missing"));
+}
+
+#[tokio::test]
 async fn obsidian_export_does_not_generate_markdown_for_properties() {
     let (_dir, service, task) = export_fixture().await;
     FRONTMATTER_CALLS.set(0);

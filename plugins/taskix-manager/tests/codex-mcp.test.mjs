@@ -342,6 +342,18 @@ test("Codex MCP discovers Taskix, writes with the owned lease and reconnects aft
     assert.match(staleFollowup.content[0].text, /revision/);
     assert.equal((await run("job.followup", followup)).status, "ACTIVE");
     assert.equal((await run("conversation.show", { turn: "turn-2" })).job_id, job.id);
+    const siblings = await run("batch", { calls: [
+        { method: "task.add", params: { job: job.id, title: "Review API" } },
+        { method: "task.add", params: { job: job.id, title: "Review UI" } },
+        { method: "task.show", params: { id: { $id: 0 } } },
+        { method: "task.show", params: { id: { $id: 1 } } },
+        { method: "task.list", params: { job: job.id, ready: true } },
+    ] });
+    for (const index of [0, 1]) {
+        assert.equal(siblings[index + 2].result.id, siblings[index].result.id);
+        assert.deepEqual(siblings[index + 2].result.dependencies, [task.id]);
+    }
+    assert.deepEqual(siblings[4].result.map(entry => entry.id), siblings.slice(0, 2).map(entry => entry.result.id));
 
     await writeFile(messages, JSON.stringify({
         turn_id: "turn-3", source: "host", messages: [{ id: "user-3", role: "user", text: "Attach a related turn" }],

@@ -28,7 +28,9 @@ On hosts with a native Taskix tool, group consecutive service calls in a
 [batch](commands.md#batch) whenever their inputs and authorization are known.
 After routing and discussion selection, send the guarded Job write, known
 Task additions with dependencies, `task.show` checks and `task.list` with
-`ready: true` together. Inspect the results before claiming. After reviewing
+`ready: true` together. Keep sibling additions adjacent and group verification
+reads after them so the manager can combine writes and overlap independent
+reads. Inspect the results before claiming. After reviewing
 the claim, group a Plan write with the Task refresh, then verify the Plan
 and prerequisites before starting. Always stop for a decision, including
 tracking policy, classifier results, ownership and acceptance checks.

@@ -1192,9 +1192,11 @@ async fn initialize(cli: &Cli, init: &Init) -> Result<Value> {
 
 async fn mutate(cli: &Cli, service: &Service, request: Value) -> Result<Value> {
     let outcome = service.execute(request, cli.options()).await?;
-    Ok(
-        json!({"schema_version":1,"ok":true,"result":outcome.result,"sequence":outcome.sequence,"projection_pending":outcome.projection_pending}),
-    )
+    Ok(mutation_response(&outcome))
+}
+
+fn mutation_response(outcome: &agentix_task::Outcome) -> Value {
+    json!({"schema_version":1,"ok":true,"result":outcome.result,"sequence":outcome.sequence,"projection_pending":outcome.projection_pending})
 }
 
 async fn project(cli: &Cli, service: &Service, action: &ProjectCommand) -> Result<Value> {
@@ -1454,20 +1456,26 @@ async fn list_jobs(cli: &Cli, service: &Service, filters: &JobList) -> Result<Va
     Ok(response(json!(jobs)))
 }
 
+fn task_add_request(action: &TaskCommand) -> Result<Value> {
+    let TaskCommand::Add {
+        job,
+        title,
+        name,
+        dependencies,
+    } = action
+    else {
+        anyhow::bail!("expected task.add");
+    };
+    let mut request = json!({"command":"task.add","job":job,"title":title,"name":name});
+    if !dependencies.is_empty() {
+        request["dependencies"] = json!(dependencies);
+    }
+    Ok(request)
+}
+
 async fn task(cli: &Cli, service: &Service, action: &TaskCommand) -> Result<Value> {
     let request = match action {
-        TaskCommand::Add {
-            job,
-            title,
-            name,
-            dependencies,
-        } => {
-            let mut request = json!({"command":"task.add","job":job,"title":title,"name":name});
-            if !dependencies.is_empty() {
-                request["dependencies"] = json!(dependencies);
-            }
-            request
-        }
+        TaskCommand::Add { .. } => task_add_request(action)?,
         TaskCommand::Update {
             id,
             name,
@@ -1712,9 +1720,7 @@ async fn hook(cli: &Cli, service: &Service, action: &HookCommand) -> Result<Valu
             let mut options = cli.options();
             options.session_ref = Some(session.into());
             let outcome = service.execute(request, options).await?;
-            return Ok(
-                json!({"schema_version":1,"ok":true,"result":outcome.result,"sequence":outcome.sequence,"projection_pending":outcome.projection_pending}),
-            );
+            return Ok(mutation_response(&outcome));
         }
         // Keep the legacy entrypoint safe for installed plugins that still call it.
         HookCommand::Stop => {
