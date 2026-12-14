@@ -26,7 +26,7 @@ impl Service {
         options: WriteOptions,
         source: Value,
     ) -> Result<Outcome> {
-        self.execute_sourced(request, options, Some(source)).await
+        Box::pin(self.execute_sourced(request, options, Some(source))).await
     }
 
     /// A single snapshot for the decision. Recheck both revisions and the lease on write.

@@ -24,6 +24,22 @@ pub(crate) mod logging;
 mod login_environment;
 mod rpc;
 
+#[test]
+fn request_futures_leave_stack_space_for_nested_mutations() {
+    fn future_size<A, B, F>(_: fn(A, B) -> F) -> usize {
+        size_of::<F>()
+    }
+
+    // Both paths run on the Windows main thread. In debug builds each
+    // enclosing future can require several stack temporaries when polled.
+    let handle = future_size(Application::handle);
+    let command = future_size(crate::dispatch_task_command);
+    assert!(
+        handle <= 8 * 1024 && command <= 8 * 1024,
+        "request handler: {handle} bytes, task command: {command} bytes"
+    );
+}
+
 pub async fn serve(cli: &Cli) -> Result<Value> {
     #[cfg(unix)]
     login_environment::reexec().await?;

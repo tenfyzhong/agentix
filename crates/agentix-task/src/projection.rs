@@ -221,7 +221,9 @@ impl Service {
     }
 
     pub async fn execute(&self, request: Value, options: WriteOptions) -> Result<Outcome> {
-        self.execute_sourced(request, options, None).await
+        // Keep the projection and replay state out of every enclosing command
+        // future, including offline commands on the Windows main thread.
+        Box::pin(self.execute_sourced(request, options, None)).await
     }
 
     #[allow(clippy::too_many_lines)] // Keep document observation, replay and guarded writes in one boundary.

@@ -365,7 +365,7 @@ async fn telegram_dashboard_session_board_jobs_and_markdown_navigation_round_tri
     browse_round_trip(true).await;
 }
 
-#[tokio::test]
-async fn feishu_dashboard_session_board_jobs_and_markdown_navigation_round_trip() {
-    browse_round_trip(false).await;
+#[test]
+fn feishu_dashboard_session_board_jobs_and_markdown_navigation_round_trip() {
+    with_feishu_sdk_stack(browse_round_trip(false));
 }

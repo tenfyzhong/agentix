@@ -57,7 +57,8 @@ impl Application {
                 Err(err) => return error(-32602, err.to_string()),
             };
             let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
-            return match self.workflow(method, params, host).await {
+            // Ordinary RPCs should not carry the nested scenario future.
+            return match Box::pin(self.workflow(method, params, host)).await {
                 Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
                 Err(err) => error(
                     if err.is::<serde_json::Error>() {
