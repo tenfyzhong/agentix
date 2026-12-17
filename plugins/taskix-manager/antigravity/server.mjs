@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Server, StdioServerTransport, ListToolsRequestSchema, CallToolRequestSchema } from './vendor/sdk.mjs';
 import { createAntigravityHooks, createAntigravityTool } from './runtime.mjs';
-import { runHook } from '../runtime.mjs';
-import { runTaskix, rpcToolSchema, HOOK_IPC_TIMEOUT_MS } from '../taskix-cli.mjs';
+import { rpcToolSchema } from '../taskix-cli.mjs';
 import { reportClientLatency } from '../client-latency.mjs';
 
 const hooks = createAntigravityHooks(), tool = createAntigravityTool(), instance = randomUUID();
@@ -18,7 +17,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     if (closing || request.params.name !== 'taskix') throw new Error('Taskix tool is unavailable');
     const work = (async () => {
         const started = performance.now();
-        const identity = await hooks.identity();
+        const identity = await hooks.identity(request.params.arguments);
         let outcome = 'error';
         try {
             const result = await tool(`${instance}:${extra.requestId}`, request.params.arguments, identity, extra.signal);
@@ -38,12 +37,8 @@ const controller = new AbortController();
 let heartbeat;
 const timer = setInterval(() => {
     if (heartbeat || closing) return;
-    heartbeat = (async () => {
-        const identity = await hooks.identity();
-        if (!identity?.ready || identity.interrupted || closing) return;
-        await runTaskix(['hook', 'heartbeat'], { cwd: identity.cwd, session: identity.session_id,
-            executor: `agent:antigravity:${identity.session_id}`, signal: controller.signal, timeout: HOOK_IPC_TIMEOUT_MS });
-    })().catch(error => { if (!closing) report(error); }).finally(() => { heartbeat = undefined; });
+    heartbeat = hooks.heartbeat(controller.signal, report)
+        .catch(error => { if (!closing) report(error); }).finally(() => { heartbeat = undefined; });
 }, 60000);
 timer.unref();
 async function close() {
@@ -51,11 +46,7 @@ async function close() {
     closing = true;
     clearInterval(timer); controller.abort();
     await Promise.allSettled([...active, heartbeat]);
-    try {
-        const identity = await hooks.identity();
-        if (identity) await runHook({ ...identity, hook_event_name: 'SessionEnd' }, (args, options) =>
-            runTaskix(args, { ...options, executor: `agent:antigravity:${identity.session_id}`, timeout: HOOK_IPC_TIMEOUT_MS }));
-    } catch (error) { report(error); }
+    await hooks.endSessions(report).catch(report);
     await mcp.close();
 }
 process.stdin.once('end', close);

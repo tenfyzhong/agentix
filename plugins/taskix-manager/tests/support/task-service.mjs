@@ -40,7 +40,8 @@ export async function taskService(t, handle) {
 }
 
 export function fakeAntigravityTaskix(t, log) {
-    return taskService(t, async ({ args }) => {
+    return taskService(t, async ({ op, args }) => {
+        if (op === "client_latency") return {};
         await appendFile(log, JSON.stringify(args) + "\n");
         const lease = { token: "lease_fixture", session_ref: args[args.indexOf("--session") + 1] };
         const result = args[1] === "task" && args[2] === "show"

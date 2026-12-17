@@ -27,13 +27,21 @@ test('native_hook_entrypoint_returns_native_context_json', { timeout: 10000, ski
     assert.equal(result.hookSpecificOutput, undefined);
 });
 
-test('native_mcp_tool_uses_original_session_and_releases_on_stdio_close', { timeout: 10000, skip: process.platform === 'win32' }, async t => {
+for (const host of ['cli', 'desktop']) test(`${host}_mcp_tool_uses_original_session_and_releases_on_stdio_close`, { timeout: 10000, skip: process.platform === 'win32' }, async t => {
     const root = await mkdtemp(join(tmpdir(), 'taskix-agy-mcp-'));
     const log = join(root, 'calls.jsonl');
     const { config } = await fakeAntigravityTaskix(t, log);
-    const hooks = createAntigravityHooks({ root, key: hostKey(process.pid), runner: async () => ({ result: {} }), routing: { env: {} } });
+    const hooks = createAntigravityHooks({ root, key: hostKey(process.pid), runner: async () => ({ result: {} }),
+        client: host === 'desktop' ? 'antigravity_app' : undefined, routing: { env: {} } });
     await writeFile(join(root, 'transcript.jsonl'), '');
-    await hooks.handle({ hookEventName: 'SessionStart', conversationId: 'native', workspacePaths: [root], transcriptPath: join(root, 'transcript.jsonl') });
+    const event = { hookEventName: 'SessionStart', conversationId: 'native', workspacePaths: [root], transcriptPath: join(root, 'transcript.jsonl') };
+    const argsForTool = { args: ['task', 'done', 'task_fixture'] };
+    await hooks.handle(event);
+    if (host === 'desktop') {
+        await hooks.handle({ ...event, hookEventName: 'PreToolUse',
+            toolCall: { name: 'call_mcp_tool', args: { ToolName: 'taskix', ServerName: 'taskix-manager_taskix', Arguments: argsForTool } } });
+        await hooks.handle({ ...event, conversationId: 'other' });
+    }
     const child = spawn(process.execPath, [new URL('../antigravity/server.mjs', import.meta.url).pathname], {
         env: { ...process.env, TASKIX_CONFIG: config, TASKIX_ANTIGRAVITY_DATA_DIR: root },
         stdio: ['pipe', 'pipe', 'pipe'],
@@ -56,7 +64,7 @@ test('native_mcp_tool_uses_original_session_and_releases_on_stdio_close', { time
     send({ method: 'notifications/initialized' });
     send({ id: 2, method: 'tools/list', params: {} });
     assert.equal((await waitFor(() => frames.find(frame => frame.id === 2))).result.tools[0].name, 'taskix');
-    send({ id: 3, method: 'tools/call', params: { name: 'taskix', arguments: { args: ['task', 'done', 'task_fixture'] } } });
+    send({ id: 3, method: 'tools/call', params: { name: 'taskix', arguments: argsForTool } });
     const response = (await waitFor(() => frames.find(frame => frame.id === 3))).result;
     const args = JSON.parse(response.content[0].text).result.args;
     assert.equal(args[args.indexOf('--session') + 1], 'native');
@@ -67,4 +75,5 @@ test('native_mcp_tool_uses_original_session_and_releases_on_stdio_close', { time
     await exited;
     const calls = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
     assert.ok(calls.some(args => args.includes('session-end') && args.includes('native')));
+    if (host === 'desktop') assert.ok(calls.some(args => args.includes('session-end') && args.includes('other')));
 });

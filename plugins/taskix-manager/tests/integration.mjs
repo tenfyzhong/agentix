@@ -1360,6 +1360,38 @@ for (const decisionEnabled of [true, false]) {
     });
 }
 
+test('antigravity_desktop_keeps_concurrent_task_leases_until_individual_cancellation', async t => {
+    const { createAntigravityHooks } = await import('../antigravity/runtime.mjs');
+    const f = await fixture(t);
+    const options = { root: join(f.dir, 'identity'), key: 'desktop', client: 'antigravity_app',
+        routing: { cacheDir: f.dir, env: { TASKIX_DECISION_ENABLED: 'false', TASKIX_MEMORY_ENABLED: 'false' } } };
+    const hook = (event, hookEventName, extra = {}) =>
+        createAntigravityHooks(options).handle({ ...event, hookEventName, ...extra });
+    async function start(session) {
+        const event = { conversationId: session, workspacePaths: [f.dir], transcriptPath: join(f.dir, session + '.jsonl') };
+        await writeFile(event.transcriptPath, '');
+        await hook(event, 'SessionStart');
+        const actor = { session, executor: `agent:antigravity:${session}` };
+        const task = await f.run(['task', 'add', '--job', f.job.id, '--title', session], actor);
+        const { lease } = await f.run(['task', 'claim', task.id], actor);
+        const owner = { ...actor, token: lease.token };
+        await f.run(['plan', 'create', task.id, '--body', 'Verify session isolation'], owner);
+        await f.run(['task', 'start', task.id], owner);
+        return { event, show: () => f.run(['task', 'show', task.id], actor), token: lease.token };
+    }
+    const first = await start('first'), second = await start('second');
+    await hook(first.event, 'PreToolUse');
+    await hook(second.event, 'PostToolUse');
+    for (const task of [first, second]) {
+        const current = await task.show();
+        assert.equal(current.phase, 'EXECUTING');
+        assert.equal(current.lease.token, task.token);
+    }
+    await hook(second.event, 'Stop', { fullyIdle: true, terminationReason: 'TERMINAL_CANCELLED' });
+    assert.equal((await second.show()).reason, 'session interrupted');
+    assert.equal((await first.show()).lease.token, first.token);
+});
+
 test('antigravity_resumed_steps_keep_job_outputs_and_elapsed_times_in_separate_turns', async t => {
     const { stageTranscript } = await import('../discussion.mjs');
     const session = 'native-resumed', f = await fixture(t, session);
