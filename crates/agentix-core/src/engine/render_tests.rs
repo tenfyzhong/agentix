@@ -4099,6 +4099,10 @@ impl AgentAdapter for TitleProbe {
         session: &SessionId,
     ) -> Result<Vec<crate::SessionSummary>, AgentError> {
         self.0.lock().unwrap().push(session.clone());
+        if session.as_str() == "antigravity:with-preview" {
+            tokio::task::yield_now().await;
+            return Ok(vec![preview_session(Some("Native title"))]);
+        }
         if session.as_str() == "slow" {
             if let Some(gate) = &self.1 {
                 gate.notified().await;
@@ -4140,6 +4144,34 @@ impl AgentAdapter for TitleProbe {
     fn generation(&self) -> u64 {
         0
     }
+}
+
+fn preview_session(name: Option<&str>) -> crate::SessionSummary {
+    crate::SessionSummary {
+        id: SessionId::new("antigravity:with-preview"),
+        name: name.map(str::to_owned),
+        preview: Some("Private prompt".into()),
+        cwd: None,
+        updated_at: None,
+        status: crate::SessionStatus::Unknown,
+        terminal: None,
+    }
+}
+
+#[tokio::test]
+async fn background_title_waits_for_a_name_even_when_a_preview_is_cached() {
+    let service =
+        super::session_service::SessionService::new(SqliteState::in_memory().await.unwrap());
+    let mut summary = preview_session(None);
+    service.remember_session_summary(&mut summary, 0).await;
+    service
+        .refresh_session_title(Arc::new(TitleProbe::default()), &summary.id)
+        .await;
+    service.await_background_title(&summary.id).await;
+    assert_eq!(
+        service.named_title(&summary.id).await.as_deref(),
+        Some("Native title")
+    );
 }
 
 #[tokio::test]

@@ -238,7 +238,7 @@ impl SessionService {
     /// Timing out preserves the shared reader for subsequent notifications.
     pub(super) async fn await_background_title(&self, session_id: &SessionId) {
         let _ = tokio::time::timeout(std::time::Duration::from_millis(50), async {
-            if self.has_title(session_id).await {
+            if self.named_title(session_id).await.is_some() {
                 return;
             }
             let mut reader = self.title_read.lock().await;
@@ -517,14 +517,6 @@ impl SessionService {
                     .schedule_update(&self.state, &session.id, name, verify_parent);
             }
         }
-    }
-
-    async fn has_title(&self, session_id: &SessionId) -> bool {
-        self.cache
-            .lock()
-            .await
-            .get(session_id)
-            .is_some_and(|summary| super::presentation::session_title(summary).is_some())
     }
 
     /// Bound retries triggered by streaming output; explicit attachment and

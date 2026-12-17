@@ -71,6 +71,16 @@ Deploy the updated Agentix collector and bridge together. Existing stored duplic
 messages are not automatically rewritten; this change fixes future capture, not
 historical data migration.
 
+## Antigravity notification titles
+
+For a known Antigravity session, Agentix looks up the native title by full
+conversation ID in `conversation_summaries.db` beside the configured session
+directory. With the standard `antigravity-cli/brain` layout, it also checks
+the sibling desktop store at `antigravity/conversation_summaries.db` if the CLI
+store has no usable title. The lookup is read-only and does not add offline
+conversations to `/sessions`. If no name is available within the notification
+deadline, Taskix updates show the short ID and omit the prompt preview.
+
 ## Validation
 
 `make check` installs locked plugin dependencies, then runs Rust formatting, Clippy, workspace tests, and the Node built-in plugin tests. Install Node.js 24+ and npm. Direct Cargo invocations require `npm ci --ignore-scripts --prefix plugins/taskix-manager` first. Normal tests use temporary databases/directories and local mock services, not live accounts.

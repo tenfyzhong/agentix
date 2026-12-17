@@ -286,6 +286,7 @@ impl Drop for PendingRequest<'_> {
 
 pub struct BridgeAdapter {
     flavor: BridgeKind,
+    session_root: PathBuf,
     workspace: Option<agentix_multiplexer::WorkspaceManager>,
     server: Arc<BridgeHub>,
     events: broadcast::Sender<AgentEvent>,
@@ -302,6 +303,7 @@ impl BridgeAdapter {
         let events = server.events(flavor);
         Self {
             flavor,
+            session_root,
             workspace: None,
             server,
             events,
@@ -463,6 +465,14 @@ impl AgentAdapter for BridgeAdapter {
         } else {
             agentix_domain::SessionAccess::Offline
         }
+    }
+    async fn session_metadata(&self, id: &SessionId) -> Result<Vec<SessionSummary>, AgentError> {
+        if self.flavor == BridgeKind::Antigravity
+            && let Some(summary) = crate::antigravity::metadata(&self.session_root, id).await
+        {
+            return Ok(vec![summary]);
+        }
+        Ok(self.list_sessions(None, 100).await?.sessions)
     }
     async fn list_sessions(
         &self,
