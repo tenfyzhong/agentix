@@ -45,6 +45,14 @@ The following is the complete **tool argument** for publishing a Plan. Supply th
 | `cwd`, `session_id` | Required by Codex. Antigravity, Pi, OMP and OpenCode obtain identity from their host integration. |
 | `turn_id` | Required by Codex for `conversation.classify`. Other native hosts obtain it from the active turn. |
 
+Antigravity Desktop can run several conversations under one language server.
+Taskix stores each conversation's identity and turn separately. The shared MCP
+server matches tool arguments to a unique native `PreToolUse` receipt using a
+digest and rejects missing or ambiguous matches. It renews leases for each ready,
+uninterrupted conversation and sends `SessionEnd` for all remaining sessions on
+shutdown. Activity in another conversation leaves existing leases intact.
+The single-session CLI still releases the previous session on a native switch.
+
 On the MCP wire the argument sits inside the standard call. For example, the preflight read is:
 
 ```json

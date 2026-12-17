@@ -128,6 +128,58 @@ test('native_conversation_switch_releases_only_previous_session_and_persisted_re
     assert.equal((await resumed.identity()).session_id, 'next');
 });
 
+test('desktop_interleaved_conversations_keep_their_leases_and_routing_receipts', async t => {
+    const events = [];
+    const f = await fixture(t, { client: 'antigravity_app', hookRunner: async event => { events.push(event); return {}; } });
+    await f.event('PreInvocation');
+    await f.event('SessionStart', { conversationId: 'second' });
+    await f.event('PreInvocation', { conversationId: 'second' });
+    await f.event('PreInvocation');
+    await f.event('PreToolUse', { conversationId: 'outside', workspacePaths: [] });
+    assert.deepEqual(events.filter(e => e.hook_event_name === 'SessionEnd'), []);
+    assert.deepEqual(events.filter(e => e.hook_event_name === 'UserPromptSubmit').map(e => e.session_id), ['native', 'second']);
+    const sidecar = createAntigravityHooks({ root: f.root, key: 'host' });
+    await f.event('Stop', { conversationId: 'second', fullyIdle: true, terminationReason: 'TERMINAL_CANCELLED' });
+    const sessions = await sidecar.identities();
+    assert.deepEqual(sessions.filter(s => !s.interrupted).map(s => s.session_id), ['native']);
+    assert.equal(sessions.find(s => s.session_id === 'second').interrupted, true);
+    await f.event('Stop', { conversationId: 'second', workspacePaths: [] });
+    assert.deepEqual(events.filter(e => e.hook_event_name === 'SessionEnd').map(e => e.session_id), ['second']);
+    assert.deepEqual((await sidecar.identities()).map(s => s.session_id), ['native']);
+});
+
+test('desktop_heartbeat_renews_each_ready_session_and_skips_interrupted_sessions', async t => {
+    const f = await fixture(t, { client: 'antigravity_app' });
+    await f.event('SessionStart');
+    await f.event('SessionStart', { conversationId: 'other' });
+    await f.event('Stop', { conversationId: 'cancelled', fullyIdle: true, terminationReason: 'TERMINAL_CANCELLED' });
+    f.calls.length = 0;
+    await f.hooks.heartbeat(new AbortController().signal, assert.fail);
+    assert.deepEqual(f.calls.map(call => call.options.session).sort(), ['native', 'other']);
+    for (const { args, options } of f.calls) {
+        assert.deepEqual(args, ['hook', 'heartbeat']);
+        assert.equal(options.executor, `agent:antigravity:${options.session}`);
+    }
+});
+
+test('desktop_mcp_matches_the_originating_tool_call_and_rejects_ambiguous_requests', async t => {
+    const f = await fixture(t, { hookRunner: async () => ({}) });
+    const sidecar = createAntigravityHooks({ root: f.root, key: 'host' });
+    const request = { method: 'task.show', params: { id: 'task_a' } };
+    const preTool = (conversationId, args) => f.event('PreToolUse', {
+        conversationId, transcriptPath: join(f.root, 'antigravity/brain', conversationId, 'transcript.jsonl'),
+        toolCall: { name: 'call_mcp_tool', args: { ToolName: 'taskix', ServerName: 'taskix-manager_taskix', Arguments: args } },
+    });
+    await preTool('a', request);
+    await preTool('b', { method: 'context', params: {} });
+    assert.equal((await sidecar.identity({ params: request.params, method: request.method }))?.session_id, 'a');
+    await preTool('b', request);
+    assert.equal(await sidecar.identity(request), null);
+    await f.event('PostToolUse', { conversationId: 'a', transcriptPath: join(f.root, 'antigravity/brain/a/transcript.jsonl') });
+    assert.equal((await sidecar.identity(request))?.session_id, 'b');
+    assert.equal(await sidecar.identity({ method: 'context', params: {} }), null);
+});
+
 test('failed_switch_initialization_never_leaves_the_tool_bound_to_the_old_identity', async t => {
     const f = await fixture(t);
     await f.event('SessionStart');
