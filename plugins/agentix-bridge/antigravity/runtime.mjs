@@ -11,6 +11,8 @@ import { AntigravitySession } from './session.mjs';
 /** One bridge per native CLI process; conversation changes replace the registration. */
 export function createRuntime(options = {}) {
     const root = options.root ?? dataRoot();
+    const sessionRoot = options.sessionRoot ?? agentEnvironment().AGENTIX_ANTIGRAVITY_SESSION_DIR
+        ?? join(homedir(), '.gemini/antigravity-cli/brain');
     const mailbox = options.mailbox ?? new AntigravityMailbox(root);
     const factory = options.transportFactory ?? (settings => new BridgeTransport(settings));
     const clientId = options.clientId ?? String(process.ppid);
@@ -34,6 +36,7 @@ export function createRuntime(options = {}) {
         const saved = readJson(path) ?? {};
         if (carry.length) saved.receipts = [...new Map([...carry, ...(saved.receipts ?? [])])];
         const next = new AntigravitySession({
+            sessionRoot,
             saved, persist: value => atomicJson(path, value),
             delivery: options.delivery,
             controls: options.controls,
@@ -101,8 +104,6 @@ export function createRuntime(options = {}) {
                 // Keep an attachable process identity until that hook arrives.
                 const id = `${createHash('sha256').update(clientId).digest('hex')}-pending`;
                 const cwd = options.cwd ?? options.resolveCwd?.() ?? process.cwd();
-                const sessionRoot = options.sessionRoot ?? agentEnvironment().AGENTIX_ANTIGRAVITY_SESSION_DIR
-                    ?? join(homedir(), '.gemini/antigravity-cli/brain');
                 // A virtual path within the configured native root; no trajectory is written.
                 await activate({ conversationId: id, workspacePaths: [cwd], cwd,
                     transcriptPath: join(sessionRoot, '.agentix-pending', `${id}.jsonl`),

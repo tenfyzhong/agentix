@@ -3,7 +3,7 @@ use agentix_domain::{SessionId, SessionStatus, SessionSummary};
 use sqlx::{ConnectOptions, sqlite::SqliteConnectOptions};
 use std::{path::Path, time::Duration};
 
-pub(crate) async fn metadata(root: &Path, id: &SessionId) -> Option<SessionSummary> {
+pub(crate) async fn offline_metadata(root: &Path, id: &SessionId) -> Option<SessionSummary> {
     let store = root.parent()?;
     let name = match title(store, id).await {
         Some(name) => name,

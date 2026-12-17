@@ -13,21 +13,41 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 // Process startup can be delayed by concurrent compilation on CI runners.
 const HOST_STARTUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
-#[tokio::test]
-async fn antigravity_bridge_preserves_drafts_and_acknowledges_lazy_new_identity() {
-    let directory = tempfile::tempdir().unwrap();
-    let server = TestControl::bind(directory.path()).unwrap();
-    let adapter = BridgeAdapter::new(
-        BridgeKind::Antigravity,
-        server.hub.clone(),
-        directory.path(),
-    );
+async fn antigravity_title_store(directory: &Path, title: &str) -> sqlx::SqliteConnection {
+    use sqlx::{ConnectOptions, sqlite::SqliteConnectOptions};
+
+    let mut db = SqliteConnectOptions::new()
+        .filename(directory.join("conversation_summaries.db"))
+        .create_if_missing(true)
+        .connect()
+        .await
+        .unwrap();
+    sqlx::query(
+        "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT)",
+    )
+    .execute(&mut db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO conversation_summaries VALUES ('native-antigravity', ?)")
+        .bind(title)
+        .execute(&mut db)
+        .await
+        .unwrap();
+    db
+}
+
+async fn start_antigravity_host(
+    endpoint: &str,
+    root: &Path,
+    args: &[&str],
+) -> tokio::process::Child {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../plugins/agentix-bridge/tests/antigravity-host.mjs");
     let mut host = tokio::process::Command::new("node")
         .arg(fixture)
-        .arg(&server.endpoint)
-        .arg(directory.path())
+        .arg(endpoint)
+        .arg(root)
+        .args(args)
         .stdout(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()
@@ -41,8 +61,45 @@ async fn antigravity_bridge_preserves_drafts_and_acknowledges_lazy_new_identity(
     .unwrap()
     .unwrap();
     assert_eq!(line.trim(), "ready");
+    host
+}
+
+#[tokio::test]
+async fn antigravity_bridge_preserves_drafts_and_acknowledges_lazy_new_identity() {
+    let directory = tempfile::tempdir().unwrap();
+    let server = TestControl::bind(directory.path()).unwrap();
+    // The bridge's live profile must win over the daemon's offline store.
+    let profile = directory.path().join("brain/host");
+    let root = profile.join("brain");
+    std::fs::create_dir_all(&root).unwrap();
+    antigravity_title_store(directory.path(), "Stale title").await;
+    let mut db = antigravity_title_store(&profile, "Original title").await;
+    let adapter = BridgeAdapter::new(
+        BridgeKind::Antigravity,
+        server.hub.clone(),
+        directory.path().join("brain"),
+    );
+    let mut events = adapter.subscribe();
+    let mut host = start_antigravity_host(&server.endpoint, &root, &[]).await;
     wait_for_session(&adapter).await;
     let old = SessionId::new("native-antigravity");
+    assert_eq!(
+        events.try_recv().unwrap(),
+        AgentEvent::SessionTitleChanged {
+            session_id: old.to_string(),
+            title: "Original title".into()
+        }
+    );
+    sqlx::query("UPDATE conversation_summaries SET title = 'Updated title'")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    let metadata = adapter.session_metadata(&old).await.unwrap();
+    assert_eq!(metadata[0].name.as_deref(), Some("Updated title"));
+    assert_eq!(
+        metadata,
+        adapter.list_sessions(None, 10).await.unwrap().sessions
+    );
     adapter.attach(&old).await.unwrap();
     assert_eq!(
         adapter
@@ -88,6 +145,7 @@ async fn antigravity_bridge_preserves_drafts_and_acknowledges_lazy_new_identity(
     })
     .await
     .unwrap();
+    assert_eq!(adapter.session_metadata(&new).await.unwrap()[0].name, None);
     let history = adapter.read_history(&new, None, 20).await.unwrap();
     assert_eq!(
         history.turns[0].user_text.as_deref(),
@@ -110,25 +168,12 @@ async fn antigravity_empty_session_registers_and_hands_first_prompt_to_native_id
         server.hub.clone(),
         directory.path(),
     );
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../plugins/agentix-bridge/tests/antigravity-host.mjs");
-    let mut host = tokio::process::Command::new("node")
-        .arg(fixture)
-        .arg(&server.endpoint)
-        .arg(directory.path())
-        .args(["--unstarted", "--empty-draft"])
-        .stdout(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let mut line = String::new();
-    tokio::time::timeout(
-        HOST_STARTUP_TIMEOUT,
-        BufReader::new(host.stdout.take().unwrap()).read_line(&mut line),
+    let _host = start_antigravity_host(
+        &server.endpoint,
+        directory.path(),
+        &["--unstarted", "--empty-draft"],
     )
-    .await
-    .unwrap()
-    .unwrap();
+    .await;
     wait_for_session(&adapter).await;
     let sessions = adapter.list_sessions(None, 20).await.unwrap().sessions;
     assert_eq!(sessions.len(), 1);

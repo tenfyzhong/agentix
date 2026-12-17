@@ -73,13 +73,19 @@ historical data migration.
 
 ## Antigravity notification titles
 
-For a known Antigravity session, Agentix looks up the native title by full
-conversation ID in `conversation_summaries.db` beside the configured session
-directory. With the standard `antigravity-cli/brain` layout, it also checks
-the sibling desktop store at `antigravity/conversation_summaries.db` if the CLI
-store has no usable title. The lookup is read-only and does not add offline
-conversations to `/sessions`. If no name is available within the notification
-deadline, Taskix updates show the short ID and omit the prompt preview.
+The Antigravity plugin fills `session.name` on registration, `info` and
+`snapshot` using the full conversation ID in the native summary store.
+Session listings and Taskix notifications share the same bridge metadata.
+Refreshes pick up titles generated after registration and subsequent renames.
+Update the bridge plugin and restart agy to load this behavior.
+
+For a known ID without a live connection, the bridge can still resolve a title
+from `conversation_summaries.db` beside the configured session directory.
+With the standard `antigravity-cli/brain` layout it also checks the sibling
+desktop store at `antigravity/conversation_summaries.db` if needed. Both lookups
+are read-only. Offline conversations stay out of `/sessions`. If no name is
+available within the notification deadline, Taskix updates show the short ID
+and omit the prompt preview.
 
 ## Validation
 
