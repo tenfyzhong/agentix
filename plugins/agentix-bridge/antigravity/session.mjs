@@ -1,6 +1,26 @@
 import { randomUUID } from 'node:crypto';
+import { dirname, join, sep } from 'node:path';
 import { compareNativeTurns, createTranscriptReader, nativeUserText } from './history.mjs';
 import { failure } from '../protocol/errors.mjs';
+
+// Titles can arrive after registration. Refresh only when metadata is requested.
+function nativeTitle(root, identity) {
+    if (identity.provisional) return identity.name;
+    if (!root || !identity.transcriptPath.startsWith(join(root, sep))) return null;
+    let db;
+    try {
+        const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+        db = new DatabaseSync(join(dirname(root), 'conversation_summaries.db'), { readOnly: true });
+        const row = db.prepare('SELECT title FROM conversation_summaries WHERE conversation_id = ?')
+            .get(identity.conversationId);
+        return row?.title?.trim() || null;
+    } catch {
+        // Missing or busy native storage must not prevent bridge registration.
+        return null;
+    } finally {
+        db?.close();
+    }
+}
 
 /** Native trajectory identity, separate from invocation and terminal process identity. */
 export class AntigravitySession {
@@ -30,7 +50,8 @@ export class AntigravitySession {
     info() {
         if (!this.identity) throw failure('session_changed', 'Antigravity session has not registered');
         return { instance: this.instance, seq: this.options.sequence?.() ?? 0,
-            session: { id: this.identity.conversationId, cwd: this.identity.workspacePaths[0], name: this.identity.provisional ? this.identity.name : null,
+            session: { id: this.identity.conversationId, cwd: this.identity.workspacePaths[0],
+                name: nativeTitle(this.options.sessionRoot, this.identity),
                 preview: this.turns.at(-1)?.user_text ?? null, updatedAt: this.updatedAt,
                 status: this.active ? 'active' : 'idle', terminal: null }, capabilities: ['history', 'status',
                     ...(this.options.delivery ? ['prompt'] : []), ...(this.options.delivery?.stop ? ['stop'] : []),

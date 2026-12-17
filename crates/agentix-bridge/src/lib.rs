@@ -1,4 +1,5 @@
 //! Original-session host bridges accepted through the shared Agentix control endpoint.
+mod antigravity;
 mod bridge;
 mod bridge_hub;
 mod protocol;

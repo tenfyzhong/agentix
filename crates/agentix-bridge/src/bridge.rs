@@ -82,6 +82,32 @@ impl Drop for Connection {
     }
 }
 impl Connection {
+    async fn session_summary(
+        &self,
+        events: &broadcast::Sender<AgentEvent>,
+    ) -> Result<Option<SessionSummary>, AgentError> {
+        let Ok(value) = self.request("info", json!({})).await else {
+            return Ok(None);
+        };
+        let info: wire::SessionInfo = serde_json::from_value(value).map_err(unavailable)?;
+        if info.instance != self.instance || info.session.id != self.session.as_str() {
+            self.poison();
+            return Err(AgentError::Protocol(
+                "Bridge metadata changed connection identity".into(),
+            ));
+        }
+        let mut snapshot = self.snapshot.lock().unwrap();
+        if info.seq >= snapshot.seq {
+            if info.session.name != snapshot.session.name
+                && let Some(event) = crate::protocol::session_title_event(&info.session)
+            {
+                let _ = events.send(event);
+            }
+            *snapshot = info;
+        }
+        Ok(Some(snapshot.session.clone().into()))
+    }
+
     pub(super) fn new(
         record: &wire::Registration,
         mut reader: Reader,
@@ -286,6 +312,7 @@ impl Drop for PendingRequest<'_> {
 
 pub struct BridgeAdapter {
     flavor: BridgeKind,
+    session_root: PathBuf,
     workspace: Option<agentix_multiplexer::WorkspaceManager>,
     server: Arc<BridgeHub>,
     events: broadcast::Sender<AgentEvent>,
@@ -302,6 +329,7 @@ impl BridgeAdapter {
         let events = server.events(flavor);
         Self {
             flavor,
+            session_root,
             workspace: None,
             server,
             events,
@@ -464,6 +492,16 @@ impl AgentAdapter for BridgeAdapter {
             agentix_domain::SessionAccess::Offline
         }
     }
+    async fn session_metadata(&self, id: &SessionId) -> Result<Vec<SessionSummary>, AgentError> {
+        if self.flavor != BridgeKind::Antigravity {
+            return Ok(self.list_sessions(None, 100).await?.sessions);
+        }
+        let summary = match self.server.connection(self.flavor, id).await {
+            Some(connection) => connection.session_summary(&self.events).await?,
+            None => crate::antigravity::offline_metadata(&self.session_root, id).await,
+        };
+        Ok(summary.into_iter().collect())
+    }
     async fn list_sessions(
         &self,
         cursor: Option<String>,
@@ -484,30 +522,8 @@ impl AgentAdapter for BridgeAdapter {
                 };
                 let events = self.events.clone();
                 pending.spawn(async move {
-                    let Ok(value) = connection.request("info", json!({})).await else {
-                        return Ok(None);
-                    };
-                    let info: wire::SessionInfo =
-                        serde_json::from_value(value).map_err(unavailable)?;
-                    if info.instance != connection.instance
-                        || info.session.id != connection.session.as_str()
-                    {
-                        connection.poison();
-                        return Err(AgentError::Protocol(
-                            "Bridge metadata changed connection identity".into(),
-                        ));
-                    }
-                    let mut snapshot = connection.snapshot.lock().unwrap();
-                    if info.seq >= snapshot.seq {
-                        if info.session.name != snapshot.session.name
-                            && let Some(event) = crate::protocol::session_title_event(&info.session)
-                        {
-                            let _ = events.send(event);
-                        }
-                        *snapshot = info;
-                    }
-                    let summary: SessionSummary = snapshot.session.clone().into();
-                    Ok::<_, AgentError>(Some((connection.pid, summary)))
+                    let summary = connection.session_summary(&events).await?;
+                    Ok::<_, AgentError>(summary.map(|summary| (connection.pid, summary)))
                 });
             }
             let Some(result) = pending.join_next().await else {

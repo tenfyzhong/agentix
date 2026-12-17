@@ -71,6 +71,22 @@ Deploy the updated Agentix collector and bridge together. Existing stored duplic
 messages are not automatically rewritten; this change fixes future capture, not
 historical data migration.
 
+## Antigravity notification titles
+
+The Antigravity plugin fills `session.name` on registration, `info` and
+`snapshot` using the full conversation ID in the native summary store.
+Session listings and Taskix notifications share the same bridge metadata.
+Refreshes pick up titles generated after registration and subsequent renames.
+Update the bridge plugin and restart agy to load this behavior.
+
+For a known ID without a live connection, the bridge can still resolve a title
+from `conversation_summaries.db` beside the configured session directory.
+With the standard `antigravity-cli/brain` layout it also checks the sibling
+desktop store at `antigravity/conversation_summaries.db` if needed. Both lookups
+are read-only. Offline conversations stay out of `/sessions`. If no name is
+available within the notification deadline, Taskix updates show the short ID
+and omit the prompt preview.
+
 ## Validation
 
 `make check` installs locked plugin dependencies, then runs Rust formatting, Clippy, workspace tests, and the Node built-in plugin tests. Install Node.js 24+ and npm. Direct Cargo invocations require `npm ci --ignore-scripts --prefix plugins/taskix-manager` first. Normal tests use temporary databases/directories and local mock services, not live accounts.

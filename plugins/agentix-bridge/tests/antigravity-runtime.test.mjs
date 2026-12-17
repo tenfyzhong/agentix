@@ -7,6 +7,37 @@ import { AntigravityMailbox } from '../antigravity/mailbox.mjs';
 import { createRuntime } from '../antigravity/runtime.mjs';
 import net from 'node:net';
 import { createInterface } from 'node:readline';
+import { DatabaseSync } from 'node:sqlite';
+
+test('native_title_fills_registration_info_and_snapshot_without_using_preview', async t => {
+    const root = mkdtempSync(join(tmpdir(), 'agy-title-'));
+    const sessionRoot = join(root, 'brain');
+    const mailbox = new AntigravityMailbox(root, 'host');
+    const db = new DatabaseSync(join(root, 'conversation_summaries.db'));
+    db.exec(`CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT);
+        INSERT INTO conversation_summaries VALUES ('native', '  Initial title  ', 'private'), ('native-other', 'Wrong', '')`);
+    let handlers, registration;
+    const runtime = createRuntime({ root, sessionRoot, mailbox, transportFactory: options => {
+        handlers = options;
+        return { open() { registration = options.snapshot(); }, close() {}, event() {} };
+    } });
+    t.after(async () => { await runtime.close(); db.close(); rmSync(root, { recursive: true, force: true }); });
+    const start = conversationId => mailbox.publish({ hookEventName: 'SessionStart', conversationId,
+        workspacePaths: [root], transcriptPath: join(sessionRoot, conversationId, 'transcript.jsonl') });
+    start('native');
+    await runtime.poll();
+    assert.equal(registration.session.name, 'Initial title');
+    db.exec("UPDATE conversation_summaries SET title = 'Revised title' WHERE conversation_id = 'native'");
+    assert.equal((await handlers.handle('info')).session.name, 'Revised title');
+    assert.equal((await handlers.handle('snapshot')).session.name, 'Revised title');
+    start('next');
+    await runtime.poll();
+    assert.equal(registration.session.name, null);
+    db.exec("INSERT INTO conversation_summaries VALUES ('next', '  ', 'private')");
+    assert.equal((await handlers.handle('info')).session.name, null);
+    db.exec("UPDATE conversation_summaries SET title = 'Late title' WHERE conversation_id = 'next'");
+    assert.equal((await handlers.handle('info')).session.name, 'Late title');
+});
 
 for (const unstarted of [false, true]) test(`first_input_handoff_flushes_original_socket_unstarted_${unstarted}`, { timeout: 10000, skip: process.platform === 'win32' }, async t => {
     const root = mkdtempSync(join(tmpdir(), 'agy-wire-'));
