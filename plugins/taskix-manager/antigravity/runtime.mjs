@@ -115,7 +115,8 @@ export function createAntigravityHooks(options = {}) {
             ? await loadEnvironment(event.cwd) : undefined;
         // Desktop conversations share a language server. Newer App payloads can
         // include hookEventName just like the CLI, which uses antigravity-cli/brain.
-        const desktop = options.client === 'antigravity_app' || event.transcript_path.includes('/antigravity/brain/');
+        const desktop = options.client === 'antigravity_app' ||
+            event.transcript_path.replaceAll('\\', '/').includes('/antigravity/brain/');
         const base = await resolveRoot(env);
         const root = desktop ? join(base, host) : base;
         const path = join(root, `${desktop ? digest(event.session_id) : host}.json`);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix, win32 } from 'node:path';
 import { createAntigravityHooks, createAntigravityTool } from '../antigravity/runtime.mjs';
 import { taskService } from './support/task-service.mjs';
 
@@ -162,12 +162,13 @@ test('desktop_heartbeat_renews_each_ready_session_and_skips_interrupted_sessions
     }
 });
 
-test('desktop_mcp_matches_the_originating_tool_call_and_rejects_ambiguous_requests', async t => {
+for (const [style, path] of Object.entries({ posix, win32 })) test(`desktop_mcp_requires_a_unique_match_${style}`, async t => {
     const f = await fixture(t, { hookRunner: async () => ({}) });
     const sidecar = createAntigravityHooks({ root: f.root, key: 'host' });
     const request = { method: 'task.show', params: { id: 'task_a' } };
+    const transcript = id => [f.root, 'antigravity', 'brain', id, 'transcript.jsonl'].join(path.sep);
     const preTool = (conversationId, args) => f.event('PreToolUse', {
-        conversationId, transcriptPath: join(f.root, 'antigravity/brain', conversationId, 'transcript.jsonl'),
+        conversationId, transcriptPath: transcript(conversationId),
         toolCall: { name: 'call_mcp_tool', args: { ToolName: 'taskix', ServerName: 'taskix-manager_taskix', Arguments: args } },
     });
     await preTool('a', request);
@@ -175,7 +176,7 @@ test('desktop_mcp_matches_the_originating_tool_call_and_rejects_ambiguous_reques
     assert.equal((await sidecar.identity({ params: request.params, method: request.method }))?.session_id, 'a');
     await preTool('b', request);
     assert.equal(await sidecar.identity(request), null);
-    await f.event('PostToolUse', { conversationId: 'a', transcriptPath: join(f.root, 'antigravity/brain/a/transcript.jsonl') });
+    await f.event('PostToolUse', { conversationId: 'a', transcriptPath: transcript('a') });
     assert.equal((await sidecar.identity(request))?.session_id, 'b');
     assert.equal(await sidecar.identity({ method: 'context', params: {} }), null);
 });
