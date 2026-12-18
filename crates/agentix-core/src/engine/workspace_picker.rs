@@ -193,6 +193,7 @@ impl Engine {
                 &label,
             )
             .await?;
+        self.seed_picker_topic(session, &topic).await;
         let url = self.topic_url(&topic).await?;
         let button = view
             .actions

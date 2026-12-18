@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 
 const TITLE_NOTIFICATION: &str = "thread/name/updated";
 const MAX_TITLE_REPLAY_BYTES: usize = 4096;
@@ -71,7 +71,8 @@ pub struct ClientRegistry {
     state: Arc<Mutex<State>>,
     changed: watch::Sender<u64>,
     content_changed: watch::Sender<u64>,
-    completion_changed: watch::Sender<u64>,
+    background_changed: watch::Sender<u64>,
+    prompts: broadcast::Sender<AgentEvent>,
 }
 
 impl Default for ClientRegistry {
@@ -80,7 +81,8 @@ impl Default for ClientRegistry {
             state: Arc::default(),
             changed: watch::channel(0).0,
             content_changed: watch::channel(0).0,
-            completion_changed: watch::channel(0).0,
+            background_changed: watch::channel(0).0,
+            prompts: broadcast::channel(64).0,
         }
     }
 }
@@ -340,6 +342,7 @@ impl ClientRegistry {
         let Some(session) = content::session_hint(text) else {
             return;
         };
+        let background = matches!(method, "turn/started" | "turn/completed");
         let mut state = self.state.lock().unwrap();
         if !state
             .connections
@@ -350,24 +353,48 @@ impl ClientRegistry {
         }
         state.content_sequence = state.content_sequence.wrapping_add(1);
         let sequence = state.content_sequence;
-        let versions = state.content_versions.entry(session).or_default();
+        let versions = state.content_versions.entry(session.clone()).or_default();
         versions.0 = sequence;
-        if method == "turn/completed" {
+        if background {
             versions.1 = sequence;
         }
         drop(state);
         self.content_changed.send_replace(sequence);
-        if method == "turn/completed" {
-            self.completion_changed.send_replace(sequence);
+        if background {
+            self.background_changed.send_replace(sequence);
+        } else if method == "item/completed" && text.contains("\"userMessage\"") {
+            // A completed input can precede its history entry. Forward only a
+            // fully decoded item from the registered thread, never a replay.
+            if let Ok(frame) = serde_json::from_str(text)
+                && let Ok(ServerMessage::Event(AgentEvent::ItemCompleted {
+                    session_id,
+                    turn_id,
+                    item,
+                })) = decode_server_frame(&frame)
+                && session_id == session
+                && item.kind == "userMessage"
+                && let Some(text) = item.text.filter(|text| !text.trim().is_empty())
+            {
+                let _ = self.prompts.send(AgentEvent::UserMessage {
+                    session_id,
+                    turn_id,
+                    item_id: item.id,
+                    text,
+                });
+            }
         }
+    }
+
+    pub(crate) fn subscribe_prompts(&self) -> broadcast::Receiver<AgentEvent> {
+        self.prompts.subscribe()
     }
 
     pub(crate) fn subscribe_content(&self) -> watch::Receiver<u64> {
         self.content_changed.subscribe()
     }
 
-    pub(crate) fn subscribe_completions(&self) -> watch::Receiver<u64> {
-        self.completion_changed.subscribe()
+    pub(crate) fn subscribe_background(&self) -> watch::Receiver<u64> {
+        self.background_changed.subscribe()
     }
 
     pub(crate) fn content_versions(&self) -> HashMap<String, (u64, u64)> {

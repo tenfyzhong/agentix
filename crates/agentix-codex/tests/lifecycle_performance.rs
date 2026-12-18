@@ -108,6 +108,70 @@ async fn notification_driven_request_volume() {
 }
 
 #[tokio::test]
+async fn background_prompt_is_observed_before_any_output_or_completion() {
+    let server = MockCodexAppServer::start();
+    let registry = ClientRegistry::default();
+    let connection = registry.connect(None);
+    server
+        .add_thread(MockThread::new("cli", "CLI", "/work"))
+        .await;
+    registry.client_message(connection, &json!({"id":1,"method":"thread/start"}));
+    registry.server_message(
+        connection,
+        &json!({"id":1,"result":{"thread":{"id":"cli"}}}),
+    );
+    let client = CodexClient::connect_with_registry(
+        server.endpoint(),
+        Path::new("codex"),
+        Path::new("/tmp"),
+        true,
+        registry.clone(),
+    )
+    .await
+    .unwrap();
+    let mut events = client.subscribe();
+    server.wait_for_background_turn_reads("cli", 1).await;
+    // The CLI can receive the item before read-only history has caught up.
+    let frame = json!({"method":"item/completed","params":{"threadId":"cli","turnId":"turn",
+        "item":{"id":"input","type":"userMessage","content":[{"type":"text","text":"check parser"}]}}});
+    registry.server_frame(connection, &frame.to_string());
+    let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("prompt should wake background delivery")
+        .unwrap();
+    assert!(
+        matches!(event, agentix_core::AgentEvent::UserMessage { session_id, turn_id, text, .. }
+        if session_id == "cli" && turn_id == "turn" && text == "check parser")
+    );
+    registry.server_frame(connection, &frame.to_string());
+    server
+        .add_thread(MockThread::new("cli", "CLI", "/work").with_turn(
+            MockTurn::in_progress_with_output("turn", "check parser", ""),
+        ))
+        .await;
+    server.complete_turn("cli", "turn", "answer").await;
+    registry.server_frame(
+        connection,
+        r#"{"method":"turn/completed","params":{"threadId":"cli"}}"#,
+    );
+    let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        event,
+        agentix_core::AgentEvent::TurnCompleted { .. }
+    ));
+    assert!(
+        !server
+            .request_methods()
+            .await
+            .iter()
+            .any(|m| m == "thread/resume")
+    );
+}
+
+#[tokio::test]
 async fn content_notifications_only_read_the_target_and_share_attached_history() {
     let server = MockCodexAppServer::start();
     let registry = ClientRegistry::default();
