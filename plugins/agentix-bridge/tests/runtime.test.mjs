@@ -7,6 +7,63 @@ import { join } from 'node:path';
 import { registerBridge } from '../runtime.mjs';
 
 import { hostFixture, listen, waitFor } from './support.mjs';
+unixTest('OMP resolves native titles on registration, metadata refresh and status', async t => {
+    const directory = await mkdtemp(join(tmpdir(), 'ax-title-'));
+    const server = await listen(directory, t);
+    const host = hostFixture();
+    host.api.getSessionName = () => '  ';
+    host.ctx.sessionManager.getHeader = () => ({ title: 'Saved title' });
+    const bridge = registerBridge(host.api, 'omp', { endpoint: `unix://${join(directory, 'control.sock')}` });
+    t.after(async () => { await bridge.close(); await rm(directory, { recursive: true, force: true }); });
+    await host.emit('session_start');
+    const client = await server.next();
+    t.after(() => client.socket.destroy());
+    assert.equal(client.record.snapshot.session.name, 'Saved title');
+    host.entries.push({ type: 'title_change', title: 'Earlier' }, { type: 'title_change', title: 'New title' });
+    assert.equal((await client.request('info')).result.session.name, 'New title');
+    assert.match((await client.request('command', { name: 'status' })).result.body, /^Session: New title\n/);
+    host.ctx.sessionManager.getSessionName = () => 'Manager title';
+    assert.equal((await client.request('snapshot')).result.session.name, 'Manager title');
+    host.api.getSessionName = () => 'Renamed';
+    assert.equal((await client.request('info')).result.session.name, 'Renamed');
+});
+
+unixTest('OMP restores a bounded title from the active branch and resets it on switch', async t => {
+    const directory = await mkdtemp(join(tmpdir(), 'ax-switch-'));
+    const host = hostFixture();
+    host.api.getSessionName = () => null;
+    host.entries.push({ type: 'message', message: { role: 'user', content: 'unrelated branch' } });
+    host.ctx.sessionManager.getBranch = () => [
+        { type: 'message', message: { role: 'assistant', content: 'ignored' } },
+        { id: 'user', type: 'message', message: { role: 'user', content: [{ type: 'text', text: '测试'.repeat(50) }] } },
+    ];
+    const bridge = registerBridge(host.api, 'omp', { endpoint: `unix://${join(directory, 'control.sock')}` });
+    t.after(async () => { await bridge.close(); await rm(directory, { recursive: true, force: true }); });
+    await host.emit('session_start');
+    assert.equal(bridge.snapshot().session.name, '测试'.repeat(40));
+    host.ctx.sessionManager.getSessionId = () => 'other';
+    host.ctx.sessionManager.getBranch = () => [];
+    await host.emit('session_switch', { reason: 'new' });
+    assert.equal(bridge.snapshot().session.name, null);
+});
+
+unixTest('OMP uses a stable first user line until the native title arrives', async t => {
+    const host = hostFixture();
+    delete host.api.getSessionName;
+    const directory = await mkdtemp(join(tmpdir(), 'ax-empty-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const bridge = registerBridge(host.api, 'omp', { endpoint: `unix://${join(directory, 'control.sock')}` });
+    t.after(() => bridge.close());
+    await host.emit('session_start');
+    assert.equal(bridge.snapshot().session.name, null);
+    await host.emit('input', { text: '  Fix   the parser\nMore context' });
+    assert.equal(bridge.snapshot().session.name, 'Fix the parser');
+    await host.emit('input', { text: 'second question' });
+    assert.equal(bridge.snapshot().session.name, 'Fix the parser');
+    host.api.getSessionName = () => 'Native title';
+    assert.equal(bridge.snapshot().session.name, 'Native title');
+});
+
 for (const kind of ['pi', 'omp']) {
     unixTest(`${kind}: original session outbound IPC streams final settle only`, async t => {
         const directory = await mkdtemp(join(tmpdir(), 'ax-'));

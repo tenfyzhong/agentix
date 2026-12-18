@@ -16,13 +16,26 @@ export function createHostAdapter(api, kind) {
         return values;
     }
     const availableModels = async ctx => await (ctx.models?.list?.() ?? ctx.modelRegistry.getAvailable());
-    async function command(ctx, sessionId, queued, name, value, ensureCurrent = () => {}) {
+    function sessionName(session) {
+        const name = api.getSessionName?.();
+        if (kind !== 'omp') return name ?? null;
+        const manager = session.ctx.sessionManager;
+        const native = name?.trim() || manager.getSessionName?.()?.trim();
+        if (native) return native;
+        // Metadata must remain available while the active branch is loading.
+        let entries = [];
+        try { entries = manager.getBranch?.() ?? manager.getEntries(); }
+        catch { /* The header and current input can still supply a label. */ }
+        const change = entries.findLast(entry => entry.type === 'title_change' && entry.title?.trim());
+        return change?.title.trim() || manager.getHeader?.()?.title?.trim() || session.firstUserTitle(entries);
+    }
+    async function command(ctx, session, queued, name, value, ensureCurrent = () => {}) {
         ensureCurrent();
         if (!capabilities(ctx).includes(name)) throw failure('unsupported_command', `Unsupported command: ${name}`);
         const result = (body, choices = []) => ({ body, choices });
         if (name === 'status') {
             const usage = ctx.getContextUsage?.();
-            return result(`Session: ${api.getSessionName?.() ?? sessionId}\nWorkspace: ${ctx.cwd}\nState: ${ctx.isIdle() ? 'idle' : 'running'}\nModel: ${ctx.model?.provider ?? ''}/${ctx.model?.id ?? 'not selected'}\nReasoning: ${api.getThinkingLevel?.() ?? 'not reported'}\nContext tokens: ${usage?.tokens ?? 'not reported'}\nQueue: ${queued.items.length}${queued.paused ? ' (paused)' : ''}`);
+            return result(`Session: ${sessionName(session) ?? ctx.sessionManager.getSessionId()}\nWorkspace: ${ctx.cwd}\nState: ${ctx.isIdle() ? 'idle' : 'running'}\nModel: ${ctx.model?.provider ?? ''}/${ctx.model?.id ?? 'not selected'}\nReasoning: ${api.getThinkingLevel?.() ?? 'not reported'}\nContext tokens: ${usage?.tokens ?? 'not reported'}\nQueue: ${queued.items.length}${queued.paused ? ' (paused)' : ''}`);
         }
         if (name === 'model') {
             const models = await availableModels(ctx);
@@ -53,6 +66,6 @@ export function createHostAdapter(api, kind) {
         }
         throw failure('unsupported_command', `Unsupported command: ${name}`);
     }
-    return { capabilities, command, models: availableModels, settledEvent,
+    return { capabilities, command, sessionName, models: availableModels, settledEvent,
         isSettled(name, value) { return name === settledEvent && (kind === 'pi' || (value.willContinue !== true && value.isTerminal !== false)); } };
 }

@@ -5,6 +5,7 @@ export const textOf = content => typeof content === 'string' ? content : (conten
 /** Native conversation projection and stable turn identities, without transport or delivery. */
 export class SessionState {
     #index;
+    #firstUserTitle;
     constructor(ctx, saved = {}) {
         this.ctx = ctx;
         this.updatedAt = Math.floor(Date.now() / 1000);
@@ -19,6 +20,14 @@ export class SessionState {
         if (this.turn?.status === 'inProgress') { this.turn.status = 'unknown'; this.turn.error = 'Delivery outcome remains uncertain'; }
     }
     state() { return structuredClone({ turn: this.turn, history_ids: [...this.historyIds] }); }
+    firstUserTitle(entries) {
+        if (this.#firstUserTitle) return this.#firstUserTitle;
+        const first = entries.find(entry => entry.type === 'message' && entry.message?.role === 'user');
+        const text = textOf(first?.message.content) || this.turn?.user_text || this.pendingText;
+        const line = text.trim().split(/\r?\n/, 1)[0].replace(/\s+/g, ' ');
+        this.#firstUserTitle = Array.from(line).slice(0, 80).join('') || null;
+        return this.#firstUserTitle;
+    }
     summary(name = null) {
         return { id: this.ctx.sessionManager.getSessionId(), name, preview: this.pendingText || null,
             cwd: this.ctx.cwd, updatedAt: this.updatedAt, status: this.ctx.isIdle() ? 'idle' : 'active', terminal: null };
