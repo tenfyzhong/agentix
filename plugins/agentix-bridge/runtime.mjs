@@ -50,7 +50,7 @@ export function registerBridge(api, kind, options = {}) {
     }
 
     const event = value => transport.event(value);
-    function info() { return { instance, seq: transport.sequence, session: session.summary(api.getSessionName?.() ?? null), capabilities: [...host.capabilities(ctx), ...((kind === 'pi' && api.registerCommand) || (kind === 'omp' && hasTerminalContext() && typeof ctx.ui?.getEditorText === 'function') ? ['new'] : [])] }; }
+    function info() { return { instance, seq: transport.sequence, session: session.summary(host.sessionName(session)), capabilities: [...host.capabilities(ctx), ...((kind === 'pi' && api.registerCommand) || (kind === 'omp' && hasTerminalContext() && typeof ctx.ui?.getEditorText === 'function') ? ['new'] : [])] }; }
     function snapshot() { return { ...info(), turns: session.history().turns, queue: queue.view() }; }
     function start() {
         if (session.start()) event({ TurnStarted: { session_id: record.session_id, turn_id: session.turn.id } });
@@ -113,7 +113,7 @@ export function registerBridge(api, kind, options = {}) {
             return { body: 'Session switch requested', choices: [] };
         }
         if (method === 'command') {
-            const result = await host.command(ctx, record.session_id, queue.view(), params.name, params.value, ensureCurrent);
+            const result = await host.command(ctx, session, queue.view(), params.name, params.value, ensureCurrent);
             ensureCurrent();
             if (params.name === 'compact' || (params.value != null && ['model', 'reasoning', 'rename'].includes(params.name))) session.touch();
             return result;

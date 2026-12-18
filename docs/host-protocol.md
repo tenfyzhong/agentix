@@ -103,6 +103,8 @@ Pi/OMP commands include `status`, `model`, `reasoning`, `rename`, `compact`, `sk
 
 IM `/exit` requests termination through the attached backend's exit capability. Codex submits native `/exit` to its verified original CLI in the configured rmux or tmux, requiring an empty terminal composer. Unsupported backends reject `/exit`. In flat Feishu or Slack chats, `/detach` disconnects the IM binding. The binding remains until a confirmed session-exit event.
 
+OMP registration, `info`, `snapshot`, and `status` prefer the host's session name. When it is blank, the bridge checks the active branch's latest `title_change` entry and the session header. Until OMP provides a title, the bridge uses the first line of the first user input, limited to 80 Unicode code points. This display fallback never renames the native session.
+
 Pi/OMP history pages contain at most 20 turns. Cursors are branch-relative offsets encoded as strings; they are not stable database snapshots across branch changes. Text longer than 100,000 characters is visibly shortened and item lists retain the latest 20 entries per turn. A stable native leaf ID permits reuse of the branch index; leaf changes, host activity, or turn association invalidate it. Hosts without a leaf API rebuild the index. Listing queries up to 16 connections concurrently and sorts summaries before applying its own pagination.
 
 For Pi/OMP, `info`, `snapshot`, `history`, `queue_state`, and `stop` bypass unrelated pending extension commands. Other extension mutations are serialized. This is an extension scheduling guarantee, not a bound on IM, service-handler, provider, or network latency.

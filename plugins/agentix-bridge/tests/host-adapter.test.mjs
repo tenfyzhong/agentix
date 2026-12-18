@@ -2,6 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHostAdapter } from '../host.mjs';
 
+test('OMP keeps metadata available when unnamed session history cannot be read', () => {
+    const host = createHostAdapter({}, 'omp');
+    const sessionManager = {
+        getBranch() { throw new Error('not loaded'); },
+        getHeader: () => ({ title: 'Stored title' }),
+    };
+    assert.equal(host.sessionName({ ctx: { sessionManager } }), 'Stored title');
+});
+
 test('host adapters settle only at their native terminal event', () => {
     const pi = createHostAdapter({}, 'pi');
     const omp = createHostAdapter({}, 'omp');

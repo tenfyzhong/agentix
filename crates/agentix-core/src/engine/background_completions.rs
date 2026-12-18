@@ -19,7 +19,22 @@ use crate::{
     MessageRef, OutboundView, OutputConfig, SessionId, TurnStatus, TurnSummary, ViewStatus,
 };
 
-type Key = (SessionId, String);
+type Key = (SessionId, String, bool);
+type SharedCard = Arc<tokio::sync::Mutex<PromptCard>>;
+
+#[derive(Default)]
+struct PromptCard {
+    message: Option<MessageRef>,
+    finalized: bool,
+}
+
+#[derive(PartialEq, Eq)]
+struct CardKey {
+    session: SessionId,
+    turn: String,
+    parent: ConversationRef,
+    owner: String,
+}
 const CONCURRENCY: usize = 4;
 const RECIPIENT_CONCURRENCY: usize = 4;
 const CAPACITY: usize = 64;
@@ -42,6 +57,7 @@ struct State {
     waiting: VecDeque<Request>,
     running: HashMap<Key, JoinHandle<()>>,
     recent: VecDeque<Key>,
+    cards: VecDeque<(CardKey, SharedCard)>,
     rejected: u64,
 }
 
@@ -51,6 +67,19 @@ pub(super) struct BackgroundCompletions {
 }
 
 impl BackgroundCompletions {
+    fn prompt_card(&self, key: CardKey) -> SharedCard {
+        let mut state = self.state.lock().unwrap();
+        if let Some((_, card)) = state.cards.iter().find(|(id, _)| id == &key) {
+            return card.clone();
+        }
+        let card = SharedCard::default();
+        state.cards.push_back((key, card.clone()));
+        if state.cards.len() > RECENT_CAPACITY {
+            state.cards.pop_front();
+        }
+        card
+    }
+
     fn submit(self: &Arc<Self>, mut request: Request) {
         let mut state = self.state.lock().unwrap();
         let key = request.key();
@@ -136,6 +165,7 @@ impl Drop for BackgroundCompletions {
 }
 
 struct Recipient {
+    prompt_card: Option<SharedCard>,
     conversation: ConversationRef,
     owner: String,
     channel: Arc<dyn ChannelAdapter>,
@@ -167,7 +197,11 @@ struct Request {
 
 impl Request {
     fn key(&self) -> Key {
-        (self.session.clone(), self.turn.clone())
+        (
+            self.session.clone(),
+            self.turn.clone(),
+            self.status == TurnStatus::InProgress,
+        )
     }
 
     async fn valid(&self, recipient: &Recipient) -> bool {
@@ -218,6 +252,10 @@ impl Request {
                 || short_identifier(self.session.native_str()).to_owned(),
                 session_display_label,
             );
+        if self.status == TurnStatus::InProgress {
+            self.publish(&self.view(&label, None, false)).await;
+            return;
+        }
         let complete_cache = self.cached.as_ref().is_some_and(|buffer| {
             buffer.answer_complete
                 && !buffer.user_text.trim().is_empty()
@@ -264,7 +302,7 @@ impl Request {
         );
         let notice = if loading {
             Some("Loading turn content…")
-        } else if history.is_none() {
+        } else if history.is_none() && self.status != TurnStatus::InProgress {
             if buffer.user_text.trim().is_empty() && buffer.agent_text.trim().is_empty() {
                 Some("Turn content is unavailable.")
             } else if !buffer.answer_complete
@@ -458,6 +496,47 @@ impl Request {
         delivered_card: Option<&(MessageRef, Revision)>,
         after_loading: bool,
     ) -> Option<(MessageRef, Revision)> {
+        // The picker, prompt event and terminal snapshot can race. Serialize only
+        // this recipient's first send and reuse its receipt for subsequent edits.
+        let Some(slot) = &recipient.prompt_card else {
+            return self
+                .send_one(recipient, view, delivered_card, after_loading)
+                .await;
+        };
+        let mut slot = slot.lock().await;
+        let prompt = self.status == TurnStatus::InProgress;
+        if prompt && (slot.finalized || slot.message.is_some()) {
+            return None;
+        }
+        if !prompt {
+            slot.finalized = true;
+        }
+        let previous = slot
+            .message
+            .as_ref()
+            .filter(|_| delivered_card.is_none())
+            .map(|message| (message.clone(), self.writes.reserve(message)));
+        let result = self
+            .send_one(
+                recipient,
+                view,
+                delivered_card.or(previous.as_ref()),
+                after_loading,
+            )
+            .await;
+        if let Some((message, _)) = &result {
+            slot.message = Some(message.clone());
+        }
+        result
+    }
+
+    async fn send_one(
+        &self,
+        recipient: &Recipient,
+        view: &OutboundView,
+        delivered_card: Option<&(MessageRef, Revision)>,
+        after_loading: bool,
+    ) -> Option<(MessageRef, Revision)> {
         if !self.valid(recipient).await
             || recipient
                 .revision
@@ -520,7 +599,9 @@ impl Request {
         // Updates have an internal write deadline and may need one replacement send.
         match tokio::time::timeout(DELIVERY_TIMEOUT * 3, send).await {
             Ok(Ok(Some(card))) => {
-                if let Some(turns) = self.turns.upgrade() {
+                if self.status != TurnStatus::InProgress
+                    && let Some(turns) = self.turns.upgrade()
+                {
                     turns
                         .record_background_notification(
                             &recipient.conversation,
@@ -542,7 +623,10 @@ impl Request {
                 {
                     tracing::warn!(%error, "could not persist chat topic capability");
                 }
-                Box::pin(self.publish_one(recipient, original_view, None, false)).await
+                if self.status == TurnStatus::InProgress {
+                    return None;
+                }
+                Box::pin(self.send_one(recipient, original_view, None, false)).await
             }
             Ok(Err(error)) => {
                 tracing::warn!(%error, "background completion delivery failed");
@@ -554,6 +638,11 @@ impl Request {
             }
         }
     }
+}
+
+fn is_codex(session: &SessionId) -> bool {
+    agentix_domain::SessionKey::decode(session)
+        .is_none_or(|key| key.agent == crate::AgentKind::Codex)
 }
 
 async fn read_with_retry(
@@ -594,6 +683,61 @@ async fn read_history(
 }
 
 impl Engine {
+    pub(super) async fn notify_background_prompt(
+        &self,
+        session: &SessionId,
+        turn: &str,
+        text: &str,
+        parent: Option<&ConversationRef>,
+    ) {
+        if text.trim().is_empty() || self.sessions.bound_conversation(session).await.is_some() {
+            return;
+        }
+        let Some(mut request) = self
+            .background_request(session, turn, &TurnStatus::InProgress, None, None, parent)
+            .await
+        else {
+            return;
+        };
+        request.cached = Some(TurnBuffer {
+            user_text: text.into(),
+            ..TurnBuffer::default()
+        });
+        if parent.is_some() {
+            // Resolve the Feishu link only after the first reply has created a thread.
+            request.run().await;
+        } else {
+            self.background.submit(request);
+        }
+    }
+
+    pub(super) async fn seed_picker_topic(&self, session: &SessionId, topic: &ConversationRef) {
+        if !self.background_turn_notifications
+            || topic.channel != crate::ChannelKind::Feishu
+            || !is_codex(session)
+            || self.sessions.bound_conversation(session).await.is_some()
+        {
+            return;
+        }
+        let Some((parent, _)) = topic.topic_parts() else {
+            return;
+        };
+        let Ok(Ok(page)) =
+            tokio::time::timeout(READ_TIMEOUT, self.agent.read_history(session, None, 1)).await
+        else {
+            return;
+        };
+        if let Some(turn) = page
+            .turns
+            .last()
+            .filter(|turn| turn.status == TurnStatus::InProgress)
+        {
+            let prompt = TurnBuffer::from_summary(turn, self.output).user_text;
+            self.notify_background_prompt(session, &turn.id, &prompt, Some(&parent))
+                .await;
+        }
+    }
+
     #[cfg(test)]
     pub(super) async fn queue_background_completion(
         &self,
@@ -620,6 +764,24 @@ impl Engine {
         error: Option<&str>,
         draining: Option<&ConversationRef>,
     ) -> Option<tokio::sync::oneshot::Sender<()>> {
+        let mut request = self
+            .background_request(session, turn, status, error, draining, None)
+            .await?;
+        let (ready, receiver) = tokio::sync::oneshot::channel();
+        request.ready = Some(receiver);
+        self.background.submit(request);
+        Some(ready)
+    }
+
+    async fn background_request(
+        &self,
+        session: &SessionId,
+        turn: &str,
+        status: &TurnStatus,
+        error: Option<&str>,
+        draining: Option<&ConversationRef>,
+        picker_parent: Option<&ConversationRef>,
+    ) -> Option<Request> {
         if draining.is_none() && !self.background_turn_notifications {
             return None;
         }
@@ -645,7 +807,24 @@ impl Engine {
                 tracing::debug!(channel = ?conversation.channel, "disabled completion channel skipped");
                 continue;
             };
+            let prompt_topic = draining.is_none()
+                && conversation.channel == crate::ChannelKind::Feishu
+                && channel.supports_session_topics(&conversation)
+                && is_codex(session);
+            if status == &TurnStatus::InProgress
+                && (!prompt_topic || picker_parent.is_some_and(|target| target != &conversation))
+            {
+                continue;
+            }
             recipients.push(Recipient {
+                prompt_card: prompt_topic.then(|| {
+                    self.background.prompt_card(CardKey {
+                        session: session.clone(),
+                        turn: turn.into(),
+                        parent: conversation.clone(),
+                        owner: owner.clone(),
+                    })
+                }),
                 channel: channel.clone(),
                 attach_token: tokio::sync::Mutex::new(None),
                 revision: None,
@@ -667,9 +846,8 @@ impl Engine {
         if recipients.is_empty() {
             return None;
         }
-        let (ready, receiver) = tokio::sync::oneshot::channel();
-        self.background.submit(Request {
-            ready: Some(receiver),
+        Some(Request {
+            ready: None,
             session: session.clone(),
             turn: turn.into(),
             status: status.clone(),
@@ -684,8 +862,7 @@ impl Engine {
             output: self.output,
             draining: draining.is_some(),
             writes: self.card_writes.clone(),
-        });
-        Some(ready)
+        })
     }
 
     /// Snapshot optional-work pressure without querying sessions or storage.

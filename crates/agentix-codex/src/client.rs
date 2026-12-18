@@ -2207,10 +2207,14 @@ async fn monitor_background_turns(client: CodexClient) {
         .registry
         .as_ref()
         .map(crate::ClientRegistry::subscribe);
-    let mut completions = client
+    let mut prompts = client
         .registry
         .as_ref()
-        .map(crate::ClientRegistry::subscribe_completions);
+        .map(crate::ClientRegistry::subscribe_prompts);
+    let mut boundaries = client
+        .registry
+        .as_ref()
+        .map(crate::ClientRegistry::subscribe_background);
     let mut known = HashSet::new();
     let mut processed = HashMap::new();
     let mut enabled = false;
@@ -2224,7 +2228,17 @@ async fn monitor_background_turns(client: CodexClient) {
                 Some(changes) => { let _ = changes.changed().await; }
                 None => std::future::pending::<()>().await,
             }} => {}
-            () = async { match &mut completions {
+            event = async { match &mut prompts {
+                Some(receiver) => receiver.recv().await,
+                None => std::future::pending().await,
+            }} => {
+                if client.background_turn_notifications.load(Ordering::Relaxed)
+                    && let Ok(event) = event {
+                    background.forward_prompt(&client, event).await;
+                }
+                continue;
+            }
+            () = async { match &mut boundaries {
                 Some(changes) => { let _ = changes.changed().await; }
                 None => std::future::pending::<()>().await,
             }} => {}

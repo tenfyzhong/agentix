@@ -28,6 +28,7 @@ for (const kind of ['pi', 'omp']) {
         assert.equal(hello.ok, true);
         assert.equal(typeof hello.result.session.id, 'string');
         assert.equal((await client.request('command', { name: 'rename', value: 'Native bridge smoke' })).ok, true);
+        assert.equal((await client.request('info')).result.session.name, 'Native bridge smoke');
         assert.equal((await client.request('command', { name: 'skills' })).ok, true);
         assert.equal((await client.request('command', { name: 'model' })).ok, true);
         assert.equal((await client.request('queue_state')).result.items.length, 0);

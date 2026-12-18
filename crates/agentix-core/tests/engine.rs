@@ -15120,6 +15120,151 @@ async fn first_session_topic_reply_does_not_announce_attachment_or_reload_histor
     );
 }
 
+fn background_prompt_event(session: &SessionId) -> AgentEvent {
+    AgentEvent::UserMessage {
+        session_id: session.to_string(),
+        turn_id: "turn_history".into(),
+        item_id: "input".into(),
+        text: "previous question".into(),
+    }
+}
+
+#[tokio::test]
+async fn feishu_background_prompt_respects_notification_and_subagent_filters() {
+    for enabled in [true, false] {
+        let channel = Arc::new(FakeChannel {
+            topic_channel: Some(ChannelKind::Feishu),
+            ..Default::default()
+        });
+        let agent = Arc::new(FakeAgent {
+            subagent: enabled,
+            ..FakeAgent::new()
+        });
+        let engine = Engine::new(
+            agent,
+            SqliteState::in_memory().await.unwrap(),
+            vec![channel.clone()],
+        )
+        .with_background_turn_notifications(enabled);
+        let parent = ConversationRef::new(ChannelKind::Feishu, "oc_chat");
+        engine
+            .handle_inbound(InboundEnvelope::text("help", parent, "owner", "/help"))
+            .await
+            .unwrap();
+        let before = channel.sent().len();
+        engine
+            .handle_agent_event(background_prompt_event(&SessionId::new("thr_a")))
+            .await
+            .unwrap();
+        settle_background(&engine).await;
+        assert_eq!(channel.sent().len(), before);
+    }
+}
+
+#[tokio::test]
+async fn feishu_background_prompt_precedes_reply_and_reuses_the_card() {
+    for create_after_prompt in [false, true] {
+        let state = SqliteState::in_memory().await.unwrap();
+        let agent = Arc::new(FakeAgent::new());
+        {
+            let mut history = agent.history_turns.lock().unwrap();
+            history[0].status = TurnStatus::InProgress;
+            history[0].agent_text = None;
+        }
+        let channel = Arc::new(FakeChannel {
+            topic_channel: Some(ChannelKind::Feishu),
+            ..Default::default()
+        });
+        let engine = Engine::new(agent.clone(), state.clone(), vec![channel.clone()]);
+        let parent = ConversationRef::new(ChannelKind::Feishu, "oc_chat");
+        let session = SessionId::new("thr_a");
+        if !create_after_prompt {
+            state
+                .save_session_topic(&parent, &session, "root")
+                .await
+                .unwrap();
+        }
+        engine
+            .handle_inbound(InboundEnvelope::text(
+                "list",
+                parent.clone(),
+                "owner",
+                "/sessions",
+            ))
+            .await
+            .unwrap();
+        let prompt = background_prompt_event(&session);
+        if create_after_prompt {
+            let (message, picker) = channel
+                .messages
+                .lock()
+                .unwrap()
+                .clone()
+                .into_iter()
+                .next()
+                .unwrap();
+            engine
+                .handle_inbound(InboundEnvelope::action_from_message(
+                    "create",
+                    parent.clone(),
+                    "owner",
+                    picker.actions[0].token.clone(),
+                    message.clone(),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(
+                channel.messages.lock().unwrap()[&message].actions[0].label,
+                "Open topic"
+            );
+        } else {
+            engine.handle_agent_event(prompt.clone()).await.unwrap();
+            settle_background(&engine).await;
+        }
+        let root = state
+            .session_topic(&parent, &session)
+            .await
+            .unwrap()
+            .unwrap();
+        let topic = parent.with_topic_root(&root);
+        let (card, running) = channel
+            .messages
+            .lock()
+            .unwrap()
+            .clone()
+            .into_iter()
+            .find(|(message, _)| message.conversation == topic)
+            .expect("prompt before the first answer");
+        assert_eq!(running.status, agentix_core::ViewStatus::Running);
+        assert!(running.body.contains("previous question"));
+        assert!(!running.body.contains("unavailable"));
+        engine.handle_agent_event(prompt).await.unwrap();
+        {
+            let mut history = agent.history_turns.lock().unwrap();
+            history[0].status = TurnStatus::Completed;
+            history[0].agent_text = Some("final answer".into());
+        }
+        engine
+            .handle_agent_event(AgentEvent::TurnCompleted {
+                session_id: session.to_string(),
+                turn_id: "turn_history".into(),
+                status: TurnStatus::Completed,
+                error: None,
+            })
+            .await
+            .unwrap();
+        settle_background(&engine).await;
+        assert_eq!(state.current_session(&topic).await.unwrap(), None);
+        let messages = channel.messages.lock().unwrap();
+        assert_eq!(
+            messages.keys().filter(|m| m.conversation == topic).count(),
+            1
+        );
+        assert_eq!(messages[&card].status, agentix_core::ViewStatus::Success);
+        assert!(messages[&card].body.contains("final answer"));
+    }
+}
+
 #[tokio::test]
 async fn session_topic_local_completion_uses_the_normal_turn_status_and_layout() {
     let state = SqliteState::in_memory().await.unwrap();

@@ -201,6 +201,19 @@ impl Engine {
         if route.is_some() {
             return Ok(route);
         }
+        match event {
+            AgentEvent::UserMessage { turn_id, text, .. } => {
+                self.notify_background_prompt(session_id, turn_id, text, None)
+                    .await;
+            }
+            AgentEvent::ItemCompleted { turn_id, item, .. } if item.kind == "userMessage" => {
+                if let Some(text) = item.text.as_deref() {
+                    self.notify_background_prompt(session_id, turn_id, text, None)
+                        .await;
+                }
+            }
+            _ => {}
+        }
         if let AgentEvent::InteractionRequested(request) = event
             && self.background_turn_notifications
             && self
