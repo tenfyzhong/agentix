@@ -16,6 +16,37 @@ pub struct JobMessage {
     pub completed_at_ms: Option<i64>,
 }
 
+fn matches_followup(prompt: &str, captured: &str) -> bool {
+    prompt.trim_end_matches(['\r', '\n']) == captured.trim_end_matches(['\r', '\n'])
+}
+
+/// Older captures could append the host input immediately after its placeholder
+/// in the same transaction. Keep the host ID, verbatim text and completion time.
+pub(crate) fn deserialize_messages<'de, D>(deserializer: D) -> Result<Vec<JobMessage>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let mut messages = Vec::<JobMessage>::deserialize(deserializer)?;
+    messages.dedup_by(|host, pending| {
+        if pending.role == "user"
+            && pending.id.starts_with("followup:message_")
+            && pending.completed_at_ms.is_none()
+            && host.role == "user"
+            && !host.id.starts_with("followup:")
+            && pending.session_id == host.session_id
+            && pending.recorded_at == host.recorded_at
+            && pending.text != host.text
+            && matches_followup(&pending.text, &host.text)
+        {
+            // dedup_by removes the later element.
+            std::mem::swap(pending, host);
+            return true;
+        }
+        false
+    });
+    Ok(messages)
+}
+
 /// Remove complete leading host-context wrappers without filtering requests
 /// merely mentioning AGENTS.md or showing wrapper syntax as an example.
 pub(crate) fn user_text(mut text: &str) -> &str {
@@ -196,16 +227,29 @@ fn merge_messages(
         && pending.role == "user"
         && pending.session_id == session
         && pending.id.starts_with("followup:")
-        && let Some(message) = messages.iter().find(|m| {
-            m["role"] == "user"
-                && m["text"].as_str().map(user_text) == Some(pending.text.as_str())
-                && m["id"].as_str().is_some_and(|id| !indexes.contains_key(id))
-        })
     {
-        indexes.remove(&pending.id);
-        pending.id = required(message, "id")?.to_owned();
-        indexes.insert(pending.id.clone(), original_len - 1);
-        recorded += 1;
+        // Ordered attachment can include earlier discussion with identical wording.
+        // Adopt only a new host ID before computing the insertion anchors.
+        let mut candidates = messages.iter().filter(|m| {
+            m["role"] == "user"
+                && m["id"].as_str().is_some_and(|id| !indexes.contains_key(id))
+                && m["text"]
+                    .as_str()
+                    .is_some_and(|text| matches_followup(&pending.text, user_text(text)))
+        });
+        let captured = if ordered {
+            candidates.next_back()
+        } else {
+            candidates.next()
+        };
+        if let Some(message) = captured {
+            indexes.remove(&pending.id);
+            pending.id = required(message, "id")?.to_owned();
+            pending.text = user_text(required(message, "text")?).to_owned();
+            pending.completed_at_ms = pending.completed_at_ms.or(completion_time(message)?);
+            indexes.insert(pending.id.clone(), original_len - 1);
+            recorded += 1;
+        }
     }
     let mut next = before
         .and_then(|id| indexes.get(id).copied())

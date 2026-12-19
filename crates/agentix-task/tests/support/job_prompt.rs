@@ -1,5 +1,13 @@
 use super::*;
 
+async fn job_database(f: &Fixture) -> sqlx::SqlitePool {
+    sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(&f.service.config().storage.path),
+    )
+    .await
+    .unwrap()
+}
+
 async fn job_with_conversation() -> Fixture {
     let f = Fixture::new().await;
     f.service
@@ -99,11 +107,7 @@ async fn conversation_sync_filters_legacy_context_and_keeps_real_user_requests()
         {"id":"a1","session_id":"s","role":"assistant","text":"First paragraph.\n","recorded_at":3},
         {"id":"a2","session_id":"s","role":"assistant","text":"Second paragraph.","recorded_at":4}
     ]);
-    let pool = sqlx::SqlitePool::connect_with(
-        sqlx::sqlite::SqliteConnectOptions::new().filename(&f.service.config().storage.path),
-    )
-    .await
-    .unwrap();
+    let pool = job_database(&f).await;
     sqlx::query("UPDATE jobs SET data = ? WHERE id = ?")
         .bind(job.to_string())
         .bind(&f.job)
@@ -399,13 +403,26 @@ async fn conversation_capture_adopts_followup_prompt_once_and_preserves_repeated
         .await
         .unwrap();
     let capture = json!({"command":"session.record","session":"followup-capture","messages":[
-        {"id":"host-user","role":"user","text":"Supplement"},
+        {"id":"host-user","role":"user","text":"Supplement\r\n","completed_at_ms":1234},
         {"id":"host-assistant","role":"assistant","text":"Followup delivery"}
     ]});
-    f.service
+    let result = f
+        .service
         .execute(capture.clone(), options.clone())
         .await
         .unwrap();
+    assert_eq!(result.result["recorded"], 2);
+    let pool = job_database(&f).await;
+    let count: i64 =
+        sqlx::query_scalar("SELECT json_array_length(data, '$.conversation') FROM jobs WHERE id=?")
+            .bind(&f.job)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        count, 2,
+        "the stored conversation must not contain a placeholder"
+    );
     f.service.execute(capture, options.clone()).await.unwrap();
     let state = f.service.store().snapshot().await.unwrap();
     let doc = std::fs::read_to_string(
@@ -434,6 +451,8 @@ async fn conversation_capture_adopts_followup_prompt_once_and_preserves_repeated
         "the explicit followup and host capture represent the same prompt"
     );
     assert_eq!(messages[0].id, "host-user");
+    assert_eq!(messages[0].text, "Supplement\r\n");
+    assert_eq!(messages[0].completed_at_ms, Some(1234));
     f.service
         .execute(
             json!({"command":"session.record","session":"followup-capture","messages":[
@@ -450,6 +469,43 @@ async fn conversation_capture_adopts_followup_prompt_once_and_preserves_repeated
             .len(),
         4
     );
+}
+
+#[tokio::test]
+async fn legacy_followup_pairs_keep_host_inputs_times_and_real_repeated_turns() {
+    let f = Fixture::new().await;
+    let user = |id: &str, text: &str| json!({"id":id,"session_id":"s","role":"user","text":text,"recorded_at":7});
+    let mut timed = user("host:1", "Create PR\n");
+    timed["completed_at_ms"] = json!(1234);
+    let mut other = user("host:4", "Retry\n");
+    other["session_id"] = json!("other");
+    let messages = json!([
+        user("followup:message_1", "Create PR"), timed,
+        {"id":"reply","session_id":"s","role":"assistant","text":"Created","recorded_at":8},
+        user("followup:message_2","Review CI"), user("host:2","Review CI\n"),
+        user("host:3","Review CI\n"),
+        user("followup:message_3","Retry"), other,
+        user("followup:message_4","Retry"), user("host:5","Retry \n")
+    ]);
+    let pool = job_database(&f).await;
+    sqlx::query("UPDATE jobs SET data=json_set(data,'$.conversation',json(?)) WHERE id=?")
+        .bind(messages.to_string())
+        .bind(&f.job)
+        .execute(&pool)
+        .await
+        .unwrap();
+    f.service.sync().await.unwrap();
+    let job = f.service.store().job_record(&f.job).await.unwrap();
+    assert_eq!(job.conversation.len(), 8);
+    assert_eq!(job.conversation[0].id, "host:1");
+    assert_eq!(job.conversation[0].completed_at_ms, Some(1234));
+    let doc =
+        std::fs::read_to_string(f.service.config().output_dir().join(&job.document_path)).unwrap();
+    assert_eq!(doc.matches("### Turn ").count(), 7);
+    assert_eq!(doc.matches("    Create PR").count(), 1);
+    assert_eq!(doc.matches("    Review CI").count(), 2);
+    assert_eq!(doc.matches("    Retry").count(), 4);
+    assert!(doc.contains("> Created"));
 }
 
 #[tokio::test]

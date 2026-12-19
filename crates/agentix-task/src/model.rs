@@ -164,7 +164,10 @@ pub struct Job {
     pub goal: String,
     #[serde(default)]
     pub prompt: String,
-    #[serde(default)]
+    #[serde(
+        default,
+        deserialize_with = "crate::conversation::deserialize_messages"
+    )]
     pub conversation: Vec<crate::JobMessage>,
     #[serde(default)]
     pub agent: Option<String>,
