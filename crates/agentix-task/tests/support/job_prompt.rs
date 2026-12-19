@@ -35,7 +35,7 @@ fn job_headings(document: &str) -> Vec<&str> {
 }
 
 #[tokio::test]
-async fn job_document_places_prompt_and_conversation_after_notes() {
+async fn job_document_sync_removes_legacy_prompt_and_preserves_conversation() {
     let f = job_with_conversation().await;
     let state = f.service.store().snapshot().await.unwrap();
     let path = f
@@ -46,14 +46,21 @@ async fn job_document_places_prompt_and_conversation_after_notes() {
     let document = std::fs::read_to_string(&path).unwrap();
     assert_eq!(
         job_headings(&document),
-        ["Goal", "Tasks", "Notes", "Prompt", "Conversation"],
+        ["Goal", "Tasks", "Notes", "Conversation"],
         "Obsidian"
     );
 
-    // Recreate the old section order with authored content before syncing.
-    let (body, history) = document.split_once("\n## Prompt\n").unwrap();
+    assert_eq!(document.matches("    Original request").count(), 1);
+    let (body, history) = document.split_once("\n## Conversation\n").unwrap();
+    let legacy_history =
+        format!("\n## Prompt\n\n    Original request\n\n\n## Conversation\n{history}");
+    std::fs::write(&path, format!("{body}{legacy_history}")).unwrap();
+    f.service.sync().await.unwrap();
+    assert_eq!(document, std::fs::read_to_string(&path).unwrap());
+
+    // Older notes placed the history before authored content.
     let (header, sections) = body.split_once("\n## Goal\n").unwrap();
-    let legacy = format!("{header}\n## Prompt\n{history}\n## Goal\n{sections}")
+    let legacy = format!("{header}{legacy_history}\n## Goal\n{sections}")
         .replace("Ship it", "Authored goal.")
         .replace(
             "<!-- taskix:notes:start -->",
@@ -65,21 +72,18 @@ async fn job_document_places_prompt_and_conversation_after_notes() {
     assert_eq!(job_headings(&synced), job_headings(&document));
     assert!(synced.contains("Authored goal."));
     assert!(synced.contains("Authored notes."));
-    assert!(synced.contains("    Original request"));
+    assert_eq!(synced.matches("    Original request").count(), 1);
     assert!(synced.contains("> Delivered."));
     f.service.sync().await.unwrap();
     assert_eq!(synced, std::fs::read_to_string(path).unwrap());
 }
 
 #[tokio::test]
-async fn job_markdown_places_prompt_and_conversation_after_notes() {
+async fn job_markdown_shows_the_request_once_in_conversation_after_notes() {
     let f = job_with_conversation().await;
     let body = f.service.job_markdown(&f.job).await.unwrap();
-    assert_eq!(
-        job_headings(&body),
-        ["Goal", "Notes", "Prompt", "Conversation"],
-        "Obsidian"
-    );
+    assert_eq!(job_headings(&body), ["Goal", "Notes", "Conversation"]);
+    assert_eq!(body.matches("    Original request").count(), 1);
 }
 
 #[tokio::test]
@@ -159,7 +163,7 @@ async fn conversation_selects_new_job_in_same_second_and_can_target_previous_job
 }
 
 #[tokio::test]
-async fn job_prompt_survives_updates_sync_reopen_and_archive() {
+async fn prompt_only_job_keeps_the_request_as_first_input_across_sync_and_archive() {
     let f = Fixture::new().await;
     let prompt = "Please preserve **this request**.\n\n```rust\nprintln!(\"hello\");\n```\n<!-- taskix:goal:start -->\n<!-- taskix:notes:end -->\n";
     let created = f.service.execute(
@@ -175,7 +179,11 @@ async fn job_prompt_survives_updates_sync_reopen_and_archive() {
         .output_dir()
         .join(created.result["document_path"].as_str().unwrap());
     let doc = std::fs::read_to_string(&path).unwrap();
-    assert!(doc.contains("## Prompt\n"));
+    assert!(!doc.contains("## Prompt\n"));
+    assert!(
+        doc.contains("## Conversation\n\n### Turn 1\n\n#### User input\n\n    Please preserve")
+    );
+    assert!(!doc.contains("#### Agent output"));
     assert!(!doc.lines().any(|line| line.starts_with("prompt:")));
     assert!(doc.contains("    Please preserve **this request**.\n\n    ```rust\n    println!(\"hello\");\n    ```\n    <!-- taskix:goal:start -->\n    <!-- taskix:notes:end -->\n"));
     std::fs::write(
@@ -207,17 +215,17 @@ async fn job_prompt_survives_updates_sync_reopen_and_archive() {
     assert_eq!(serde_json::to_value(job).unwrap()["prompt"], prompt);
     let doc =
         std::fs::read_to_string(reopened.config().output_dir().join(&job.document_path)).unwrap();
-    assert!(doc.contains("## Prompt\n"));
+    assert!(!doc.contains("## Prompt\n"));
     assert!(doc.contains("Keep authored notes."));
     let body = reopened.job_markdown(id).await.unwrap();
-    assert!(body.contains("## Prompt\n"));
+    assert!(!body.contains("## Prompt\n"));
     assert!(body.contains("Please preserve **this request**."));
     assert!(body.contains("Updated acceptance"));
     let path = reopened.config().output_dir().join(&job.document_path);
     std::fs::remove_file(&path).unwrap();
     reopened.sync().await.unwrap();
     let restored = std::fs::read_to_string(path).unwrap();
-    assert!(restored.contains("## Prompt\n"));
+    assert!(!restored.contains("## Prompt\n"));
     assert!(restored.contains("    Please preserve **this request**."));
 }
 
@@ -241,7 +249,8 @@ async fn job_prompt_can_be_updated_and_legacy_jobs_default_to_empty() {
         assert!(result.projection_pending.is_none());
         assert_eq!(result.result["prompt"], prompt);
         let body = f.service.job_markdown(&f.job).await.unwrap();
-        assert_eq!(body.contains("## Prompt\n"), !prompt.is_empty());
+        assert!(!body.contains("## Prompt\n"));
+        assert_eq!(body.contains("#### User input\n"), !prompt.is_empty());
     }
     f.service
         .execute(
@@ -558,6 +567,8 @@ async fn planning_capture_restores_original_prompt_and_order_without_changing_re
         let doc =
             std::fs::read_to_string(f.service.config().output_dir().join(&first.document_path))
                 .unwrap();
+        assert!(!doc.contains("An explicitly authored original request"));
+        assert_eq!(doc.matches("    Plan the change").count(), 1);
         assert!(doc.contains("> <proposed_plan>\n> # Plan\n> Use local scope\n> </proposed_plan>"));
         assert!(doc.contains("    Which scope?\n    Local"));
     }

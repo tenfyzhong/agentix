@@ -662,8 +662,7 @@ impl Service {
         let goal = section(&document, "goal")?.unwrap_or_else(|| job.goal.clone());
         let notes = section(&document, "notes")?.unwrap_or_default();
         Ok(format!(
-            "## Goal\n\n{goal}\n\n## Notes\n\n{notes}\n{}{}",
-            prompt_markdown(&job.prompt),
+            "## Goal\n\n{goal}\n\n## Notes\n\n{notes}\n{}",
             conversation_markdown(&job)
         ))
     }
@@ -792,7 +791,6 @@ impl Service {
                     "\n## {}\n\n<!-- taskix:notes:start -->\n{notes}\n<!-- taskix:notes:end -->\n",
                     "Notes"
                 ));
-                doc.push_str(&prompt_markdown(&job.prompt));
                 doc.push_str(&conversation_markdown(job));
                 files.insert(job.document_path.clone(), doc);
                 paths.insert(key, job.document_path.clone());
@@ -1669,25 +1667,6 @@ fn escape(text: &str) -> String {
         .replace(']', "&#93;")
         .replace(['\r', '\n'], " ")
 }
-fn prompt_markdown(prompt: &str) -> String {
-    let prompt = crate::conversation::user_text(prompt);
-    if prompt.is_empty() {
-        return String::new();
-    }
-    let mut body = String::from("\n## Prompt\n\n");
-    // An indented text block preserves Markdown source and cannot close a fence
-    // or introduce editable section markers from the user's original request.
-    for line in prompt.split('\n') {
-        if !line.is_empty() {
-            body.push_str("    ");
-            body.push_str(line);
-        }
-        body.push('\n');
-    }
-    body.push('\n');
-    body
-}
-
 fn section(body: &str, name: &str) -> Result<Option<String>> {
     if body.is_empty() {
         return Ok(None);
@@ -1933,26 +1912,34 @@ fn pending_review_view() -> Value {
 }
 
 fn conversation_markdown(job: &crate::Job) -> String {
-    let mut turns: Vec<(String, Option<i64>, Vec<&crate::JobMessage>)> = Vec::new();
+    let mut turns: Vec<(&str, Option<i64>, Vec<&crate::JobMessage>)> = Vec::new();
+    let original_turn = || {
+        (
+            crate::conversation::user_text(&job.prompt),
+            None,
+            Vec::new(),
+        )
+    };
     for message in &job.conversation {
         if message.role == "user" {
             let text = crate::conversation::user_text(&message.text);
             if !text.trim().is_empty() {
-                turns.push((text.into(), message.completed_at_ms, Vec::new()));
+                turns.push((text, message.completed_at_ms, Vec::new()));
             }
         } else if message.role == "assistant" && !message.text.trim().is_empty() {
             if turns.is_empty() {
-                turns.push((
-                    crate::conversation::user_text(&job.prompt).into(),
-                    None,
-                    Vec::new(),
-                ));
+                turns.push(original_turn());
             }
             turns.last_mut().unwrap().2.push(message);
         }
     }
     if turns.is_empty() {
-        return String::new();
+        // Older jobs may have a stored request but no captured messages.
+        let turn = original_turn();
+        if turn.0.trim().is_empty() {
+            return String::new();
+        }
+        turns.push(turn);
     }
     let mut body = String::from("\n## Conversation\n");
     for (index, (prompt, input_time, output)) in turns.iter().enumerate() {
