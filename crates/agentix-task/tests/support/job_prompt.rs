@@ -509,6 +509,126 @@ async fn legacy_followup_pairs_keep_host_inputs_times_and_real_repeated_turns() 
 }
 
 #[tokio::test]
+async fn full_sync_repairs_stored_input_aliases_and_preserves_genuine_repetitions() {
+    let f = Fixture::new().await;
+    let pool = job_database(&f).await;
+    let turn = "01000001-0000-7000-8000-00000000000c";
+    let native = "01000002-0001-7000-8000-000000000001";
+    let captured = "msg_01000002-0002-7000-8000-000000000002";
+    let user = |id: &str, text: &str| json!({"id":id,"session_id":"s","role":"user","text":text,"recorded_at":7});
+    let mut original = user(&format!("{turn}:{native}"), "Repeat");
+    original["extra"] = json!("preserve unknown metadata");
+    let reply = json!({"id":"reply","session_id":"s","role":"assistant","text":"Delivered","recorded_at":7});
+    let messages = json!([
+        user("followup:message_1", "Review"),
+        user("earlier", "Discuss"),
+        reply,
+        user(&format!("{turn}:{captured}"), "Review \n"),
+        original,
+        reply,
+        user(
+            &format!("{turn}:msg_01000002-0003-7000-8000-000000000003"),
+            "Repeat"
+        ),
+        user(
+            &format!("01000001-0000-7000-8000-00000000000d:{captured}"),
+            "Repeat"
+        ),
+        user(
+            &format!("{turn}:msg_01000003-0001-7000-8000-000000000004"),
+            "Repeat"
+        ),
+        user("s:step:42:s:step:42:user", "Next"),
+        user("s:step:42", "Next"),
+        user("real:1", "Again"),
+        user("real:2", "Again")
+    ]);
+    sqlx::query("UPDATE jobs SET data=json_set(data,'$.conversation',json(?)) WHERE id=?")
+        .bind(messages.to_string())
+        .bind(&f.job)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let expected: Vec<_> = [1, 2, 3, 4, 5, 7, 8, 10, 11, 12]
+        .map(|i| messages[i].clone())
+        .into();
+    for _ in 0..2 {
+        f.service.sync().await.unwrap();
+        let stored: String =
+            sqlx::query_scalar("SELECT json_extract(data,'$.conversation') FROM jobs WHERE id=?")
+                .bind(&f.job)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Vec<Value>>(&stored).unwrap(),
+            expected
+        );
+        let body = f.service.job_markdown(&f.job).await.unwrap();
+        assert_eq!(body.matches("### Turn ").count(), 8);
+        assert_eq!(body.matches("> Delivered").count(), 2);
+    }
+}
+
+#[tokio::test]
+async fn recovery_copies_require_adjacent_reversed_source_times() {
+    let f = Fixture::new().await;
+    let pool = job_database(&f).await;
+    let recovered = |turn: u32, time: i64| {
+        json!({
+            "id":format!("vault-recovery:{}:{turn}:user",f.job),"session_id":"s","role":"user",
+            "text":"Retry","recorded_at":time/1000,"completed_at_ms":time
+        })
+    };
+    let messages = json!([
+        recovered(1, 1100),
+        recovered(2, 1050),
+        recovered(3, 1110),
+        recovered(4, 500)
+    ]);
+    sqlx::query("UPDATE jobs SET data=json_set(data,'$.conversation',json(?)) WHERE id=?")
+        .bind(messages.to_string())
+        .bind(&f.job)
+        .execute(&pool)
+        .await
+        .unwrap();
+    f.service.sync().await.unwrap();
+    let job = f.service.store().job_record(&f.job).await.unwrap();
+    assert_eq!(
+        job.conversation
+            .iter()
+            .map(|m| m.completed_at_ms.unwrap())
+            .collect::<Vec<_>>(),
+        [1050, 1110, 500]
+    );
+}
+
+#[tokio::test]
+async fn dual_capture_keeps_one_input_even_when_the_other_source_arrives_late() {
+    let f = Fixture::new().await;
+    let task = f.task("Dual capture").await;
+    f.start(&task, "dual").await;
+    let turn = "01000001-0000-7000-8000-00000000000c";
+    let options = WriteOptions {
+        session_ref: Some("dual".into()),
+        ..WriteOptions::default()
+    };
+    for id in [
+        "01000002-0001-7000-8000-000000000001",
+        "msg_01000002-0002-7000-8000-000000000002",
+    ] {
+        let request = json!({"command":"session.record","session":"dual","job":f.job,"messages":[
+            {"id":format!("{turn}:{id}"),"role":"user","text":"Exact input"},
+            {"id":"reply","role":"assistant","text":"Reply"}
+        ]});
+        f.service.execute(request, options.clone()).await.unwrap();
+    }
+    let job = f.service.store().job_record(&f.job).await.unwrap();
+    assert_eq!(job.conversation.len(), 2);
+    assert_eq!(job.conversation[1].text, "Reply");
+}
+
+#[tokio::test]
 async fn conversation_history_replay_does_not_adopt_an_old_id_for_a_repeated_prompt() {
     let f = Fixture::new().await;
     let task = f.task("Original delivery").await;

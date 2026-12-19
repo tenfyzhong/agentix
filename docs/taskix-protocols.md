@@ -254,7 +254,7 @@ Methods below are available at the service JSON-RPC boundary. Required and optio
 | Method | Required | Optional | Operation |
 | --- | --- | --- | --- |
 | `context` | — | `task: string`<br>`job: string` | Show Task, Job, lease, Plan, and document context for a session or explicit IDs. |
-| `sync` | — | `pending: boolean=false` | Regenerate task documents from the current database state. |
+| `sync` | — | `pending: boolean=false` | Full sync reconciles duplicate input captures in stored Job conversations and regenerates documents, including archived Jobs. Pending sync only processes queued changes. |
 | `project.check` | — | `path: string="."` | Check automatic tracking policy without opening storage. |
 | `project.delete` | `id: string` | — | Delete the Project, its work, and its entire generated document directory. |
 | `project.register` | — | `name: string`<br>`root: string` | Register a Project using its root directory and Git identity when available. |

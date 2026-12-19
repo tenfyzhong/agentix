@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 
 use crate::{Snapshot, WriteOptions, mutations::required};
 
+mod history;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobMessage {
     pub id: String,
@@ -20,30 +22,12 @@ fn matches_followup(prompt: &str, captured: &str) -> bool {
     prompt.trim_end_matches(['\r', '\n']) == captured.trim_end_matches(['\r', '\n'])
 }
 
-/// Older captures could append the host input immediately after its placeholder
-/// in the same transaction. Keep the host ID, verbatim text and completion time.
 pub(crate) fn deserialize_messages<'de, D>(deserializer: D) -> Result<Vec<JobMessage>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
     let mut messages = Vec::<JobMessage>::deserialize(deserializer)?;
-    messages.dedup_by(|host, pending| {
-        if pending.role == "user"
-            && pending.id.starts_with("followup:message_")
-            && pending.completed_at_ms.is_none()
-            && host.role == "user"
-            && !host.id.starts_with("followup:")
-            && pending.session_id == host.session_id
-            && pending.recorded_at == host.recorded_at
-            && pending.text != host.text
-            && matches_followup(&pending.text, &host.text)
-        {
-            // dedup_by removes the later element.
-            std::mem::swap(pending, host);
-            return true;
-        }
-        false
-    });
+    history::reconcile(&mut messages);
     Ok(messages)
 }
 
@@ -204,25 +188,14 @@ pub(crate) fn record(
     Ok(json!({"job_id":job.id,"recorded":recorded}))
 }
 
-// Compute insertion anchors once, then merge batches without nested scans or
-// shifting the existing history once for each new message.
-fn merge_messages(
-    job: &mut crate::Job,
+fn adopt_followup(
+    entries: &mut [JobMessage],
     messages: &[Value],
     session: &str,
-    now: i64,
     ordered: bool,
-    before: Option<&str>,
+    indexes: &mut std::collections::HashMap<String, usize>,
 ) -> Result<usize> {
-    let mut entries = std::mem::take(&mut job.conversation);
     let original_len = entries.len();
-    let mut indexes: std::collections::HashMap<String, usize> = entries
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| e.session_id == session)
-        .map(|(i, e)| (e.id.clone(), i))
-        .collect();
-    let mut recorded = 0;
     if let Some(pending) = entries.last_mut()
         && pending.role == "user"
         && pending.session_id == session
@@ -248,9 +221,31 @@ fn merge_messages(
             pending.text = user_text(required(message, "text")?).to_owned();
             pending.completed_at_ms = pending.completed_at_ms.or(completion_time(message)?);
             indexes.insert(pending.id.clone(), original_len - 1);
-            recorded += 1;
+            return Ok(1);
         }
     }
+    Ok(0)
+}
+
+// Compute insertion anchors once, then merge batches without nested scans or
+// shifting the existing history once for each new message.
+fn merge_messages(
+    job: &mut crate::Job,
+    messages: &[Value],
+    session: &str,
+    now: i64,
+    ordered: bool,
+    before: Option<&str>,
+) -> Result<usize> {
+    let mut entries = std::mem::take(&mut job.conversation);
+    let original_len = entries.len();
+    let mut indexes: std::collections::HashMap<String, usize> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.session_id == session)
+        .map(|(i, e)| (e.id.clone(), i))
+        .collect();
+    let mut recorded = adopt_followup(&mut entries, messages, session, ordered, &mut indexes)?;
     let mut next = before
         .and_then(|id| indexes.get(id).copied())
         .unwrap_or(original_len);
@@ -322,7 +317,8 @@ fn merge_messages(
         merged.append(&mut buckets[original_len]);
         job.conversation = merged;
     }
-    Ok(recorded)
+    let removed = history::reconcile(&mut job.conversation);
+    Ok(recorded.saturating_sub(removed))
 }
 
 /// Validate source times before they reach either staging or Job storage.

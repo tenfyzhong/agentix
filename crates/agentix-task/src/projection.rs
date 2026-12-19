@@ -454,6 +454,7 @@ impl Service {
         let _lock = self.lock_output().await?;
         Box::pin(self.reconcile_issue_documents_locked(None)).await?;
         self.store.reap_expired().await?;
+        self.store.repair_job_history().await?;
         self.render_locked().await
     }
 
