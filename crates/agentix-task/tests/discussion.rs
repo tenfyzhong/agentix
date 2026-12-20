@@ -231,7 +231,7 @@ async fn followup_preserves_prompt_and_places_discussion_before_implementation()
         .await
         .unwrap();
     record(&store, "a", "Should we also split code blocks?").await;
-    record(&store, "b", "Implement the supplement").await;
+    record(&store, "b", "Implement the supplement\n").await;
     let followed=store.execute(json!({"command":"job.followup","job":job["id"],"prompt":"Implement the supplement","conversation_turns":["a","b"]}),options()).await.unwrap().result;
     assert_eq!(followed["prompt"], "Original requirement");
     assert_eq!(
@@ -240,8 +240,9 @@ async fn followup_preserves_prompt_and_places_discussion_before_implementation()
     );
     assert_eq!(
         followed["conversation"][2]["text"],
-        "Implement the supplement"
+        "Implement the supplement\n"
     );
+    assert_eq!(followed["conversation"][2]["id"], "b:user");
     assert_eq!(followed["conversation"].as_array().unwrap().len(), 4);
     assert_eq!(followed["status"], "ACTIVE");
 }

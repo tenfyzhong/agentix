@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 
 use crate::{Snapshot, WriteOptions, mutations::required};
 
+mod history;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobMessage {
     pub id: String,
@@ -14,6 +16,19 @@ pub struct JobMessage {
     /// Source completion time in Unix milliseconds; absent for legacy captures.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completed_at_ms: Option<i64>,
+}
+
+fn matches_followup(prompt: &str, captured: &str) -> bool {
+    prompt.trim_end_matches(['\r', '\n']) == captured.trim_end_matches(['\r', '\n'])
+}
+
+pub(crate) fn deserialize_messages<'de, D>(deserializer: D) -> Result<Vec<JobMessage>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let mut messages = Vec::<JobMessage>::deserialize(deserializer)?;
+    history::reconcile(&mut messages);
+    Ok(messages)
 }
 
 /// Remove complete leading host-context wrappers without filtering requests
@@ -173,6 +188,45 @@ pub(crate) fn record(
     Ok(json!({"job_id":job.id,"recorded":recorded}))
 }
 
+fn adopt_followup(
+    entries: &mut [JobMessage],
+    messages: &[Value],
+    session: &str,
+    ordered: bool,
+    indexes: &mut std::collections::HashMap<String, usize>,
+) -> Result<usize> {
+    let original_len = entries.len();
+    if let Some(pending) = entries.last_mut()
+        && pending.role == "user"
+        && pending.session_id == session
+        && pending.id.starts_with("followup:")
+    {
+        // Ordered attachment can include earlier discussion with identical wording.
+        // Adopt only a new host ID before computing the insertion anchors.
+        let mut candidates = messages.iter().filter(|m| {
+            m["role"] == "user"
+                && m["id"].as_str().is_some_and(|id| !indexes.contains_key(id))
+                && m["text"]
+                    .as_str()
+                    .is_some_and(|text| matches_followup(&pending.text, user_text(text)))
+        });
+        let captured = if ordered {
+            candidates.next_back()
+        } else {
+            candidates.next()
+        };
+        if let Some(message) = captured {
+            indexes.remove(&pending.id);
+            pending.id = required(message, "id")?.to_owned();
+            pending.text = user_text(required(message, "text")?).to_owned();
+            pending.completed_at_ms = pending.completed_at_ms.or(completion_time(message)?);
+            indexes.insert(pending.id.clone(), original_len - 1);
+            return Ok(1);
+        }
+    }
+    Ok(0)
+}
+
 // Compute insertion anchors once, then merge batches without nested scans or
 // shifting the existing history once for each new message.
 fn merge_messages(
@@ -191,22 +245,7 @@ fn merge_messages(
         .filter(|(_, e)| e.session_id == session)
         .map(|(i, e)| (e.id.clone(), i))
         .collect();
-    let mut recorded = 0;
-    if let Some(pending) = entries.last_mut()
-        && pending.role == "user"
-        && pending.session_id == session
-        && pending.id.starts_with("followup:")
-        && let Some(message) = messages.iter().find(|m| {
-            m["role"] == "user"
-                && m["text"].as_str().map(user_text) == Some(pending.text.as_str())
-                && m["id"].as_str().is_some_and(|id| !indexes.contains_key(id))
-        })
-    {
-        indexes.remove(&pending.id);
-        pending.id = required(message, "id")?.to_owned();
-        indexes.insert(pending.id.clone(), original_len - 1);
-        recorded += 1;
-    }
+    let mut recorded = adopt_followup(&mut entries, messages, session, ordered, &mut indexes)?;
     let mut next = before
         .and_then(|id| indexes.get(id).copied())
         .unwrap_or(original_len);
@@ -278,7 +317,8 @@ fn merge_messages(
         merged.append(&mut buckets[original_len]);
         job.conversation = merged;
     }
-    Ok(recorded)
+    let removed = history::reconcile(&mut job.conversation);
+    Ok(recorded.saturating_sub(removed))
 }
 
 /// Validate source times before they reach either staging or Job storage.

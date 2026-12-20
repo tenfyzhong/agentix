@@ -367,20 +367,6 @@ pub(crate) async fn attach(
         .await?;
     let messages = ordered_messages(conn, session, &job_id).await?;
     let job = &mut state.jobs[index];
-    // Adopt the followup placeholder before inserting its preceding discussion.
-    if let Some(last) = job
-        .conversation
-        .last_mut()
-        .filter(|m| m.id.starts_with("followup:") && m.session_id == session)
-        && let Some(message) = messages
-            .as_array()
-            .unwrap()
-            .iter()
-            .rev()
-            .find(|m| m["role"] == "user" && m["text"] == last.text)
-    {
-        last.id = required(message, "id")?.into();
-    }
     if request["command"] == "job.create"
         && let Some(first) = messages
             .as_array()

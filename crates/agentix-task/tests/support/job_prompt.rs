@@ -1,5 +1,13 @@
 use super::*;
 
+async fn job_database(f: &Fixture) -> sqlx::SqlitePool {
+    sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(&f.service.config().storage.path),
+    )
+    .await
+    .unwrap()
+}
+
 async fn job_with_conversation() -> Fixture {
     let f = Fixture::new().await;
     f.service
@@ -35,7 +43,7 @@ fn job_headings(document: &str) -> Vec<&str> {
 }
 
 #[tokio::test]
-async fn job_document_places_prompt_and_conversation_after_notes() {
+async fn job_document_sync_removes_legacy_prompt_and_preserves_conversation() {
     let f = job_with_conversation().await;
     let state = f.service.store().snapshot().await.unwrap();
     let path = f
@@ -46,14 +54,21 @@ async fn job_document_places_prompt_and_conversation_after_notes() {
     let document = std::fs::read_to_string(&path).unwrap();
     assert_eq!(
         job_headings(&document),
-        ["Goal", "Tasks", "Notes", "Prompt", "Conversation"],
+        ["Goal", "Tasks", "Notes", "Conversation"],
         "Obsidian"
     );
 
-    // Recreate the old section order with authored content before syncing.
-    let (body, history) = document.split_once("\n## Prompt\n").unwrap();
+    assert_eq!(document.matches("    Original request").count(), 1);
+    let (body, history) = document.split_once("\n## Conversation\n").unwrap();
+    let legacy_history =
+        format!("\n## Prompt\n\n    Original request\n\n\n## Conversation\n{history}");
+    std::fs::write(&path, format!("{body}{legacy_history}")).unwrap();
+    f.service.sync().await.unwrap();
+    assert_eq!(document, std::fs::read_to_string(&path).unwrap());
+
+    // Older notes placed the history before authored content.
     let (header, sections) = body.split_once("\n## Goal\n").unwrap();
-    let legacy = format!("{header}\n## Prompt\n{history}\n## Goal\n{sections}")
+    let legacy = format!("{header}{legacy_history}\n## Goal\n{sections}")
         .replace("Ship it", "Authored goal.")
         .replace(
             "<!-- taskix:notes:start -->",
@@ -65,21 +80,18 @@ async fn job_document_places_prompt_and_conversation_after_notes() {
     assert_eq!(job_headings(&synced), job_headings(&document));
     assert!(synced.contains("Authored goal."));
     assert!(synced.contains("Authored notes."));
-    assert!(synced.contains("    Original request"));
+    assert_eq!(synced.matches("    Original request").count(), 1);
     assert!(synced.contains("> Delivered."));
     f.service.sync().await.unwrap();
     assert_eq!(synced, std::fs::read_to_string(path).unwrap());
 }
 
 #[tokio::test]
-async fn job_markdown_places_prompt_and_conversation_after_notes() {
+async fn job_markdown_shows_the_request_once_in_conversation_after_notes() {
     let f = job_with_conversation().await;
     let body = f.service.job_markdown(&f.job).await.unwrap();
-    assert_eq!(
-        job_headings(&body),
-        ["Goal", "Notes", "Prompt", "Conversation"],
-        "Obsidian"
-    );
+    assert_eq!(job_headings(&body), ["Goal", "Notes", "Conversation"]);
+    assert_eq!(body.matches("    Original request").count(), 1);
 }
 
 #[tokio::test]
@@ -95,11 +107,7 @@ async fn conversation_sync_filters_legacy_context_and_keeps_real_user_requests()
         {"id":"a1","session_id":"s","role":"assistant","text":"First paragraph.\n","recorded_at":3},
         {"id":"a2","session_id":"s","role":"assistant","text":"Second paragraph.","recorded_at":4}
     ]);
-    let pool = sqlx::SqlitePool::connect_with(
-        sqlx::sqlite::SqliteConnectOptions::new().filename(&f.service.config().storage.path),
-    )
-    .await
-    .unwrap();
+    let pool = job_database(&f).await;
     sqlx::query("UPDATE jobs SET data = ? WHERE id = ?")
         .bind(job.to_string())
         .bind(&f.job)
@@ -159,7 +167,7 @@ async fn conversation_selects_new_job_in_same_second_and_can_target_previous_job
 }
 
 #[tokio::test]
-async fn job_prompt_survives_updates_sync_reopen_and_archive() {
+async fn prompt_only_job_keeps_the_request_as_first_input_across_sync_and_archive() {
     let f = Fixture::new().await;
     let prompt = "Please preserve **this request**.\n\n```rust\nprintln!(\"hello\");\n```\n<!-- taskix:goal:start -->\n<!-- taskix:notes:end -->\n";
     let created = f.service.execute(
@@ -175,7 +183,11 @@ async fn job_prompt_survives_updates_sync_reopen_and_archive() {
         .output_dir()
         .join(created.result["document_path"].as_str().unwrap());
     let doc = std::fs::read_to_string(&path).unwrap();
-    assert!(doc.contains("## Prompt\n"));
+    assert!(!doc.contains("## Prompt\n"));
+    assert!(
+        doc.contains("## Conversation\n\n### Turn 1\n\n#### User input\n\n    Please preserve")
+    );
+    assert!(!doc.contains("#### Agent output"));
     assert!(!doc.lines().any(|line| line.starts_with("prompt:")));
     assert!(doc.contains("    Please preserve **this request**.\n\n    ```rust\n    println!(\"hello\");\n    ```\n    <!-- taskix:goal:start -->\n    <!-- taskix:notes:end -->\n"));
     std::fs::write(
@@ -207,17 +219,17 @@ async fn job_prompt_survives_updates_sync_reopen_and_archive() {
     assert_eq!(serde_json::to_value(job).unwrap()["prompt"], prompt);
     let doc =
         std::fs::read_to_string(reopened.config().output_dir().join(&job.document_path)).unwrap();
-    assert!(doc.contains("## Prompt\n"));
+    assert!(!doc.contains("## Prompt\n"));
     assert!(doc.contains("Keep authored notes."));
     let body = reopened.job_markdown(id).await.unwrap();
-    assert!(body.contains("## Prompt\n"));
+    assert!(!body.contains("## Prompt\n"));
     assert!(body.contains("Please preserve **this request**."));
     assert!(body.contains("Updated acceptance"));
     let path = reopened.config().output_dir().join(&job.document_path);
     std::fs::remove_file(&path).unwrap();
     reopened.sync().await.unwrap();
     let restored = std::fs::read_to_string(path).unwrap();
-    assert!(restored.contains("## Prompt\n"));
+    assert!(!restored.contains("## Prompt\n"));
     assert!(restored.contains("    Please preserve **this request**."));
 }
 
@@ -241,7 +253,8 @@ async fn job_prompt_can_be_updated_and_legacy_jobs_default_to_empty() {
         assert!(result.projection_pending.is_none());
         assert_eq!(result.result["prompt"], prompt);
         let body = f.service.job_markdown(&f.job).await.unwrap();
-        assert_eq!(body.contains("## Prompt\n"), !prompt.is_empty());
+        assert!(!body.contains("## Prompt\n"));
+        assert_eq!(body.contains("#### User input\n"), !prompt.is_empty());
     }
     f.service
         .execute(
@@ -390,13 +403,26 @@ async fn conversation_capture_adopts_followup_prompt_once_and_preserves_repeated
         .await
         .unwrap();
     let capture = json!({"command":"session.record","session":"followup-capture","messages":[
-        {"id":"host-user","role":"user","text":"Supplement"},
+        {"id":"host-user","role":"user","text":"Supplement\r\n","completed_at_ms":1234},
         {"id":"host-assistant","role":"assistant","text":"Followup delivery"}
     ]});
-    f.service
+    let result = f
+        .service
         .execute(capture.clone(), options.clone())
         .await
         .unwrap();
+    assert_eq!(result.result["recorded"], 2);
+    let pool = job_database(&f).await;
+    let count: i64 =
+        sqlx::query_scalar("SELECT json_array_length(data, '$.conversation') FROM jobs WHERE id=?")
+            .bind(&f.job)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        count, 2,
+        "the stored conversation must not contain a placeholder"
+    );
     f.service.execute(capture, options.clone()).await.unwrap();
     let state = f.service.store().snapshot().await.unwrap();
     let doc = std::fs::read_to_string(
@@ -425,6 +451,8 @@ async fn conversation_capture_adopts_followup_prompt_once_and_preserves_repeated
         "the explicit followup and host capture represent the same prompt"
     );
     assert_eq!(messages[0].id, "host-user");
+    assert_eq!(messages[0].text, "Supplement\r\n");
+    assert_eq!(messages[0].completed_at_ms, Some(1234));
     f.service
         .execute(
             json!({"command":"session.record","session":"followup-capture","messages":[
@@ -441,6 +469,163 @@ async fn conversation_capture_adopts_followup_prompt_once_and_preserves_repeated
             .len(),
         4
     );
+}
+
+#[tokio::test]
+async fn legacy_followup_pairs_keep_host_inputs_times_and_real_repeated_turns() {
+    let f = Fixture::new().await;
+    let user = |id: &str, text: &str| json!({"id":id,"session_id":"s","role":"user","text":text,"recorded_at":7});
+    let mut timed = user("host:1", "Create PR\n");
+    timed["completed_at_ms"] = json!(1234);
+    let mut other = user("host:4", "Retry\n");
+    other["session_id"] = json!("other");
+    let messages = json!([
+        user("followup:message_1", "Create PR"), timed,
+        {"id":"reply","session_id":"s","role":"assistant","text":"Created","recorded_at":8},
+        user("followup:message_2","Review CI"), user("host:2","Review CI\n"),
+        user("host:3","Review CI\n"),
+        user("followup:message_3","Retry"), other,
+        user("followup:message_4","Retry"), user("host:5","Retry \n")
+    ]);
+    let pool = job_database(&f).await;
+    sqlx::query("UPDATE jobs SET data=json_set(data,'$.conversation',json(?)) WHERE id=?")
+        .bind(messages.to_string())
+        .bind(&f.job)
+        .execute(&pool)
+        .await
+        .unwrap();
+    f.service.sync().await.unwrap();
+    let job = f.service.store().job_record(&f.job).await.unwrap();
+    assert_eq!(job.conversation.len(), 8);
+    assert_eq!(job.conversation[0].id, "host:1");
+    assert_eq!(job.conversation[0].completed_at_ms, Some(1234));
+    let doc =
+        std::fs::read_to_string(f.service.config().output_dir().join(&job.document_path)).unwrap();
+    assert_eq!(doc.matches("### Turn ").count(), 7);
+    assert_eq!(doc.matches("    Create PR").count(), 1);
+    assert_eq!(doc.matches("    Review CI").count(), 2);
+    assert_eq!(doc.matches("    Retry").count(), 4);
+    assert!(doc.contains("> Created"));
+}
+
+#[tokio::test]
+async fn full_sync_repairs_stored_input_aliases_and_preserves_genuine_repetitions() {
+    let f = Fixture::new().await;
+    let pool = job_database(&f).await;
+    let turn = "01000001-0000-7000-8000-00000000000c";
+    let native = "01000002-0001-7000-8000-000000000001";
+    let captured = "msg_01000002-0002-7000-8000-000000000002";
+    let user = |id: &str, text: &str| json!({"id":id,"session_id":"s","role":"user","text":text,"recorded_at":7});
+    let mut original = user(&format!("{turn}:{native}"), "Repeat");
+    original["extra"] = json!("preserve unknown metadata");
+    let reply = json!({"id":"reply","session_id":"s","role":"assistant","text":"Delivered","recorded_at":7});
+    let messages = json!([
+        user("followup:message_1", "Review"),
+        user("earlier", "Discuss"),
+        reply,
+        user(&format!("{turn}:{captured}"), "Review \n"),
+        original,
+        reply,
+        user(
+            &format!("{turn}:msg_01000002-0003-7000-8000-000000000003"),
+            "Repeat"
+        ),
+        user(
+            &format!("01000001-0000-7000-8000-00000000000d:{captured}"),
+            "Repeat"
+        ),
+        user(
+            &format!("{turn}:msg_01000003-0001-7000-8000-000000000004"),
+            "Repeat"
+        ),
+        user("s:step:42:s:step:42:user", "Next"),
+        user("s:step:42", "Next"),
+        user("real:1", "Again"),
+        user("real:2", "Again")
+    ]);
+    sqlx::query("UPDATE jobs SET data=json_set(data,'$.conversation',json(?)) WHERE id=?")
+        .bind(messages.to_string())
+        .bind(&f.job)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let expected: Vec<_> = [1, 2, 3, 4, 5, 7, 8, 10, 11, 12]
+        .map(|i| messages[i].clone())
+        .into();
+    for _ in 0..2 {
+        f.service.sync().await.unwrap();
+        let stored: String =
+            sqlx::query_scalar("SELECT json_extract(data,'$.conversation') FROM jobs WHERE id=?")
+                .bind(&f.job)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Vec<Value>>(&stored).unwrap(),
+            expected
+        );
+        let body = f.service.job_markdown(&f.job).await.unwrap();
+        assert_eq!(body.matches("### Turn ").count(), 8);
+        assert_eq!(body.matches("> Delivered").count(), 2);
+    }
+}
+
+#[tokio::test]
+async fn recovery_copies_require_adjacent_reversed_source_times() {
+    let f = Fixture::new().await;
+    let pool = job_database(&f).await;
+    let recovered = |turn: u32, time: i64| {
+        json!({
+            "id":format!("vault-recovery:{}:{turn}:user",f.job),"session_id":"s","role":"user",
+            "text":"Retry","recorded_at":time/1000,"completed_at_ms":time
+        })
+    };
+    let messages = json!([
+        recovered(1, 1100),
+        recovered(2, 1050),
+        recovered(3, 1110),
+        recovered(4, 500)
+    ]);
+    sqlx::query("UPDATE jobs SET data=json_set(data,'$.conversation',json(?)) WHERE id=?")
+        .bind(messages.to_string())
+        .bind(&f.job)
+        .execute(&pool)
+        .await
+        .unwrap();
+    f.service.sync().await.unwrap();
+    let job = f.service.store().job_record(&f.job).await.unwrap();
+    assert_eq!(
+        job.conversation
+            .iter()
+            .map(|m| m.completed_at_ms.unwrap())
+            .collect::<Vec<_>>(),
+        [1050, 1110, 500]
+    );
+}
+
+#[tokio::test]
+async fn dual_capture_keeps_one_input_even_when_the_other_source_arrives_late() {
+    let f = Fixture::new().await;
+    let task = f.task("Dual capture").await;
+    f.start(&task, "dual").await;
+    let turn = "01000001-0000-7000-8000-00000000000c";
+    let options = WriteOptions {
+        session_ref: Some("dual".into()),
+        ..WriteOptions::default()
+    };
+    for id in [
+        "01000002-0001-7000-8000-000000000001",
+        "msg_01000002-0002-7000-8000-000000000002",
+    ] {
+        let request = json!({"command":"session.record","session":"dual","job":f.job,"messages":[
+            {"id":format!("{turn}:{id}"),"role":"user","text":"Exact input"},
+            {"id":"reply","role":"assistant","text":"Reply"}
+        ]});
+        f.service.execute(request, options.clone()).await.unwrap();
+    }
+    let job = f.service.store().job_record(&f.job).await.unwrap();
+    assert_eq!(job.conversation.len(), 2);
+    assert_eq!(job.conversation[1].text, "Reply");
 }
 
 #[tokio::test]
@@ -558,6 +743,8 @@ async fn planning_capture_restores_original_prompt_and_order_without_changing_re
         let doc =
             std::fs::read_to_string(f.service.config().output_dir().join(&first.document_path))
                 .unwrap();
+        assert!(!doc.contains("An explicitly authored original request"));
+        assert_eq!(doc.matches("    Plan the change").count(), 1);
         assert!(doc.contains("> <proposed_plan>\n> # Plan\n> Use local scope\n> </proposed_plan>"));
         assert!(doc.contains("    Which scope?\n    Local"));
     }
