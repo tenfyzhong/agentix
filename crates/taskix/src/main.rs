@@ -973,13 +973,32 @@ fn spawn_maintenance(service: &Service) -> Result<()> {
     Ok(())
 }
 
+fn redact_assignment_lease(cli: &Cli, lease: &mut Value) {
+    // Coordinators and siblings inspect the assignment without inheriting its lease.
+    if lease["delegated_by"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("job:"))
+        && (lease["session_ref"].as_str() != cli.session.as_deref()
+            || lease["executor_ref"].as_str() != cli.executor.as_deref())
+        && let Some(lease) = lease.as_object_mut()
+    {
+        lease.remove("token");
+    }
+}
+
+async fn show_task(cli: &Cli, service: &Service, id: &str) -> Result<Value> {
+    let mut task = service.store().task_result(id).await?;
+    redact_assignment_lease(cli, &mut task["lease"]);
+    Ok(response(task))
+}
+
 async fn dispatch_task_command(cli: &Cli, service: &Service) -> Result<Value> {
     // Point reads must not load all entities through global lease maintenance.
     match &cli.command {
         Command::Task {
             action: TaskCommand::Show(args),
         } => {
-            return Ok(response(service.store().task_result(&args.id).await?));
+            return show_task(cli, service, &args.id).await;
         }
         Command::Obsidian {
             action: ObsidianCommand::Show { id },
@@ -1507,7 +1526,7 @@ async fn task(cli: &Cli, service: &Service, action: &TaskCommand) -> Result<Valu
             return Ok(response(json!(tasks)));
         }
         TaskCommand::Show(args) => {
-            return Ok(response(service.store().task_result(&args.id).await?));
+            return show_task(cli, service, &args.id).await;
         }
         TaskCommand::Depend { id, dependency } => {
             json!({"command":"task.depend","task":id,"dependency":dependency})
@@ -1659,7 +1678,9 @@ async fn context_snapshot(
             .iter()
             .find(|p| Some(&p.id) == t.current_plan.as_ref())
     });
-    let lease = task.and_then(|t| state.leases.iter().find(|l| l.task_id == t.id));
+    let mut lease =
+        serde_json::to_value(task.and_then(|t| state.leases.iter().find(|l| l.task_id == t.id)))?;
+    redact_assignment_lease(cli, &mut lease);
     let plan_path = plan
         .map(|p| {
             service

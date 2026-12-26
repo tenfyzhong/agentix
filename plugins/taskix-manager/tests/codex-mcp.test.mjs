@@ -190,6 +190,33 @@ test("codex_batch_reports_committed_results_and_stops_at_the_first_error", {
     assert.equal(details.result[0].sequence, 7);
 });
 
+test("codex_accepts_an_assignment_without_turn_and_reuses_the_lease_for_launch", {
+    skip: process.platform === "win32",
+}, async t => {
+    const requests = [];
+    const task = { id: "task_work", revision: 3, lease: { token: "private-worker-lease" } };
+    const { root: cwd, config } = await taskService(t, request => {
+        requests.push(request);
+        return { jsonrpc: "2.0", id: request.id, result: { schema_version: 1, ok: true, result: { task } } };
+    });
+    const call = await connect(t, { ...process.env, HOME: cwd, TASKIX_CONFIG: config });
+    const identity = { cwd, session_id: "native-worker" };
+    const accepted = await call({ ...identity, method: "task.accept", params: {
+        job_id: "job_work", task_id: task.id, expect_job_revision: 1, expect_task_revision: 2,
+    } });
+    assert.equal(accepted.isError, false);
+    assert.doesNotMatch(JSON.stringify(accepted), /private-worker-lease/);
+    const launched = await call({ ...identity, method: "task.launch", params: {
+        task_id: task.id, expect_task_revision: 3, plan: { mode: "create", body: "Check the output." },
+    } });
+    assert.equal(launched.isError, false);
+    assert.doesNotMatch(JSON.stringify(launched), /private-worker-lease/);
+    assert.deepEqual(requests.map(({ method, context }) => [method, context.session, context.turn_id, context.lease_token]), [
+        ["task.accept", "native-worker", undefined, undefined],
+        ["task.launch", "native-worker", undefined, "private-worker-lease"],
+    ]);
+});
+
 test("codex_rejects_host_settings_and_legacy_args_before_dispatch", async t => {
     const cwd = await mkdtemp(join(tmpdir(), "codex-invalid-rpc-"));
     t.after(() => rm(cwd, { recursive: true, force: true }));

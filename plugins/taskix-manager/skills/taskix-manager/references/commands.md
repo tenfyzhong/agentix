@@ -63,6 +63,50 @@ A failure rolls back the entire intake. Use `result.ids` for new IDs and
   supplement/resume params. Preserve `conversation_target` when supplied.
   Map the existing Job revision to `expect_job_revision`.
 
+## task.accept
+
+With a trusted [cross-session assignment](workflow.md#cross-session-assignments),
+read `job.status {job_id}` first and check the exact Task under the same Project's
+ACTIVE Job. It must be a ready TODO Task. Use the current worker context and
+both revisions from that read.
+
+```json
+{
+  "method": "task.accept",
+  "params": {
+    "job_id": "job_EXAMPLE",
+    "task_id": "task_EXAMPLE",
+    "expect_job_revision": 5,
+    "expect_task_revision": 1
+  }
+}
+```
+
+The worker's session gets the planning lease. Use the returned revisions and
+review any existing Plan before launch. If the assignment no longer matches or
+acceptance fails, reconcile the original state before a retry. Use the same
+Task and the same revision guards on a retry of an uncertain write. An older
+service that lacks `task.accept` cannot accept this assignment through the
+guarded workflow.
+
+On shell-only Claude Code, use the packaged helper path supplied by the host
+hook. Run it from the assigned worktree with the actual hook session ID.
+Give each request as a JSON document on standard input.
+
+```fish
+printf '%s\n' '{"method":"job.status","params":{"job_id":"job_EXAMPLE"}}' |
+    node /absolute/plugin/path/hooks/assignment.mjs --session HOST_SESSION
+```
+
+The helper supports `job.status`, `task.accept`, `task.launch`,
+`task.finish`, and `task.pause`. Use the same request format as the examples.
+The helper looks up its own current lease when required and omits the token
+from output. For retryable writes supply a unique `params.idempotency_key`,
+and reuse it only with identical input. The helper retains no credentials
+between processes. After a finish or pause releases the lease, reconcile a
+lost response with `job.status` and the Task record. The helper reports the
+observed state and cannot replay the original receipt after release.
+
 ## Reviewed launch and verified finish
 
 ```json
@@ -91,7 +135,8 @@ key. Reassess any changes before starting.
     "expect_job_revision": 6,
     "evidence": [
       {"criterion": "Rows match", "observation": "Counts and checksums agree"}
-    ]
+    ],
+    "result": {"summary": "Verified the export against its source"}
   }
 }
 ```
@@ -107,6 +152,13 @@ for compatibility with older services. For a final Task include
 cannot be downgraded here. For unfinished work, assess recovery and use
 `task.pause {task_id,expect_task_revision,action,reason}` with `wait`, `block`,
 `release` or `fail`. Read progress with `job.status {job_id}`.
+
+`result` is optional. When present, supply a nonempty `summary` and optionally
+`commits` and `artifacts` as arrays of strings. Commit IDs use 7–64 hexadecimal
+characters. Keep the same result and evidence when supplying a missing
+assessment. The returned Task and `task.show` expose `delivery` with the
+recorded evidence and any supplied result. Use `last_executor` and
+`last_session` to identify the finishing Task's recorded owner.
 
 The adapter supplies write keys and retains lease secrets. For explicit
 retry across tool calls choose a unique `idempotency_key` before the first

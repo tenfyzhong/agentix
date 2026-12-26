@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { registerExtension } from "../runtime.mjs";
 import { runRpc } from "../taskix-cli.mjs";
@@ -51,12 +52,12 @@ async function fixture(t, extraEnv = {}, worktree = false) {
             messages: [{ id: turn, role: "user", text: turn }] }));
         await runRpc("hook.record", { file }, options);
     }
-    async function call(method, params, key = String(++serial)) {
+    async function call(method, params, key = String(++serial), host = ctx) {
         calls.push(method);
-        const response = await tool.execute(key, { method, params }, undefined, undefined, ctx);
+        const response = await tool.execute(key, { method, params }, undefined, undefined, host);
         if (method.endsWith(".classify")) return response.details;
         assert.equal(response.details.ok, true, response.content[0].text);
-        if (["job.begin", "job.resume", "job.supplement", "job.status", "task.launch", "task.finish"].includes(method))
+        if (["job.begin", "job.resume", "job.supplement", "job.status", "task.accept", "task.launch", "task.finish"].includes(method))
             assert.doesNotMatch(response.content[0].text, /"token":/);
         return response.details.result;
     }
@@ -64,7 +65,7 @@ async function fixture(t, extraEnv = {}, worktree = false) {
         await stop();
         stop = await startTaskix(binary, config, cwd, env);
     };
-    return { call, calls, requests, stage, project, cwd, restart, ctx, rpc: (method, params, path = cwd) => runRpc(method, params, { ...options, cwd: path }).then(r => r.result) };
+    return { call, calls, requests, stage, project, cwd, restart, ctx, env, rpc: (method, params, path = cwd) => runRpc(method, params, { ...options, cwd: path }).then(r => r.result) };
 }
 
 const begin = { job: { title: "Implementation", prompt: "Build", review_policy: "required" }, task: { title: "Build it" } };
@@ -90,6 +91,7 @@ test("workflow_commits_and_replays_each_scene_with_one_service_request", integra
     await assert.rejects(call("task.finish", { ...params, expect_job_revision: 1 }), /revision/);
     const done = await call("task.finish", params, "done");
     assert.equal(done.task.status, "DONE");
+    assert.deepEqual(done.task.delivery.evidence, params.evidence);
     assert.equal(done.job.status, "PENDING_REVIEW");
     assert.deepEqual(await call("task.finish", params, "done"), done);
     await stage("Open PR");
@@ -333,4 +335,107 @@ test("resume_returns_the_current_plan_and_pause_records_the_reason", integration
     assert.equal(result.task.status, "WAITING_USER");
     assert.equal(result.task.reason, "Awaiting clarification");
     assert.equal(result.task.lease, null);
+});
+
+test("finish_saves_verified_delivery_and_rejects_invalid_results_before_completion", integration, async t => {
+    const { call, stage, rpc, restart } = await fixture(t);
+    await stage("Build");
+    const { task } = await call("job.begin", begin);
+    const params = finish(await call("task.launch", launch(task)));
+    const result = { summary: "Added validation", commits: ["abcdef1"], artifacts: ["src/validation.rs"] };
+    for (const invalid of [{ summary: " " }, { ...result, commits: ["not a commit"] },
+        { ...result, artifacts: [""] }, { ...result, executor: "someone-else" }]) {
+        await assert.rejects(call("task.finish", { ...params, result: invalid }), /invalid|unknown field/);
+    }
+    assert.equal((await rpc("task.show", { id: task.id })).delivery, undefined);
+    const done = await call("task.finish", { ...params, result }, "finish-build");
+    assert.deepEqual(done.task.delivery, { ...result, evidence: params.evidence });
+    await restart();
+    assert.deepEqual((await rpc("task.show", { id: task.id })).delivery, done.task.delivery);
+    assert.deepEqual(await call("task.finish", { ...params, result }, "finish-build"), done);
+    await assert.rejects(call("task.finish", { ...params, result: { summary: "different" } }, "finish-build"), /idempotency/);
+});
+
+test("workers_accept_existing_tasks_from_separate_sessions_and_refresh_stale_sibling_revisions", integration, async t => {
+    const { call, stage, cwd, rpc, project } = await fixture(t, {}, true);
+    await stage("Build");
+    const { job, ids } = await call("job.begin", { job: begin.job, tasks: [
+        { key: "a", title: "Build API" }, { key: "b", title: "Build client" },
+        { key: "c", title: "Check integration", depends_on: ["a", "b"] },
+    ] });
+    const original = await rpc("job.show", { id: job.id });
+    const worker = session => {
+        const path = join(cwd, ".git", "wtm", session);
+        execFileSync("git", ["worktree", "add", "--detach", path], { cwd, stdio: "pipe" });
+        return (method, params, key) =>
+            call(method, params, key, { cwd: path, sessionManager: { getSessionId: () => session } });
+    };
+    const a = worker("worker-a"), b = worker("worker-b");
+    const status = () => call("job.status", { job_id: job.id });
+    const assignment = (state, id) => ({ job_id: job.id, task_id: id, expect_job_revision: state.job.revision,
+        expect_task_revision: state.tasks.find(task => task.id === id).revision });
+    const before = await status();
+    await assert.rejects(a("task.accept", assignment(before, ids.c)), /dependenc/);
+    const claim = assignment(before, ids.a);
+    const first = await a("task.accept", claim, "accept-a");
+    assert.equal(first.task.last_session, "worker-a");
+    assert.equal(first.task.delegated_by, `job:${job.id}`);
+    assert.equal((await call("task.show", { id: ids.a })).lease.token, undefined);
+    assert.equal((await b("task.show", { id: ids.a })).lease.token, undefined);
+    assert.equal((await call("context", { task: ids.a })).lease.token, undefined);
+    assert.equal((await b("context", { task: ids.a })).lease.token, undefined);
+    assert.equal(first.task.phase, "PLANNING");
+    assert.deepEqual(await a("task.accept", claim, "accept-a"), first);
+    await assert.rejects(b("task.accept", assignment(before, ids.b)), /revision/);
+    const second = await b("task.accept", assignment(await status(), ids.b));
+    assert.equal(second.task.last_session, "worker-b");
+    await assert.rejects(b("task.launch", launch(first.task)), /lease/);
+    const startA = await a("task.launch", launch(first.task));
+    const startB = await b("task.launch", launch(second.task));
+    await assert.rejects(a("task.finish", finish(startA)), /revision/);
+    const doneA = await a("task.finish", { ...finish(startA), expect_job_revision: startB.job.revision,
+        result: { summary: "API ready" } });
+    assert.deepEqual(doneA.ready, []);
+    const doneB = await b("task.finish", { ...finish(startB), expect_job_revision: doneA.job.revision });
+    assert.deepEqual(doneB.ready, [ids.c]);
+    const last = await a("task.accept", assignment(doneB, ids.c));
+    const done = await a("task.finish", finish(await a("task.launch", launch(last.task))));
+    assert.equal(done.job.status, "PENDING_REVIEW");
+    assert.equal((await rpc("job.list", { project })).length, 1);
+    assert.equal((await rpc("task.show", { id: ids.a })).delivery.summary, "API ready");
+    const completed = await rpc("job.show", { id: job.id });
+    assert.equal(completed.session_id, "bench");
+    assert.deepEqual(completed.conversation, original.conversation);
+    await rpc("sync", { pending: true });
+    const { documents } = await rpc("context", { job: job.id });
+    const note = await readFile(join(documents.root, documents.directory, completed.document_path), "utf8");
+    assert.match(note, /## Delivery[\s\S]*API ready/);
+    assert.match(note, /worker-a/);
+    assert.match(note, /worker-b/);
+    assert.match(note, /Suite passed/);
+    const plan = await rpc("plan.show", { task: ids.a });
+    assert.equal(plan.body.trim(), "Run tests.");
+    assert.match(await readFile(plan.absolute_path, "utf8"), /## Delivery[\s\S]*API ready/);
+});
+
+test("shell_worker_delivers_with_its_own_session_without_printing_lease_tokens", integration, async t => {
+    const { stage, call, cwd, env } = await fixture(t);
+    await stage("Build");
+    const { job, ids } = await call("job.begin", { job: begin.job, tasks: [{ key: "build", title: "Build" }] });
+    const helper = fileURLToPath(new URL("../hooks/assignment.mjs", import.meta.url));
+    const worker = (method, params) => {
+        const response = execFileSync(process.execPath, [helper, "--session", "worker-claude"], {
+            input: JSON.stringify({ method, params }), encoding: "utf8", cwd, env,
+        });
+        assert.doesNotMatch(response, /"token":|lease_[0-9a-f]{32}/);
+        return JSON.parse(response).result;
+    };
+    const status = worker("job.status", { job_id: job.id });
+    const accepted = worker("task.accept", { job_id: job.id, task_id: ids.build,
+        expect_job_revision: status.job.revision, expect_task_revision: status.tasks[0].revision });
+    const executing = worker("task.launch", launch(accepted.task));
+    const done = worker("task.finish", { ...finish(executing), result: { summary: "Built" } });
+    assert.equal(done.job.status, "PENDING_REVIEW");
+    assert.equal(done.task.last_executor, "agent:claude:worker-claude");
+    assert.equal((await call("task.show", { id: ids.build })).delivery.summary, "Built");
 });

@@ -476,3 +476,151 @@ async fn workflow_plan_retry_after_failed_publication_keeps_one_version() {
     assert_eq!(result.result["task"]["phase"], "EXECUTING");
     assert_eq!(service.plan(&id).await.unwrap()["version"], 1);
 }
+
+async fn seed_task_delivery(service: &Service, task: &str, delivery: &Value) {
+    sqlx::query(
+        "UPDATE tasks SET data=json_set(data, '$.delivery', json(?),
+            '$.last_executor', 'agent:codex:worker',
+            '$.last_session', 'worker-session') WHERE id=?",
+    )
+    .bind(delivery.to_string())
+    .bind(task)
+    .execute(&service.store.pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn task_delivery_projects_to_job_and_task_without_injecting_markup() {
+    let (_dir, service, task_id) = planned_export_fixture().await;
+    let state = service.store.snapshot().await.unwrap();
+    let task = &state.tasks[state.task_index(&task_id).unwrap()];
+    let job_path = service.safe_path(&state.jobs[0].document_path).unwrap();
+    let task_path = service
+        .safe_path(&crate::naming::task_path(&state, task).unwrap())
+        .unwrap();
+    let original = std::fs::read_to_string(&job_path).unwrap();
+    std::fs::write(
+        &job_path,
+        original.replace(
+            "<!-- taskix:notes:start -->\n\n",
+            "<!-- taskix:notes:start -->\n\nAuthored **notes**.\n",
+        ),
+    )
+    .unwrap();
+    let commit = "ac5433bdee4c746b371f4d876a14fe6c3a4370eb";
+    seed_task_delivery(
+        &service,
+        &task_id,
+        &json!({
+            "summary": "Delivered the fixture.\n<!-- taskix:notes:end -->\n| [external](https://example.test) <img src=x>",
+            "commits": [commit],
+            "artifacts": ["reports/output.md\n## Forged heading", "# Forged list heading"],
+            "evidence": [{
+                "criterion": "Full output is safe",
+                "observation": format!("Verification passed.\n<!-- taskix:task-delivery:end -->\n<script>alert(1)</script>{} Full Task output.", "x".repeat(241))
+            }]
+        }),
+    )
+    .await;
+    for key in [format!("job:{}", task.job_id), format!("task:{task_id}")] {
+        let scoped = service.store.projection_snapshot(&key).await.unwrap();
+        service
+            .render_state_locked(&scoped, Some(&key), &BTreeMap::new())
+            .await
+            .unwrap();
+    }
+
+    let job = std::fs::read_to_string(job_path).unwrap();
+    let task_doc = std::fs::read_to_string(task_path).unwrap();
+    for doc in [&job, &task_doc] {
+        assert!(doc.contains("## Delivery"), "{doc}");
+        assert!(doc.contains("Delivered the fixture."), "{doc}");
+        assert!(doc.contains(commit));
+        assert!(doc.contains("agent:codex:worker"));
+        assert!(doc.contains("Verification passed."));
+        assert!(!doc.contains("[external](https://example.test)"));
+        assert!(!doc.contains("<img src=x>"));
+        assert!(!doc.contains("<script>alert(1)</script>"));
+        assert!(!doc.lines().any(|line| line == "## Forged heading"));
+    }
+    let delivery = job.split_once("## Delivery").unwrap().1;
+    let expected_link = service.link(&crate::naming::task_path(&state, task).unwrap(), &task.name);
+    assert!(delivery.contains(&expected_link));
+    assert!(delivery.contains(&task.status.to_string()));
+    assert!(job.contains("Authored **notes**."));
+    assert_eq!(job.matches("<!-- taskix:notes:end -->").count(), 1);
+    assert!(!job.contains("reports/output.md"));
+    assert!(task_doc.contains("Full output is safe"));
+    assert!(task_doc.contains("reports/output.md"));
+    assert!(!task_doc.contains("- # Forged list heading"));
+    assert!(task_doc.contains("Full Task output."));
+    assert!(!job.contains("Full Task output."));
+    assert!(task_doc.contains("worker-session"));
+    assert!(task_doc.contains("Initial plan"));
+}
+
+#[tokio::test]
+async fn generated_delivery_survives_plan_publication_without_entering_the_plan_body() {
+    let (_dir, service, task_id) = planned_export_fixture().await;
+    let initial = service.plan(&task_id).await.unwrap();
+    let task_path = std::path::PathBuf::from(initial["absolute_path"].as_str().unwrap());
+    let authored = "Initial plan\n\n## Authored notes\n\nKeep this plan text.\n\n```md\n<!-- taskix:task-delivery:end -->\n```";
+    let old_doc = std::fs::read_to_string(&task_path).unwrap();
+    std::fs::write(&task_path, old_doc.replace("Initial plan", authored)).unwrap();
+    seed_task_delivery(
+        &service,
+        &task_id,
+        &json!({
+            "summary": "Generated delivery, not a Plan instruction.",
+            "commits": [],
+            "artifacts": [],
+            "evidence": []
+        }),
+    )
+    .await;
+    service.render_locked().await.unwrap();
+
+    let delivered_doc = std::fs::read_to_string(&task_path).unwrap();
+    assert!(delivered_doc.contains("Generated delivery, not a Plan instruction."));
+    let published_plan = service.plan(&task_id).await.unwrap();
+    assert_eq!(published_plan["body"], authored);
+    assert!(
+        published_plan["properties"]
+            .get(delivery::DELIVERY_PROPERTY)
+            .is_none()
+    );
+    let plan_input = delivery::plan_input(&delivered_doc).unwrap();
+    assert_eq!(split_properties(&plan_input).unwrap().1, authored);
+    assert!(!plan_input.contains("Generated delivery, not a Plan instruction."));
+    assert_eq!(service.task_markdown(&task_id).await.unwrap(), authored);
+
+    let state = service.store.snapshot().await.unwrap();
+    let plan = &state.plans[0];
+    verify_review(
+        plan,
+        delivered_doc.as_bytes(),
+        &json!({"version":plan.version,"body":authored}),
+    )
+    .unwrap();
+    sqlx::query("UPDATE plans SET data=json_set(data,'$.pending_body',?) WHERE id=?")
+        .bind(&delivered_doc)
+        .bind(&plan.id)
+        .execute(&service.store.pool)
+        .await
+        .unwrap();
+    service.render_locked().await.unwrap();
+    service.render_locked().await.unwrap();
+    assert_eq!(std::fs::read_to_string(&task_path).unwrap(), delivered_doc);
+    assert_eq!(service.plan(&task_id).await.unwrap()["body"], authored);
+
+    sqlx::query("UPDATE tasks SET data=json_remove(data, '$.delivery') WHERE id=?")
+        .bind(&task_id)
+        .execute(&service.store.pool)
+        .await
+        .unwrap();
+    service.render_locked().await.unwrap();
+    let cleaned = std::fs::read_to_string(task_path).unwrap();
+    assert!(!cleaned.contains("## Delivery"));
+    assert_eq!(split_properties(&cleaned).unwrap().1, authored);
+}

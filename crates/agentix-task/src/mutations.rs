@@ -284,6 +284,7 @@ fn add_task(
         last_session: options.session_ref.clone(),
         delegated_by: None,
         system_block: false,
+        delivery: None,
     };
     let result = serde_json::to_value(&task)?;
     state.tasks.push(task);
@@ -588,17 +589,23 @@ fn update_task(
     let command = required(request, "command")?;
     if let Some(workflow) = request.get("workflow") {
         ensure!(
-            task.project_id == workflow["project"] && state.jobs[j].status == JobStatus::Active,
+            task.project_id == workflow["project"]
+                && state.jobs[j].project_id == workflow["project"]
+                && state.jobs[j].status == JobStatus::Active,
             "conflict: expected an ACTIVE Job in this Project"
         );
-        ensure!(
-            task.status == TaskStatus::InProgress
-                && state
-                    .leases
-                    .iter()
-                    .any(|l| l.task_id == task.id && l.executor_ref == options.actor_ref),
-            "conflict: workflow requires current ownership"
-        );
+        if workflow.get("accept").is_some() {
+            validate_task_accept(state, &task, request, options)?;
+        } else {
+            ensure!(
+                task.status == TaskStatus::InProgress
+                    && state
+                        .leases
+                        .iter()
+                        .any(|l| l.task_id == task.id && l.executor_ref == options.actor_ref),
+                "conflict: workflow requires current ownership"
+            );
+        }
         if let Some(revision) = workflow.get("expect_job_revision") {
             ensure!(
                 *revision == state.jobs[j].revision,
@@ -751,6 +758,7 @@ fn update_task(
                 "conflict: a downstream Task has already started"
             );
             state.tasks[i].completed_at = None;
+            state.tasks[i].delivery = None;
             state.tasks[i].status = TaskStatus::Todo;
             state.tasks[i].phase = None;
             state.tasks[i].reason = None;
@@ -786,6 +794,12 @@ fn update_task(
                 None
             };
             state.tasks[i].completed_at = next.terminal().then_some(now);
+            if next == TaskStatus::Done {
+                state.tasks[i].delivery = request["workflow"]
+                    .get("delivery")
+                    .map(crate::TaskDelivery::deserialize)
+                    .transpose()?;
+            }
             state.tasks[i].status = next;
             state.tasks[i].phase = None;
             state.tasks[i].reason = reason;
@@ -805,6 +819,50 @@ fn update_task(
     }
     aggregate_job(state, j, was_ready, now);
     state.task_result(&task.id)
+}
+
+fn validate_task_accept(
+    state: &Snapshot,
+    task: &Task,
+    request: &Value,
+    options: &WriteOptions,
+) -> Result<()> {
+    let workflow = &request["workflow"];
+    ensure!(
+        request["command"] == "task.claim",
+        "invalid: acceptance requires task.claim"
+    );
+    ensure!(
+        workflow["accept"].as_str() == Some(task.job_id.as_str()),
+        "conflict: expected exact Job ID for this Task"
+    );
+    ensure!(
+        request["task"].as_str() == Some(task.id.as_str()),
+        "conflict: expected exact Task ID"
+    );
+    ensure!(
+        workflow["expect_job_revision"].is_i64() && options.expected_revision.is_some(),
+        "invalid: task.accept requires Job and Task revisions"
+    );
+    ensure!(
+        required(request, "executor")? == options.actor_ref
+            && Some(required(request, "session")?) == options.session_ref.as_deref()
+            && options.lease_token.is_none()
+            && options
+                .idempotency_key
+                .as_ref()
+                .is_some_and(|key| !key.trim().is_empty()),
+        "invalid: task.accept requires the accepting actor and session, an idempotency key, and no lease token"
+    );
+    ensure!(
+        task.status == TaskStatus::Todo,
+        "conflict: acceptance requires a TODO Task"
+    );
+    ensure!(
+        state.dependencies_done(task),
+        "blocked: dependencies are incomplete"
+    );
+    Ok(())
 }
 
 fn claim(state: &mut Snapshot, i: usize, request: &Value, now: i64) -> Result<()> {

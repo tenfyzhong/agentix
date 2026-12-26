@@ -1,6 +1,7 @@
 import { NativeTurns, promptText } from './turns.mjs';
 import { registerExtension } from '../runtime.mjs';
 import { runTaskix, rpcToolSchema } from '../taskix-cli.mjs';
+import { assignmentFromPrompt } from '../conversation.mjs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -49,6 +50,7 @@ export async function setupOpenCode(input, options = {}) {
                     tool,
                     notices,
                     turns: new Map(),
+                    assignmentTurns: new Set(),
                     pending: new Map(),
                     pendingBytes: 0,
                     seen: new Set(),
@@ -71,7 +73,10 @@ export async function setupOpenCode(input, options = {}) {
                         state.turns = new Map(
                             saved.turns.map((turn) => [turn.id, turn.text]),
                         );
-                        for (const turn of saved.turns) state.seen.add(turn.id);
+                        for (const turn of saved.turns) {
+                            state.seen.add(turn.id);
+                            if (turn.assignment === true) state.assignmentTurns.add(turn.id);
+                        }
                         state.context = saved.context;
                         state.current = saved.current;
                         if (state.current) {
@@ -147,6 +152,7 @@ export async function setupOpenCode(input, options = {}) {
                 {
                     messages,
                     turnId: turn,
+                    assignment: state.assignmentTurns.has(turn),
                     ...(prompt === undefined
                         ? {}
                         : {
@@ -160,6 +166,7 @@ export async function setupOpenCode(input, options = {}) {
                 state.ctx,
             );
             state.turns.delete(turn);
+            state.assignmentTurns.delete(turn);
         }
         state.ownedLease = await state.handlers.get('agent_settled')(
             {},
@@ -181,6 +188,7 @@ export async function setupOpenCode(input, options = {}) {
             throw new Error('Taskix OpenCode active prompt limit exceeded');
         let budget = options.maxPersistedPromptBytes ?? 1024 * 1024;
         const turns = [...state.turns].map(([id, text]) => {
+            if (state.assignmentTurns.has(id)) return { id, assignment: true };
             const bytes = Buffer.byteLength(text ?? '');
             if (text !== undefined && bytes <= budget) {
                 budget -= bytes;
@@ -194,7 +202,9 @@ export async function setupOpenCode(input, options = {}) {
             Buffer.byteLength(state.context ?? '') <=
             (options.maxPersistedContextBytes ?? 256 * 1024)
                 ? state.context
-                : `Task session: ${state.ctx.sessionManager.getSessionId()}. Current discussion turn: "${state.current}". Use taskix context to read current task and lease state before acting.`;
+                : state.assignmentTurns.has(state.current)
+                    ? 'Use job.status and task.accept for the explicit worker assignment.'
+                    : `Task session: ${state.ctx.sessionManager.getSessionId()}. Current discussion turn: "${state.current}". Use taskix context to read current task and lease state before acting.`;
         await input.storage.set(key, {
             version: 1,
             updated: Date.now(),
@@ -238,6 +248,7 @@ export async function setupOpenCode(input, options = {}) {
         const previous = { current: state.current, context: state.context };
         state.current = id;
         state.turns.set(id, text);
+        if (assignmentFromPrompt(text)) state.assignmentTurns.add(id);
         state.context = result?.message?.content
             ? `Task session: ${state.ctx.sessionManager.getSessionId()}. Use the taskix-manager skill for tracked work.\n${result.message.content}`
             : undefined;
@@ -245,6 +256,7 @@ export async function setupOpenCode(input, options = {}) {
             await save(state);
         } catch (error) {
             state.turns.delete(id);
+            state.assignmentTurns.delete(id);
             state.current = previous.current;
             state.context = previous.context;
             throw error;

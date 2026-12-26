@@ -160,6 +160,24 @@ pub(crate) fn record(
     let Some(index) = index else {
         return Ok(json!({"recorded":0}));
     };
+    // Legacy hooks have no turn binding. Never redirect an assigned worker's
+    // transcript to the coordinator or to a previous, unrelated Job.
+    let job = &state.jobs[index];
+    if request["job"].is_null()
+        && job.session_id.as_deref() != Some(session)
+        && job.followup_session_id.as_deref() != Some(session)
+        && state.tasks.iter().any(|task| {
+            task.job_id == job.id
+                && task.last_session.as_deref() == Some(session)
+                && task
+                    .delegated_by
+                    .as_deref()
+                    .and_then(|id| id.strip_prefix("job:"))
+                    == Some(job.id.as_str())
+        })
+    {
+        return Ok(json!({"recorded":0}));
+    }
     let messages = request["messages"]
         .as_array()
         .context("invalid: conversation messages")?;
