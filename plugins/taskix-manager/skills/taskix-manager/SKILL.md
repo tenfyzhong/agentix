@@ -21,11 +21,16 @@ booleans and text as JSON values. If the tool or service is unavailable, report 
 On native hosts, prefer the [workflow methods](references/commands.md#jobbegin).
 Use the routed Project and current turn. Each method checks path policy.
 
+For a delegated Task, follow [cross-session assignments](references/workflow.md#cross-session-assignments)
+before ordinary intake. Fetch the actual assignment if the host only notifies
+you of a pending message. Use `task.accept` for the verified target, then
+continue at step 2 with your own lease.
+
 1. Resolve ownership, Issue and review policy. Use `job.begin` for new work,
    `job.supplement` for related PENDING_REVIEW work or `job.resume` for an
-   ACTIVE Job. Include known tasks and dependencies at intake. The service
-   binds discussion and claims the selected Task. Resolve `needs_decision`
-   before continuing.
+   ACTIVE Job. Include known tasks and dependencies. The service binds
+   discussion and claims any selected Task. Resolve `needs_decision` before
+   continuing.
 2. Review the proposed or existing Plan. Call `task.launch` with its reviewed
    text or version and hash. Execute only after receiving `EXECUTING`.
 3. Verify acceptance. Use `task.finish` with concrete evidence. It assesses

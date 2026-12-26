@@ -103,7 +103,7 @@ export const nativeWorkflowHint = 'Use one scenario per phase. For new work use 
 export const rpcToolSchema = {
     type: "object",
     properties: {
-        method: { type: "string", description: `Taskix method. Read progress with job.status or requirements with issue.inspect. ${nativeWorkflowHint} Batch accepts up to 32 calls. Use {"$id":0} for the first result ID. Stops on error without rollback.` },
+        method: { type: "string", description: `Taskix method. Read progress with job.status or requirements with issue.inspect. For a delegated Task use task.accept {job_id,task_id,expect_job_revision,expect_task_revision} with current revisions from job.status. ${nativeWorkflowHint} Batch accepts up to 32 calls. Use {"$id":0} for the first result ID. Stops on error without rollback.` },
         params: { type: "object", additionalProperties: true, description: "Named JSON parameters. Check task.show {id} for current_plan. Use plan.create {task, body} for the first Plan, plan.show {task} to read an existing Plan, and plan.revise {task, body} to change it. For task.start use {id}. See the Taskix command reference." },
     },
     required: ["method", "params"],
