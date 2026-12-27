@@ -1,12 +1,14 @@
 use crate::proxy_auth::AuthPolicy;
+use crate::socket_recovery::SocketIdentity;
 use crate::{ClientRegistry, CodexEndpoint, ProxyOptions};
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 use tokio_util::sync::CancellationToken;
@@ -80,7 +82,7 @@ fn socket_identity(path: &std::path::Path) -> std::io::Result<PathBuf> {
     Ok(resolved)
 }
 
-fn ensure_distinct_endpoints(listen: &str, upstream: &str) -> Result<()> {
+pub(super) fn ensure_distinct_endpoints(listen: &str, upstream: &str) -> Result<()> {
     let listen = CodexEndpoint::parse(listen)?;
     let upstream = CodexEndpoint::parse(upstream)?;
     let same = listen.address() == upstream.address()
@@ -161,7 +163,7 @@ impl Drop for Registration {
     }
 }
 
-struct SocketFile {
+pub(super) struct SocketFile {
     path: PathBuf,
     dev: u64,
     ino: u64,
@@ -176,6 +178,45 @@ impl Drop for SocketFile {
             let _ = std::fs::remove_file(&self.path);
         }
     }
+}
+
+pub(super) enum SocketRecovery<'a> {
+    Legacy,
+    Recorded(Option<&'a SocketIdentity>),
+}
+
+pub(super) async fn bind_private_socket(
+    path: &Path,
+    recovery: SocketRecovery<'_>,
+) -> std::io::Result<(UnixListener, SocketFile)> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let listener = match UnixListener::bind(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+            let expected = match recovery {
+                SocketRecovery::Legacy => None,
+                SocketRecovery::Recorded(Some(identity)) => Some(identity),
+                SocketRecovery::Recorded(None) => return Err(error),
+            };
+            crate::socket_recovery::recover(path, expected).await?;
+            UnixListener::bind(path)?
+        }
+        result => result?,
+    };
+    let meta = std::fs::symlink_metadata(path)?;
+    let file = SocketFile {
+        path: path.to_owned(),
+        dev: meta.dev(),
+        ino: meta.ino(),
+    };
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok((listener, file))
+}
+
+pub(super) fn same_user_peer(stream: &UnixStream) -> bool {
+    stream
+        .peer_cred()
+        .is_ok_and(|cred| cred.uid() == nix::unistd::geteuid().as_raw())
 }
 
 /// Transparent per-client proxy. Dropping the owner closes clients and registrations.
@@ -207,31 +248,18 @@ impl CodexProxy {
             return Self::bind_stdio(listen, upstream);
         }
         let (listener, endpoint, file) = if listen.starts_with("unix://") {
-            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            ensure_distinct_endpoints(listen, "unix://")?;
             let e = CodexEndpoint::parse(listen)?;
             let path = e.socket_path();
             if let Some(parent) = path.parent() {
                 tokio::fs::create_dir_all(parent).await?;
             }
-            let listener = match UnixListener::bind(path) {
-                Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
-                    crate::socket_recovery::recover(path)
-                        .await
-                        .and_then(|()| UnixListener::bind(path))
-                }
-                result => result,
-            }
-            .map_err(|source| crate::ProxyBindError {
-                endpoint: listen.to_owned(),
-                source,
-            })?;
-            let meta = std::fs::symlink_metadata(path)?;
-            let file = SocketFile {
-                path: path.to_owned(),
-                dev: meta.dev(),
-                ino: meta.ino(),
-            };
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+            let (listener, file) = bind_private_socket(path, SocketRecovery::Legacy)
+                .await
+                .map_err(|source| crate::ProxyBindError {
+                    endpoint: listen.to_owned(),
+                    source,
+                })?;
             // Resolve again after bind: a previously dangling upstream symlink
             // can now refer to our socket. The guard removes only our own inode.
             ensure_distinct_endpoints(listen, upstream)?;
@@ -271,7 +299,7 @@ impl CodexProxy {
         let upstream = upstream.to_owned();
         let task = tokio::spawn(async move {
             let _file = file;
-            run_listener(listener, stop, registrations, upstream, auth).await;
+            run_listener(listener, stop, registrations, upstream, auth, None).await;
         });
         Ok(Self {
             endpoint,
@@ -327,12 +355,38 @@ impl Drop for CodexProxy {
     }
 }
 
+struct IdleExit {
+    after: Duration,
+    keep_alive: mpsc::Receiver<oneshot::Sender<()>>,
+}
+
+pub(super) async fn run_shared_unix_listener(
+    listener: UnixListener,
+    registry: ClientRegistry,
+    upstream: String,
+    after: Duration,
+    keep_alive: mpsc::Receiver<oneshot::Sender<()>>,
+) -> Result<()> {
+    let auth = Arc::new(AuthPolicy::load(&ProxyOptions::default())?);
+    run_listener(
+        Listener::Unix(listener),
+        CancellationToken::new(),
+        registry,
+        upstream,
+        auth,
+        Some(IdleExit { after, keep_alive }),
+    )
+    .await;
+    Ok(())
+}
+
 async fn run_listener(
     listener: Listener,
     stop: CancellationToken,
     registrations: ClientRegistry,
     upstream: String,
     auth: Arc<AuthPolicy>,
+    mut idle: Option<IdleExit>,
 ) {
     let local = match &listener {
         Listener::Tcp(listener) => listener.local_addr().ok(),
@@ -341,9 +395,28 @@ async fn run_listener(
     let mut clients = JoinSet::new();
     let mut retry_at = tokio::time::Instant::now();
     let mut retry_delay = Duration::from_millis(25);
+    let mut idle_at = retry_at + idle.as_ref().map_or(Duration::ZERO, |idle| idle.after);
     loop {
         tokio::select! {
+            biased;
             () = stop.cancelled() => break,
+            keep_alive = async {
+                match &mut idle {
+                    Some(idle) => idle.keep_alive.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                let Some(ack) = keep_alive else { break };
+                idle_at = tokio::time::Instant::now() + idle.as_ref().unwrap().after;
+                let _ = ack.send(());
+            }
+            _ = clients.join_next(), if !clients.is_empty() => {
+                if let Some(idle) = &idle
+                    && clients.is_empty()
+                {
+                    idle_at = tokio::time::Instant::now() + idle.after;
+                }
+            }
             accepted = async {
                 if retry_at > tokio::time::Instant::now() {
                     tokio::time::sleep_until(retry_at).await;
@@ -368,13 +441,19 @@ async fn run_listener(
                 let registry = registrations.clone();
                 let upstream = upstream.clone();
                 let auth = auth.clone();
+                let private = idle.is_some();
                 clients.spawn(async move {
+                    if private && let Accepted::Unix(stream) = &accepted && !same_user_peer(stream) {
+                        return;
+                    }
                     let (stream, pid) = accepted.identify();
                     let result = relay(stream,pid,&upstream,registry,auth,local).await;
                     if let Err(error) = result { tracing::debug!(%error,"Codex proxy connection closed"); }
                 });
             }
-            _ = clients.join_next(), if !clients.is_empty() => {}
+            // Accept a connection that is already in the queue before closing an
+            // idle listener, and account for connections still handshaking.
+            () = tokio::time::sleep_until(idle_at), if idle.is_some() && clients.is_empty() => break,
         }
     }
     clients.abort_all();

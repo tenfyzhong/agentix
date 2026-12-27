@@ -1371,6 +1371,25 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help]' \
 && ret=0
 ;;
+(setup)
+_arguments "${_arguments_options[@]}" : \
+'--config=[]:CONFIG:_files' \
+'--project=[]:PROJECT:_default' \
+'--actor=[]:ACTOR:_default' \
+'--executor=[]:EXECUTOR:_default' \
+'--session=[]:SESSION:_default' \
+'--delegated-by=[]:DELEGATED_BY:_default' \
+'--lease-token=[]:LEASE_TOKEN:_default' \
+'--expect-revision=[]:EXPECT_REVISION:_default' \
+'--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
+'--no-reload[Skip Obsidian CLI calls. Close Obsidian before setup and reopen it afterward]' \
+'--json[]' \
+'--offline[Access local storage directly for maintenance when the service is stopped]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':target:((obsidian\:"Install native Bases task boards (Obsidian 1.14+) and Taskix Sync, then reload the vault"))' \
+&& ret=0
+;;
 (obsidian)
 _arguments "${_arguments_options[@]}" : \
 '--config=[]:CONFIG:_files' \
@@ -1466,24 +1485,6 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help]' \
 && ret=0
 ;;
-(setup)
-_arguments "${_arguments_options[@]}" : \
-'--config=[]:CONFIG:_files' \
-'--project=[]:PROJECT:_default' \
-'--actor=[]:ACTOR:_default' \
-'--executor=[]:EXECUTOR:_default' \
-'--session=[]:SESSION:_default' \
-'--delegated-by=[]:DELEGATED_BY:_default' \
-'--lease-token=[]:LEASE_TOKEN:_default' \
-'--expect-revision=[]:EXPECT_REVISION:_default' \
-'--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
-'--no-reload[Skip Obsidian CLI calls; close Obsidian before setup and reopen it afterward]' \
-'--json[]' \
-'--offline[Access local storage directly for maintenance when the service is stopped]' \
-'-h[Print help]' \
-'--help[Print help]' \
-&& ret=0
-;;
 (help)
 _arguments "${_arguments_options[@]}" : \
 ":: :_taskix__subcmd__obsidian__subcmd__help_commands" \
@@ -1509,10 +1510,6 @@ _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (snapshot)
-_arguments "${_arguments_options[@]}" : \
-&& ret=0
-;;
-(setup)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -3616,6 +3613,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(setup)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (obsidian)
 _arguments "${_arguments_options[@]}" : \
 ":: :_taskix__subcmd__help__subcmd__obsidian_commands" \
@@ -3641,10 +3642,6 @@ _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (snapshot)
-_arguments "${_arguments_options[@]}" : \
-&& ret=0
-;;
-(setup)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -4049,7 +4046,8 @@ _taskix_commands() {
 'conversation:Inspect and attach session discussion turns' \
 'completions:Print a shell completion script without loading task configuration' \
 'init:Create configuration, initialize \`SQLite\` storage, and generate task documents' \
-'obsidian:Install and configure Obsidian task views in the configured vault' \
+'setup:Install and configure a local integration' \
+'obsidian:Inspect and synchronize registered Obsidian notes' \
 'doctor:Check service configuration, availability, Plan files and document synchronization' \
 'status:Inspect task management, Memory, Decisions and metrics availability' \
 'sync:Regenerate task documents from the current database state' \
@@ -4207,7 +4205,8 @@ _taskix__subcmd__help_commands() {
 'conversation:Inspect and attach session discussion turns' \
 'completions:Print a shell completion script without loading task configuration' \
 'init:Create configuration, initialize \`SQLite\` storage, and generate task documents' \
-'obsidian:Install and configure Obsidian task views in the configured vault' \
+'setup:Install and configure a local integration' \
+'obsidian:Inspect and synchronize registered Obsidian notes' \
 'doctor:Check service configuration, availability, Plan files and document synchronization' \
 'status:Inspect task management, Memory, Decisions and metrics availability' \
 'sync:Regenerate task documents from the current database state' \
@@ -4704,7 +4703,6 @@ _taskix__subcmd__help__subcmd__obsidian_commands() {
 'show:Query one registered Task, Job, Issue, or Milestone by its exact ID' \
 'sync:Import editable content from one registered Issue or Milestone note' \
 'snapshot:Query registered notes and authoritative status properties without lease credentials' \
-'setup:Install native Bases task boards (Obsidian 1.14+) and Taskix Sync, then reload the vault' \
     )
     _describe -t commands 'taskix help obsidian commands' commands "$@"
 }
@@ -4712,11 +4710,6 @@ _taskix__subcmd__help__subcmd__obsidian_commands() {
 _taskix__subcmd__help__subcmd__obsidian__subcmd__connection_commands() {
     local commands; commands=()
     _describe -t commands 'taskix help obsidian connection commands' commands "$@"
-}
-(( $+functions[_taskix__subcmd__help__subcmd__obsidian__subcmd__setup_commands] )) ||
-_taskix__subcmd__help__subcmd__obsidian__subcmd__setup_commands() {
-    local commands; commands=()
-    _describe -t commands 'taskix help obsidian setup commands' commands "$@"
 }
 (( $+functions[_taskix__subcmd__help__subcmd__obsidian__subcmd__show_commands] )) ||
 _taskix__subcmd__help__subcmd__obsidian__subcmd__show_commands() {
@@ -4875,6 +4868,11 @@ _taskix__subcmd__help__subcmd__routing__subcmd__snapshot_commands() {
 _taskix__subcmd__help__subcmd__serve_commands() {
     local commands; commands=()
     _describe -t commands 'taskix help serve commands' commands "$@"
+}
+(( $+functions[_taskix__subcmd__help__subcmd__setup_commands] )) ||
+_taskix__subcmd__help__subcmd__setup_commands() {
+    local commands; commands=()
+    _describe -t commands 'taskix help setup commands' commands "$@"
 }
 (( $+functions[_taskix__subcmd__help__subcmd__status_commands] )) ||
 _taskix__subcmd__help__subcmd__status_commands() {
@@ -5833,7 +5831,6 @@ _taskix__subcmd__obsidian_commands() {
 'show:Query one registered Task, Job, Issue, or Milestone by its exact ID' \
 'sync:Import editable content from one registered Issue or Milestone note' \
 'snapshot:Query registered notes and authoritative status properties without lease credentials' \
-'setup:Install native Bases task boards (Obsidian 1.14+) and Taskix Sync, then reload the vault' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'taskix obsidian commands' commands "$@"
@@ -5850,7 +5847,6 @@ _taskix__subcmd__obsidian__subcmd__help_commands() {
 'show:Query one registered Task, Job, Issue, or Milestone by its exact ID' \
 'sync:Import editable content from one registered Issue or Milestone note' \
 'snapshot:Query registered notes and authoritative status properties without lease credentials' \
-'setup:Install native Bases task boards (Obsidian 1.14+) and Taskix Sync, then reload the vault' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'taskix obsidian help commands' commands "$@"
@@ -5864,11 +5860,6 @@ _taskix__subcmd__obsidian__subcmd__help__subcmd__connection_commands() {
 _taskix__subcmd__obsidian__subcmd__help__subcmd__help_commands() {
     local commands; commands=()
     _describe -t commands 'taskix obsidian help help commands' commands "$@"
-}
-(( $+functions[_taskix__subcmd__obsidian__subcmd__help__subcmd__setup_commands] )) ||
-_taskix__subcmd__obsidian__subcmd__help__subcmd__setup_commands() {
-    local commands; commands=()
-    _describe -t commands 'taskix obsidian help setup commands' commands "$@"
 }
 (( $+functions[_taskix__subcmd__obsidian__subcmd__help__subcmd__show_commands] )) ||
 _taskix__subcmd__obsidian__subcmd__help__subcmd__show_commands() {
@@ -5884,11 +5875,6 @@ _taskix__subcmd__obsidian__subcmd__help__subcmd__snapshot_commands() {
 _taskix__subcmd__obsidian__subcmd__help__subcmd__sync_commands() {
     local commands; commands=()
     _describe -t commands 'taskix obsidian help sync commands' commands "$@"
-}
-(( $+functions[_taskix__subcmd__obsidian__subcmd__setup_commands] )) ||
-_taskix__subcmd__obsidian__subcmd__setup_commands() {
-    local commands; commands=()
-    _describe -t commands 'taskix obsidian setup commands' commands "$@"
 }
 (( $+functions[_taskix__subcmd__obsidian__subcmd__show_commands] )) ||
 _taskix__subcmd__obsidian__subcmd__show_commands() {
@@ -6232,6 +6218,11 @@ _taskix__subcmd__routing__subcmd__snapshot_commands() {
 _taskix__subcmd__serve_commands() {
     local commands; commands=()
     _describe -t commands 'taskix serve commands' commands "$@"
+}
+(( $+functions[_taskix__subcmd__setup_commands] )) ||
+_taskix__subcmd__setup_commands() {
+    local commands; commands=()
+    _describe -t commands 'taskix setup commands' commands "$@"
 }
 (( $+functions[_taskix__subcmd__status_commands] )) ||
 _taskix__subcmd__status_commands() {

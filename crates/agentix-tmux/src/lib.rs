@@ -5,7 +5,7 @@ use agentix_multiplexer::{
     is_shell_command, terminal_location,
 };
 use async_trait::async_trait;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
 use tokio::process::Command;
@@ -358,19 +358,7 @@ impl MultiplexerDriver for TmuxDriver {
 
     async fn process_locations(&self) -> Result<HashMap<u32, TerminalLocation>, MultiplexerError> {
         let panes = self.inventory(false).await?.unwrap_or_default();
-        if panes.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let mut command = Command::new("ps");
-        command.args(["-A", "-o", "pid=,ppid="]).kill_on_drop(true);
-        let output = agentix_multiplexer::terminal_command_output(&mut command).await?;
-        if !output.status.success() {
-            return Err(error(String::from_utf8_lossy(&output.stderr)));
-        }
-        Ok(descendant_locations(
-            &panes,
-            &String::from_utf8_lossy(&output.stdout),
-        ))
+        agentix_multiplexer::process_locations_for_roots(&pane_roots(&panes)).await
     }
 }
 
@@ -416,31 +404,11 @@ fn parse_inventory(text: &str) -> Result<Vec<PaneState>, MultiplexerError> {
         .collect()
 }
 
-fn descendant_locations(panes: &[PaneState], processes: &str) -> HashMap<u32, TerminalLocation> {
-    let roots: HashMap<_, _> = panes
+fn pane_roots(panes: &[PaneState]) -> HashMap<u32, TerminalLocation> {
+    panes
         .iter()
         .filter_map(|p| p.foreground_pid.map(|pid| (pid, terminal_location(p))))
-        .collect();
-    let parents: HashMap<u32, u32> = processes
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.split_whitespace();
-            Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
-        })
-        .collect();
-    let mut result = HashMap::new();
-    for &pid in parents.keys() {
-        let mut current = pid;
-        let mut seen = HashSet::new();
-        while current != 0 && seen.insert(current) {
-            if let Some(location) = roots.get(&current) {
-                result.insert(pid, location.clone());
-                break;
-            }
-            current = parents.get(&current).copied().unwrap_or_default();
-        }
-    }
-    result
+        .collect()
 }
 
 #[cfg(test)]

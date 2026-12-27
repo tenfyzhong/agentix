@@ -3,9 +3,20 @@ use super::{AgentEvent, BTreeSet, ClientRegistry, State, Value};
 use crate::{ServerMessage, decode_server_frame};
 
 pub(super) struct PendingQuestion {
-    request: agentix_domain::InteractionRequest,
+    pub(super) request: agentix_domain::InteractionRequest,
     connections: BTreeSet<u64>,
     answered: BTreeSet<usize>,
+}
+
+#[cfg(unix)]
+impl PendingQuestion {
+    pub(super) fn mirrored(request: agentix_domain::InteractionRequest) -> Self {
+        Self {
+            request,
+            connections: BTreeSet::new(),
+            answered: BTreeSet::new(),
+        }
+    }
 }
 
 pub(super) struct SubmittedAnswers {
@@ -270,7 +281,7 @@ fn async_question_answers(
         .collect()
 }
 
-fn remember_resolution(state: &mut State, key: String) {
+pub(super) fn remember_resolution(state: &mut State, key: String) {
     if !state.resolved_questions.contains(&key) {
         state.resolved_questions.push_back(key);
         while state.resolved_questions.len() > 1024 {
@@ -279,7 +290,7 @@ fn remember_resolution(state: &mut State, key: String) {
     }
 }
 
-fn resolved(request: &agentix_domain::InteractionRequest) -> AgentEvent {
+pub(super) fn resolved(request: &agentix_domain::InteractionRequest) -> AgentEvent {
     AgentEvent::InteractionResolved {
         session_id: request.session_id.clone(),
         request_id: request

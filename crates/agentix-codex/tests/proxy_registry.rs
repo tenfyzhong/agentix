@@ -160,7 +160,8 @@ fn unsubscribe_and_shared_thread_preserve_other_subscriber() {
 fn terminal_lookup_uses_registered_pid_and_drops_departed_clients() {
     use agentix_domain::TerminalLocation;
     let registry = ClientRegistry::default();
-    let a = registry.connect(Some(101));
+    let pid = std::process::id();
+    let a = registry.connect(Some(pid));
     registry.client_message(a, &json!({"id":1,"method":"thread/start"}));
     registry.server_message(a, &json!({"id":1,"result":{"thread":{"id":"a"}}}));
     let terminal = TerminalLocation {
@@ -171,10 +172,64 @@ fn terminal_lookup_uses_registered_pid_and_drops_departed_clients() {
         pane_index: "0".into(),
         pane_id: "p".into(),
     };
-    let panes = std::collections::HashMap::from([(101, terminal.clone())]);
+    let panes = std::collections::HashMap::from([(pid, terminal.clone())]);
+    assert_eq!(registry.session_terminals(&panes).get("a"), Some(&terminal));
+    let b = registry.connect(None);
+    registry.client_message(
+        b,
+        &json!({"id":1,"method":"thread/resume","params":{"threadId":"a"}}),
+    );
+    registry.server_message(b, &json!({"id":1,"result":{"thread":{"id":"a"}}}));
+    assert!(registry.session_terminals(&panes).is_empty());
+    registry.disconnect(b);
     assert_eq!(registry.session_terminals(&panes).get("a"), Some(&terminal));
     registry.disconnect(a);
     assert!(registry.session_terminals(&panes).is_empty());
+}
+
+#[tokio::test]
+async fn terminal_lookup_distinguishes_same_directory_peer_processes() {
+    use agentix_domain::{MultiplexerKind, TerminalLocation};
+
+    let child = tokio::process::Command::new("sleep")
+        .arg("30")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let pids = [std::process::id(), child.id().unwrap()];
+    let registry = ClientRegistry::default();
+    for (pid, session) in pids.into_iter().zip(["left", "right"]) {
+        let client = registry.connect(Some(pid));
+        registry.client_message(
+            client,
+            &json!({"id":1,"method":"thread/start","params":{"cwd":"/same"}}),
+        );
+        registry.server_message(
+            client,
+            &json!({"id":1,"result":{"thread":{"id":session,"cwd":"/same"}}}),
+        );
+    }
+    for multiplexer in [
+        MultiplexerKind::Rex,
+        MultiplexerKind::Rmux,
+        MultiplexerKind::Tmux,
+    ] {
+        let location = |pane_id: &str| TerminalLocation {
+            multiplexer,
+            session: "work".into(),
+            window_index: "0".into(),
+            window_name: "workspace".into(),
+            pane_index: "0".into(),
+            pane_id: pane_id.into(),
+        };
+        let left = location("left-pane");
+        let right = location("right-pane");
+        let panes =
+            std::collections::HashMap::from([(pids[0], left.clone()), (pids[1], right.clone())]);
+        let terminals = registry.session_terminals(&panes);
+        assert_eq!(terminals.get("left"), Some(&left));
+        assert_eq!(terminals.get("right"), Some(&right));
+    }
 }
 
 #[test]

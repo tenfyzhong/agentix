@@ -29,7 +29,8 @@ fn parses_panes_without_splitting_names_or_directories_on_spaces() {
 #[test]
 fn matches_descendant_processes_to_the_original_pane() {
     let panes = parse_inventory("$1|work|@2|0|code|%4|0|1|fish|/tmp|42|/dev/pts/7\n").unwrap();
-    let locations = descendant_locations(&panes, "42 1\n43 42\n44 43\n55 1\n");
+    let locations =
+        agentix_multiplexer::process_descendants(&pane_roots(&panes), "42 1\n43 42\n44 43\n55 1\n");
     assert_eq!(locations[&44].pane_id, "%4");
     assert!(!locations.contains_key(&55));
 }

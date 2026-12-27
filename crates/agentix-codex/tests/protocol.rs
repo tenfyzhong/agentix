@@ -166,7 +166,7 @@ fn websocket_endpoints_and_upstream_default_are_supported() {
             .socket_path()
             .file_name()
             .unwrap(),
-        "app-server-control-upstream.sock"
+        "app-server-control.sock"
     );
 }
 

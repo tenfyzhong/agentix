@@ -47,7 +47,7 @@ impl Fixture {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_taskix"));
         cmd.arg("--config")
             .arg(self.path("config.toml"))
-            .args(["--json", "obsidian", "setup"]);
+            .args(["--json", "setup", "obsidian"]);
         let bin = self.path("bin");
         fs::create_dir_all(&bin).unwrap();
         if let Some(scenario) = scenario {
@@ -66,6 +66,29 @@ impl Fixture {
         );
         serde_json::from_slice(&output.stdout).unwrap()
     }
+}
+
+#[test]
+fn setup_requires_obsidian_as_a_positional_target() {
+    let fixture = Fixture::new();
+    let setup = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_taskix"))
+            .arg("--config")
+            .arg(fixture.path("config.toml"))
+            .arg("setup")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let help = setup(&["--help"]);
+    assert!(help.status.success());
+    let text = String::from_utf8(help.stdout).unwrap();
+    assert!(text.contains("<TARGET>") && text.contains("obsidian"));
+    assert!(text.contains("--no-reload"));
+    for args in [&[][..], &["codex"], &["obsidian", "extra"]] {
+        assert_eq!(setup(args).status.code(), Some(2));
+    }
+    assert!(!fixture.path("vault/.obsidian/plugins").exists());
 }
 
 #[test]

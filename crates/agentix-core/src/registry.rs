@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, oneshot};
 
 struct Route {
     native: Value,
@@ -23,6 +23,7 @@ type KnownSessions = Arc<Mutex<HashSet<crate::NativeSessionId>>>;
 pub struct AgentRegistry {
     agents: BTreeMap<AgentKind, Arc<dyn AgentAdapter>>,
     events: broadcast::Sender<AgentEvent>,
+    codex_subscription: Mutex<BackendSubscriptionStart>,
     routes: Routes,
     known: BTreeMap<AgentKind, KnownSessions>,
     workspaces: BTreeMap<AgentKind, NamespacedWorkspace>,
@@ -49,6 +50,7 @@ impl AgentRegistry {
             return Err(AgentError::Rejected("no agent backends configured".into()));
         }
         let (events, _) = broadcast::channel(1024);
+        let mut codex_subscription = BackendSubscriptionStart::new(true);
         let routes: Routes = Arc::default();
         let mut tasks = Vec::new();
         let mut known = BTreeMap::new();
@@ -62,7 +64,16 @@ impl AgentRegistry {
             tasks.push(spawn_backend(
                 kind,
                 agent.clone(),
-                events.clone(),
+                BackendEventOutput {
+                    events: events.clone(),
+                    // Codex retains its lifecycle journal until subscription.
+                    // Subscribe after the Engine has restored durable bindings.
+                    source: if kind == AgentKind::Codex {
+                        codex_subscription.source_for(agent)
+                    } else {
+                        BackendEventSource::Ready(agent.subscribe())
+                    },
+                },
                 routes.clone(),
                 sessions,
                 generation,
@@ -86,6 +97,7 @@ impl AgentRegistry {
         Ok(Self {
             agents: map,
             events,
+            codex_subscription: Mutex::new(codex_subscription),
             routes,
             known,
             workspaces,
@@ -171,7 +183,9 @@ impl AgentAdapter for AgentRegistry {
         1
     }
     fn subscribe(&self) -> broadcast::Receiver<AgentEvent> {
-        self.events.subscribe()
+        let subscriber = self.events.subscribe();
+        self.codex_subscription.lock().unwrap().start();
+        subscriber
     }
     async fn watch_session_lifecycle(&self, session: &SessionId, exited: bool) {
         if let Ok((key, agent)) = self.target(session) {
@@ -628,17 +642,78 @@ fn route_interaction(kind: AgentKind, event: &mut AgentEvent, routes: &Routes) {
     }
 }
 
+/// Hold Codex's subscription until a downstream receiver exists, and establish
+/// it synchronously before that receiver is returned to its caller.
+pub(crate) struct BackendSubscriptionStart {
+    started: bool,
+    pending: Option<PendingBackendSubscription>,
+}
+
+struct PendingBackendSubscription {
+    agent: Arc<dyn AgentAdapter>,
+    deliver: oneshot::Sender<broadcast::Receiver<AgentEvent>>,
+}
+
+pub(crate) enum BackendEventSource {
+    Ready(broadcast::Receiver<AgentEvent>),
+    Waiting(oneshot::Receiver<broadcast::Receiver<AgentEvent>>),
+}
+
+impl BackendEventSource {
+    pub(crate) async fn into_receiver(self) -> Option<broadcast::Receiver<AgentEvent>> {
+        match self {
+            Self::Ready(receiver) => Some(receiver),
+            Self::Waiting(receiver) => receiver.await.ok(),
+        }
+    }
+}
+
+impl BackendSubscriptionStart {
+    pub(crate) fn new(wait_for_subscriber: bool) -> Self {
+        Self {
+            started: !wait_for_subscriber,
+            pending: None,
+        }
+    }
+
+    pub(crate) fn source_for(&mut self, agent: &Arc<dyn AgentAdapter>) -> BackendEventSource {
+        if self.started {
+            return BackendEventSource::Ready(agent.subscribe());
+        }
+        let (deliver, receiver) = oneshot::channel();
+        self.pending = Some(PendingBackendSubscription {
+            agent: agent.clone(),
+            deliver,
+        });
+        BackendEventSource::Waiting(receiver)
+    }
+
+    pub(crate) fn start(&mut self) {
+        self.started = true;
+        if let Some(PendingBackendSubscription { agent, deliver }) = self.pending.take() {
+            let _ = deliver.send(agent.subscribe());
+        }
+    }
+}
+
+struct BackendEventOutput {
+    events: broadcast::Sender<AgentEvent>,
+    source: BackendEventSource,
+}
+
 fn spawn_backend(
     kind: AgentKind,
     agent: Arc<dyn AgentAdapter>,
-    events: broadcast::Sender<AgentEvent>,
+    BackendEventOutput { events, source }: BackendEventOutput,
     routes: Routes,
     known: KnownSessions,
     generation: Arc<AtomicU64>,
     terminal: Arc<terminal::TerminalObserver>,
 ) -> tokio::task::JoinHandle<()> {
-    let mut source = agent.subscribe();
     tokio::spawn(async move {
+        let Some(mut source) = source.into_receiver().await else {
+            return;
+        };
         loop {
             match source.recv().await {
                 Ok(AgentEvent::Disconnected { .. })

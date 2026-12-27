@@ -1191,33 +1191,24 @@ async fn owned_upstream_external_kill_removes_socket() {
 }
 
 #[tokio::test]
-async fn proxy_reclaims_confirmed_codex_app_server_listener() {
-    assert_frontend_recovery("codex", false, true).await;
-}
-
-#[tokio::test]
-async fn proxy_recovery_escalates_for_verified_unresponsive_codex() {
-    assert_frontend_recovery("codex", true, true).await;
+async fn proxy_never_terminates_codex_app_server_to_reclaim_socket() {
+    assert_frontend_preserved("codex").await;
 }
 
 #[tokio::test]
 async fn proxy_recovery_preserves_other_executable_with_codex_arguments() {
-    assert_frontend_recovery("other", false, false).await;
+    assert_frontend_preserved("other").await;
 }
 
-async fn assert_frontend_recovery(name: &str, ignore_term: bool, reclaim: bool) {
+async fn assert_frontend_preserved(name: &str) {
     use std::os::unix::fs::PermissionsExt;
     let d = tempfile::tempdir().unwrap();
     let path = d.path().join("frontend.sock");
-    // A real child with executable name codex, exercising peer credentials and ps.
+    // Use a real child whose executable and argv can identify it as a Codex app-server.
     let exe = d.path().join(name);
     std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let mut command = tokio::process::Command::new("bash");
-    if ignore_term {
-        command.env("AGENTIX_TEST_IGNORE_TERM", "1");
-    }
-    let mut child = command
+    let mut child = tokio::process::Command::new("bash")
         .args([
             "-c",
             "exec -a \"$1\" \"$2\" --ignored --exact upstream_process_fixture",
@@ -1243,25 +1234,11 @@ async fn assert_frontend_recovery(name: &str, ignore_term: bool, reclaim: bool) 
     .await
     .unwrap();
     let result = CodexProxy::bind(&format!("unix://{}", path.display()), "ws://127.0.0.1:1").await;
-    if !reclaim {
-        assert!(result.is_err(), "unrelated executable was reclaimed");
-        assert!(child.try_wait().unwrap().is_none());
-        assert!(path.exists());
-        assert!(!path.with_extension("sock.term").exists());
-        child.kill().await.unwrap();
-        return;
-    }
-    if result.is_err() {
-        child.kill().await.unwrap();
-    }
-    let proxy = result.expect("confirmed Codex app-server must yield the frontend socket");
-    tokio::time::timeout(Duration::from_secs(2), child.wait())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(path.with_extension("sock.term").exists());
-    proxy.shutdown().await;
-    assert!(!path.exists());
+    assert!(result.is_err(), "another listener was reclaimed");
+    assert!(child.try_wait().unwrap().is_none());
+    assert!(path.exists());
+    assert!(!path.with_extension("sock.term").exists());
+    child.kill().await.unwrap();
 }
 
 #[tokio::test]

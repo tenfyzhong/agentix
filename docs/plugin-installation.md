@@ -7,7 +7,7 @@ supported hosts: Codex, Claude Code, Pi, OMP, OpenCode, and Antigravity.
 
 | Host | Installed components |
 | --- | --- |
-| Codex | Taskix Manager; Agentix connects through Codex app-server |
+| Codex | Agentix shell integration and optional Taskix Manager plugin |
 | Claude Code | Taskix Manager and Agentix Bridge |
 | Pi | Taskix Manager and Agentix Bridge in one package |
 | OMP | Taskix Manager and Agentix Bridge |
@@ -16,7 +16,17 @@ supported hosts: Codex, Claude Code, Pi, OMP, OpenCode, and Antigravity.
 
 ## Codex
 
-Install Taskix Manager from the marketplace:
+Install Agentix's shell integration, then open a new terminal and run `codex`:
+
+```sh
+agentix setup codex
+```
+
+Use `agentix setup codex --uninstall` to remove the shell integration. See the
+[Codex setup guide](https://github.com/tenfyzhong/agentix/wiki/Configuration-and-Operations#codex)
+for shell selection, lifecycle, and custom endpoints.
+
+For Taskix workflows, install Taskix Manager from the marketplace:
 
 ```sh
 codex plugin marketplace add tenfyzhong/agentix --ref main
@@ -24,9 +34,8 @@ codex plugin add taskix-manager@agentix
 codex plugin list
 ```
 
-Codex does not need the Agentix Bridge plugin: Agentix connects through its
-app-server integration. Start a new Codex thread after installation, and review
-and trust the Taskix hooks with `/hooks`.
+Start a new Codex thread after installing Taskix Manager, and review and trust
+its hooks with `/hooks`.
 
 To refresh the marketplace and installed plugin:
 
@@ -270,7 +279,7 @@ created PRs. Otherwise the workflow uses `GITHUB_TOKEN`; approve its PR workflow
 runs as required by GitHub. See [GitHub token behavior](https://docs.github.com/en/actions/concepts/security/github_token).
 
 The Taskix release archive includes taskix-manager and its Obsidian manifest.
-Use `taskix obsidian setup` to update the desktop plugin and install its local
+Use `taskix setup obsidian` to update the desktop plugin and install its local
 IPC client beside the plugin entry point. Start `taskix serve` with the same
 configuration that Taskix Sync uses.
 CLI and plugin installations remain separate operations. Protocol/schema

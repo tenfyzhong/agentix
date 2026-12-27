@@ -16,7 +16,7 @@ mod protocol;
 mod quota;
 
 #[cfg(unix)]
-pub use client::CodexClient;
+pub use client::{CodexClient, ensure_daemon};
 #[cfg(not(unix))]
 pub use client_unsupported::CodexClient;
 pub use endpoint::{CodexEndpoint, EndpointError};
@@ -46,7 +46,13 @@ mod proxy_wire;
 #[cfg(unix)]
 pub use proxy::{CodexProxy, proxy_stdio};
 #[cfg(unix)]
+mod shared_proxy;
+#[cfg(unix)]
 mod socket_recovery;
+#[cfg(unix)]
+pub use shared_proxy::{
+    connect_proxy_control, proxy_control_path, run_shared_proxy, shared_proxy_status,
+};
 #[cfg(unix)]
 mod upstream;
 #[cfg(unix)]

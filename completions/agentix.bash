@@ -34,6 +34,12 @@ _agentix() {
             agentix,launch-antigravity)
                 cmd="agentix__subcmd__launch__subcmd__antigravity"
                 ;;
+            agentix,launch-codex)
+                cmd="agentix__subcmd__launch__subcmd__codex"
+                ;;
+            agentix,launch-codex-proxy)
+                cmd="agentix__subcmd__launch__subcmd__codex__subcmd__proxy"
+                ;;
             agentix,launch-open-code)
                 cmd="agentix__subcmd__launch__subcmd__open__subcmd__code"
                 ;;
@@ -42,6 +48,9 @@ _agentix() {
                 ;;
             agentix,serve)
                 cmd="agentix__subcmd__serve"
+                ;;
+            agentix,setup)
+                cmd="agentix__subcmd__setup"
                 ;;
             agentix__subcmd__client,call)
                 cmd="agentix__subcmd__client__subcmd__call"
@@ -109,6 +118,12 @@ _agentix() {
             agentix__subcmd__help,launch-antigravity)
                 cmd="agentix__subcmd__help__subcmd__launch__subcmd__antigravity"
                 ;;
+            agentix__subcmd__help,launch-codex)
+                cmd="agentix__subcmd__help__subcmd__launch__subcmd__codex"
+                ;;
+            agentix__subcmd__help,launch-codex-proxy)
+                cmd="agentix__subcmd__help__subcmd__launch__subcmd__codex__subcmd__proxy"
+                ;;
             agentix__subcmd__help,launch-open-code)
                 cmd="agentix__subcmd__help__subcmd__launch__subcmd__open__subcmd__code"
                 ;;
@@ -117,6 +132,9 @@ _agentix() {
                 ;;
             agentix__subcmd__help,serve)
                 cmd="agentix__subcmd__help__subcmd__serve"
+                ;;
+            agentix__subcmd__help,setup)
+                cmd="agentix__subcmd__help__subcmd__setup"
                 ;;
             agentix__subcmd__help__subcmd__client,call)
                 cmd="agentix__subcmd__help__subcmd__client__subcmd__call"
@@ -146,7 +164,7 @@ _agentix() {
 
     case "${cmd}" in
         agentix)
-            opts="-c -h -V --config --help --version env launch-antigravity launch-open-code serve reload doctor client completions help"
+            opts="-c -h -V --config --help --version setup launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -502,7 +520,7 @@ _agentix() {
             return 0
             ;;
         agentix__subcmd__help)
-            opts="env launch-antigravity launch-open-code serve reload doctor client completions help"
+            opts="setup launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -697,6 +715,34 @@ _agentix() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        agentix__subcmd__help__subcmd__launch__subcmd__codex)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        agentix__subcmd__help__subcmd__launch__subcmd__codex__subcmd__proxy)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         agentix__subcmd__help__subcmd__launch__subcmd__open__subcmd__code)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
@@ -739,6 +785,20 @@ _agentix() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        agentix__subcmd__help__subcmd__setup)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         agentix__subcmd__launch__subcmd__antigravity)
             opts="-h --command --state-dir --endpoint --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
@@ -755,6 +815,46 @@ _agentix() {
                     return 0
                     ;;
                 --endpoint)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        agentix__subcmd__launch__subcmd__codex)
+            opts="-h --command --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --command)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        agentix__subcmd__launch__subcmd__codex__subcmd__proxy)
+            opts="-h --listen --command --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --listen)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --command)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;
@@ -850,6 +950,24 @@ _agentix() {
                     ;;
                 --ws-max-clock-skew-seconds)
                     COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        agentix__subcmd__setup)
+            opts="-h --shell --uninstall --help codex"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --shell)
+                    COMPREPLY=($(compgen -W "bash zsh fish" -- "${cur}"))
                     return 0
                     ;;
                 *)

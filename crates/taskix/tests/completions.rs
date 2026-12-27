@@ -1,6 +1,16 @@
 use std::path::Path;
 use std::process::Command;
 
+#[cfg(unix)]
+#[path = "../../../tests/support/setup_completions.rs"]
+mod setup_completions;
+
+#[cfg(unix)]
+#[test]
+fn fish_completes_the_setup_target_once() {
+    setup_completions::assert_fish_setup_completion("obsidian");
+}
+
 #[test]
 #[allow(clippy::too_many_lines)] // Keep shell/config permutations and completion contracts together.
 fn completions_skip_configuration_and_task_state_and_match_checked_in_files() {
@@ -48,7 +58,7 @@ fn completions_skip_configuration_and_task_state_and_match_checked_in_files() {
                 "{shell}: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
-            assert!(output.stderr.is_empty());
+            assert_eq!(output.stderr, b"");
             let script = String::from_utf8(output.stdout).unwrap();
             assert!(
                 script.contains(registration),
@@ -118,7 +128,7 @@ fn completions_require_a_supported_shell() {
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(2));
-        assert!(output.stdout.is_empty());
+        assert_eq!(output.stdout, b"");
         let error = String::from_utf8(output.stderr).unwrap();
         assert!(error.contains("<SHELL>"), "unexpected error: {error}");
         if arguments.len() == 2 {
@@ -138,6 +148,9 @@ fn bash_completes_nested_commands_options_and_paths() {
     let completion = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../completions/taskix.bash");
     for (words, index, expected) in [
         ("taskix ta", "1", "task"),
+        ("taskix set", "1", "setup"),
+        ("taskix setup ob", "2", "obsidian"),
+        ("taskix setup obsidian --no", "3", "--no-reload"),
         ("taskix task cl", "2", "claim"),
         ("taskix task start --le", "3", "--lease-token"),
         ("taskix plan create --fi", "3", "--file"),

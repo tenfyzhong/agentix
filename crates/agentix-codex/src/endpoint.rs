@@ -107,12 +107,12 @@ impl CodexEndpoint {
     }
 
     pub fn default_upstream() -> Result<Self, EndpointError> {
-        let proxy = Self::parse("unix://")?;
-        Self::from_socket_path(
-            &proxy
-                .socket_path
-                .with_file_name("app-server-control-upstream.sock"),
-        )
+        Self::parse("unix://")
+    }
+
+    #[must_use]
+    pub fn is_native_daemon(&self) -> bool {
+        self.codex_home.is_some()
     }
 
     #[must_use]

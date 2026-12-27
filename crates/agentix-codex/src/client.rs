@@ -34,7 +34,7 @@ use tokio::sync::{Mutex, Notify, broadcast, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::endpoint::CodexEndpoint;
-use crate::multiplexer::{WorkspaceManager, started_session};
+use crate::multiplexer::{WorkspaceManager, session_at_location, started_session};
 use crate::process::{CodexProcessDiscovery, RunningSessionResolver, confirm_exited_sessions};
 use crate::protocol::{
     ModelDescriptor, ModelListResult, ProtocolError, QueueAddResult, QueueListResult,
@@ -297,6 +297,51 @@ impl CodexClient {
             runtime.proxy.endpoint(),
         ));
         client.runtime = Some(Arc::new(runtime));
+        Ok(client)
+    }
+
+    /// Connect directly for RPC and follow the proxy's connection-owned registry.
+    /// A missing proxy is normal when no terminal has launched Codex yet.
+    pub async fn connect_shared(
+        listen: &Path,
+        upstream: CodexEndpoint,
+        command: &Path,
+        working_directory: &Path,
+        background_turn_notifications: Arc<AtomicBool>,
+        launch_argv: Vec<String>,
+    ) -> anyhow::Result<Self> {
+        let registry = crate::ClientRegistry::mirror();
+        let mut client = Self::connect_inner(
+            upstream.clone(),
+            command,
+            working_directory,
+            background_turn_notifications,
+            Some(registry.clone()),
+        )
+        .await?;
+        client.workspace.set_argv(launch_argv);
+        let existing = crate::proxy_control_path(listen).exists();
+        let follower = tokio::spawn(crate::connection::follow_proxy(
+            listen.to_owned(),
+            upstream,
+            registry.clone(),
+        ));
+        // Register cancellation before the first await so a cancelled startup
+        // cannot leave a detached subscriber behind.
+        client
+            .tasks
+            .as_mut()
+            .and_then(Arc::get_mut)
+            .expect("new Codex client owns its tasks")
+            .0
+            .push(follower);
+        if existing
+            && tokio::time::timeout(Duration::from_secs(2), registry.mirror_ready())
+                .await
+                .is_err()
+        {
+            tracing::warn!("Codex proxy not ready during startup; retrying in the background");
+        }
         Ok(client)
     }
 
@@ -604,9 +649,13 @@ impl CodexClient {
         loop {
             let discovery_error = match self.list_sessions(None, u32::MAX).await {
                 Ok(page) => {
-                    if let Some(session) =
+                    let session = if self.registry.is_some() {
+                        session_at_location(&page.sessions, location)
+                            .filter(|session| !known_sessions.contains(&session.id))
+                    } else {
                         started_session(&page.sessions, location, known_sessions, cwd)
-                    {
+                    };
+                    if let Some(session) = session {
                         let mut session = session.clone();
                         session.terminal = Some(location.clone());
                         return Ok(session);
@@ -1054,7 +1103,7 @@ impl CodexClient {
                 .await?;
         }
         if let Some(registry) = &self.registry {
-            registry.complete_question(&id);
+            registry.complete_question_on_source(&id).await;
         }
         Ok(())
     }
@@ -1905,26 +1954,33 @@ impl CodexClient {
         }
     }
 
+    fn native_terminal_owner(
+        &self,
+        session: &SessionId,
+    ) -> Result<agentix_domain::TerminalInteractionTarget, AgentError> {
+        let owner = self
+            .registry
+            .as_ref()
+            .and_then(|registry| registry.unique_owner(session.as_str()))
+            .ok_or_else(|| {
+                AgentError::Rejected("A unique original Codex client is required".into())
+            })?;
+        let pid = owner.verified_pid().ok_or_else(|| {
+            AgentError::Rejected("The original Codex process could not be verified".into())
+        })?;
+        Ok(agentix_domain::TerminalInteractionTarget {
+            pid,
+            client_id: owner.client_id,
+        })
+    }
+
     async fn request_native_exit(
         &self,
         session: &SessionId,
     ) -> Result<SessionCommandResult, AgentError> {
-        let client_id = self.session_client_id(session).await.ok_or_else(|| {
-            AgentError::Rejected("A unique original Codex client is required".into())
-        })?;
-        let pid = self
-            .registry
-            .as_ref()
-            .and_then(|registry| {
-                registry
-                    .snapshot()
-                    .into_iter()
-                    .find(|client| client.client_id == client_id)
-            })
-            .and_then(|client| client.pid)
-            .ok_or_else(|| AgentError::Rejected("The original client PID is unavailable".into()))?;
+        let owner = self.native_terminal_owner(session)?;
         self.workspace
-            .exit_codex_session(pid)
+            .exit_codex_session(owner.pid)
             .await
             .map_err(|error| AgentError::Rejected(error.to_string()))?;
         Ok(SessionCommandResult::message(
@@ -1937,29 +1993,22 @@ impl CodexClient {
         &self,
         session: &SessionId,
     ) -> Result<SessionCommandResult, AgentError> {
-        let client_id = self.session_client_id(session).await.ok_or_else(|| {
-            AgentError::Rejected("A unique original Codex client is required".into())
-        })?;
-        let pid = self
-            .registry
-            .as_ref()
-            .and_then(|r| r.snapshot().into_iter().find(|c| c.client_id == client_id))
-            .and_then(|c| c.pid)
-            .ok_or_else(|| AgentError::Rejected("The original client PID is unavailable".into()))?;
+        let owner = self.native_terminal_owner(session)?;
         if !self
             .workspace
             .process_locations()
             .await
             .map_err(|e| AgentError::Rejected(e.to_string()))?
-            .contains_key(&pid)
+            .contains_key(&owner.pid)
         {
             return Err(AgentError::Rejected(
-                "Start Codex inside the configured rmux or tmux to use /new from IM".into(),
+                "Start Codex inside the configured Rex, rmux, or tmux to use /new from IM".into(),
             ));
         }
         let client = self.clone();
         let session = session.clone();
         tokio::spawn(async move {
+            let client_id = owner.client_id.clone();
             let result: Result<(), AgentError> = async {
                 // Switching only needs turn identity and status, never content
                 // enrichment or local rollout reads.
@@ -1968,6 +2017,9 @@ impl CodexClient {
                     .await
                     .map_err(agent_error)?;
                 if let Some((id, TurnStatus::InProgress)) = turn {
+                    if client.native_terminal_owner(&session)? != owner {
+                        return Err(AgentError::Rejected("The original client changed".into()));
+                    }
                     client.interrupt(&session, &id).await?;
                     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
                     loop {
@@ -1986,7 +2038,7 @@ impl CodexClient {
                         tokio::time::sleep(Duration::from_millis(100)).await;
                     }
                 }
-                if client.session_client_id(&session).await.as_ref() != Some(&client_id) {
+                if client.native_terminal_owner(&session)? != owner {
                     return Err(AgentError::Rejected("The original client changed".into()));
                 }
                 client
@@ -1994,14 +2046,14 @@ impl CodexClient {
                     .await?;
                 let outcome = client
                     .workspace
-                    .new_codex_session(pid)
+                    .new_codex_session(owner.pid)
                     .await
                     .map_err(|e| AgentError::Rejected(e.to_string()))?;
                 if outcome == agentix_multiplexer::CodexNewSessionOutcome::CheckoutChoice
                     && !client.terminal_interactions_enabled.load(Ordering::Acquire)
                 {
                     client
-                        .request_checkout_choice(&session, &client_id, pid)
+                        .request_checkout_choice(&session, &client_id, owner.pid)
                         .await;
                 }
                 Ok(())
@@ -2030,14 +2082,18 @@ fn forward_registry_events(
     registry: &crate::ClientRegistry,
     lifecycle_sequence: &mut u64,
 ) {
+    if client.events.receiver_count() == 0 {
+        return;
+    }
     for (sequence, event) in registry.lifecycle_since(*lifecycle_sequence) {
-        *lifecycle_sequence = sequence;
-        if let AgentEvent::InteractionRequested(request) = &event
-            && !registry.question_is_pending(&request.rpc_id)
-        {
-            continue;
+        let resolved = matches!(
+            &event,
+            AgentEvent::InteractionRequested(request) if !registry.question_is_pending(&request.rpc_id)
+        );
+        if !resolved && client.events.send(event).is_err() {
+            break;
         }
-        let _ = client.events.send(event);
+        *lifecycle_sequence = sequence;
     }
 }
 
@@ -2243,7 +2299,12 @@ async fn monitor_background_turns(client: CodexClient) {
                 None => std::future::pending::<()>().await,
             }} => {}
         }
-        if !client.background_turn_notifications.load(Ordering::Relaxed) {
+        if !client.background_turn_notifications.load(Ordering::Relaxed)
+            || client
+                .registry
+                .as_ref()
+                .is_some_and(|r| !r.mirror_is_ready())
+        {
             enabled = false;
             continue;
         }
@@ -2280,6 +2341,21 @@ async fn monitor_background_turns(client: CodexClient) {
     }
 }
 
+async fn wait_for_registration_change(
+    registry: Option<&crate::ClientRegistry>,
+    changes: &mut Option<tokio::sync::watch::Receiver<u64>>,
+) {
+    let Some(changes) = changes else {
+        tokio::time::sleep(RUNNING_SESSION_POLL_INTERVAL).await;
+        return;
+    };
+    if let Some(delay) = registry.and_then(crate::ClientRegistry::replacement_timeout) {
+        let _ = tokio::time::timeout(delay, changes.changed()).await;
+    } else {
+        let _ = changes.changed().await;
+    }
+}
+
 async fn monitor_running_sessions(client: CodexClient) {
     let mut lifecycle_sequence = 0;
     let mut question_generation = client.connection.generation.load(Ordering::Acquire);
@@ -2293,21 +2369,13 @@ async fn monitor_running_sessions(client: CodexClient) {
         changes.mark_changed();
     }
     loop {
-        if let Some(changes) = &mut registry_changes {
-            tokio::select! {
-                _ = changes.changed() => {},
-                () = async {
-                    if let Some(delay) = client.registry.as_ref().and_then(crate::ClientRegistry::replacement_timeout) {
-                        tokio::time::sleep(delay).await;
-                    } else { std::future::pending::<()>().await; }
-                } => {},
-            }
-        } else {
-            tokio::time::sleep(RUNNING_SESSION_POLL_INTERVAL).await;
-        }
+        wait_for_registration_change(client.registry.as_ref(), &mut registry_changes).await;
         if let Some(registry) = &client.registry {
             let generation = client.connection.generation.load(Ordering::Acquire);
-            if generation != question_generation {
+            if !registry.mirror_is_ready() {
+                continue;
+            }
+            if !registry.is_mirror() && generation != question_generation {
                 registry.reset_questions();
                 question_generation = generation;
             }
@@ -2404,11 +2472,28 @@ async fn discover_running_sessions(
     }
 }
 
+/// A forwarding process must not initialize or subscribe as a CLI client.
+pub async fn ensure_daemon(endpoint: &CodexEndpoint, command: &Path) -> anyhow::Result<()> {
+    let timeout = DAEMON_START_TIMEOUT + DAEMON_READY_TIMEOUT + Duration::from_secs(5);
+    match tokio::time::timeout(timeout, open_managed_socket(endpoint, command)).await? {
+        Ok(_) => Ok(()),
+        Err(ClientError::Connect(error)) => Err(error.into()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 async fn connect_managed_socket(
     endpoint: &CodexEndpoint,
     command: &Path,
 ) -> Result<Socket, ClientError> {
-    match connect_socket(endpoint).await {
+    initialize_socket(open_managed_socket(endpoint, command).await?).await
+}
+
+async fn open_managed_socket(
+    endpoint: &CodexEndpoint,
+    command: &Path,
+) -> Result<Socket, ClientError> {
+    match open_transport(endpoint).await {
         Ok(websocket) => Ok(websocket),
         Err(ClientError::Connect(error))
             if endpoint.codex_home().is_some() && daemon_can_fix(&error) =>
@@ -2453,7 +2538,7 @@ async fn start_daemon(command: &Path) -> Result<(), ClientError> {
 async fn wait_for_managed_socket(endpoint: &CodexEndpoint) -> Result<Socket, ClientError> {
     let deadline = tokio::time::Instant::now() + DAEMON_READY_TIMEOUT;
     loop {
-        match connect_socket(endpoint).await {
+        match open_transport(endpoint).await {
             Ok(websocket) => return Ok(websocket),
             Err(ClientError::Connect(error))
                 if daemon_can_fix(&error) && tokio::time::Instant::now() < deadline =>
@@ -2473,6 +2558,10 @@ fn daemon_can_fix(error: &std::io::Error) -> bool {
 }
 
 async fn connect_socket(endpoint: &CodexEndpoint) -> Result<Socket, ClientError> {
+    initialize_socket(open_transport(endpoint).await?).await
+}
+
+async fn open_transport(endpoint: &CodexEndpoint) -> Result<Socket, ClientError> {
     if endpoint.is_stdio() {
         return Err(ClientError::InvalidResponse(
             "stdio is a proxy client transport, not a shared upstream",
@@ -2494,7 +2583,10 @@ async fn connect_socket(endpoint: &CodexEndpoint) -> Result<Socket, ClientError>
             "ws://localhost/".into(),
         )
     };
-    let (mut websocket, _) = tokio_tungstenite::client_async(url, stream).await?;
+    Ok(tokio_tungstenite::client_async(url, stream).await?.0)
+}
+
+async fn initialize_socket(mut websocket: Socket) -> Result<Socket, ClientError> {
     let initialize_id = 1;
     websocket
         .send(Message::Text(
@@ -2557,9 +2649,11 @@ impl AgentAdapter for CodexClient {
         client_id: &str,
         pending: bool,
     ) -> Result<(), AgentError> {
-        if self.registry.as_ref().is_some_and(|registry| {
-            registry.set_requested_switch(session.as_str(), client_id, pending)
-        }) {
+        if let Some(registry) = &self.registry
+            && registry
+                .request_switch(session.as_str(), client_id, pending)
+                .await
+        {
             Ok(())
         } else {
             Err(AgentError::Rejected(
@@ -2583,30 +2677,19 @@ impl AgentAdapter for CodexClient {
         if !new_session {
             return Ok(None);
         }
-        let client_id = self.session_client_id(session).await.ok_or_else(|| {
-            AgentError::Rejected("A unique original Codex client is required".into())
-        })?;
-        let pid = self
-            .registry
-            .as_ref()
-            .and_then(|r| r.snapshot().into_iter().find(|c| c.client_id == client_id))
-            .and_then(|c| c.pid)
-            .ok_or_else(|| AgentError::Rejected("The original client PID is unavailable".into()))?;
+        let owner = self.native_terminal_owner(session)?;
         self.workspace
-            .codex_terminal_input(pid, clear)
+            .codex_terminal_input(owner.pid, clear)
             .await
             .map_err(|e| AgentError::Rejected(e.to_string()))
     }
     async fn session_client_id(&self, session: &SessionId) -> Option<String> {
-        let clients = self.registry.as_ref()?.snapshot();
-        let mut owners = clients
-            .iter()
-            .filter(|c| c.sessions.iter().any(|id| id == session.as_str()));
-        let owner = owners.next()?;
-        if owners.next().is_some() {
-            return None;
-        }
-        Some(owner.client_id.clone())
+        Some(
+            self.registry
+                .as_ref()?
+                .unique_owner(session.as_str())?
+                .client_id,
+        )
     }
     fn enable_terminal_interactions(&self) {
         self.terminal_interactions_enabled
@@ -2616,18 +2699,7 @@ impl AgentAdapter for CodexClient {
         &self,
         session: &SessionId,
     ) -> Option<agentix_domain::TerminalInteractionTarget> {
-        let clients = self.registry.as_ref()?.snapshot();
-        let mut owners = clients
-            .iter()
-            .filter(|client| client.sessions.iter().any(|id| id == session.as_str()));
-        let owner = owners.next()?;
-        if owners.next().is_some() {
-            return None;
-        }
-        Some(agentix_domain::TerminalInteractionTarget {
-            pid: owner.pid?,
-            client_id: owner.client_id.clone(),
-        })
+        self.native_terminal_owner(session).ok()
     }
 
     fn display_name(&self) -> &'static str {
@@ -2873,7 +2945,11 @@ impl AgentAdapter for CodexClient {
     }
 
     fn subscribe(&self) -> broadcast::Receiver<AgentEvent> {
-        self.events.subscribe()
+        let subscriber = self.events.subscribe();
+        if let Some(registry) = &self.registry {
+            registry.wake();
+        }
+        subscriber
     }
 
     fn generation(&self) -> u64 {

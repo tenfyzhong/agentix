@@ -49,6 +49,55 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use thiserror::Error;
 
+/// Map processes to pane roots in the local process tree, including shell and
+/// launcher descendants that are absent from the multiplexer inventory.
+pub async fn process_locations_for_roots<S: std::hash::BuildHasher>(
+    roots: &HashMap<u32, TerminalLocation, S>,
+) -> Result<HashMap<u32, TerminalLocation>, MultiplexerError> {
+    if roots.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut command = tokio::process::Command::new("ps");
+    command.args(["-A", "-o", "pid=,ppid="]).kill_on_drop(true);
+    let output = terminal_command_output(&mut command).await?;
+    if !output.status.success() {
+        return Err(MultiplexerError::Backend(
+            "Cannot read the local process tree".into(),
+        ));
+    }
+    Ok(process_descendants(
+        roots,
+        &String::from_utf8_lossy(&output.stdout),
+    ))
+}
+
+#[must_use]
+pub fn process_descendants<T: Clone, S: std::hash::BuildHasher>(
+    roots: &HashMap<u32, T, S>,
+    processes: &str,
+) -> HashMap<u32, T> {
+    let parents: HashMap<u32, u32> = processes
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
+        })
+        .collect();
+    let mut result = HashMap::new();
+    for &pid in parents.keys() {
+        let mut current = pid;
+        let mut seen = HashSet::new();
+        while current != 0 && seen.insert(current) {
+            if let Some(location) = roots.get(&current) {
+                result.insert(pid, location.clone());
+                break;
+            }
+            current = parents.get(&current).copied().unwrap_or_default();
+        }
+    }
+    result
+}
+
 #[derive(Debug, Error)]
 pub enum MultiplexerError {
     #[error("terminal operation failed: {0}")]
@@ -466,11 +515,13 @@ pub fn session_at_location<'a>(
     sessions: &'a [SessionSummary],
     location: &TerminalLocation,
 ) -> Option<&'a SessionSummary> {
-    sessions.iter().find(|session| {
+    let mut candidates = sessions.iter().filter(|session| {
         session.terminal.as_ref().is_some_and(|terminal| {
             terminal.multiplexer == location.multiplexer && terminal.pane_id == location.pane_id
         })
-    })
+    });
+    let session = candidates.next()?;
+    candidates.next().is_none().then_some(session)
 }
 
 #[must_use]

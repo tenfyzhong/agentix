@@ -119,8 +119,8 @@ pub(super) fn load_candidate(
     if next.logging != current.logging {
         bail!("changing logging requires restarting agentix serve");
     }
-    // A running Codex owns its proxy socket and child process. Rebinding it during
-    // preparation would conflict with the live instance and disconnect terminals.
+    // Keep the active registry and its endpoint together across a service reload.
+    // Custom transports can also own a listener that cannot be rebound here.
     for old in current.selected_agents() {
         if matches!(old, AgentConfig::Codex { .. }) && !next.selected_agents().contains(&old) {
             bail!(

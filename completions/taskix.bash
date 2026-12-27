@@ -73,6 +73,9 @@ _taskix() {
             taskix,serve)
                 cmd="taskix__subcmd__serve"
                 ;;
+            taskix,setup)
+                cmd="taskix__subcmd__setup"
+                ;;
             taskix,status)
                 cmd="taskix__subcmd__status"
                 ;;
@@ -186,6 +189,9 @@ _taskix() {
                 ;;
             taskix__subcmd__help,serve)
                 cmd="taskix__subcmd__help__subcmd__serve"
+                ;;
+            taskix__subcmd__help,setup)
+                cmd="taskix__subcmd__help__subcmd__setup"
                 ;;
             taskix__subcmd__help,status)
                 cmd="taskix__subcmd__help__subcmd__status"
@@ -399,9 +405,6 @@ _taskix() {
                 ;;
             taskix__subcmd__help__subcmd__obsidian,connection)
                 cmd="taskix__subcmd__help__subcmd__obsidian__subcmd__connection"
-                ;;
-            taskix__subcmd__help__subcmd__obsidian,setup)
-                cmd="taskix__subcmd__help__subcmd__obsidian__subcmd__setup"
                 ;;
             taskix__subcmd__help__subcmd__obsidian,show)
                 cmd="taskix__subcmd__help__subcmd__obsidian__subcmd__show"
@@ -922,9 +925,6 @@ _taskix() {
             taskix__subcmd__obsidian,help)
                 cmd="taskix__subcmd__obsidian__subcmd__help"
                 ;;
-            taskix__subcmd__obsidian,setup)
-                cmd="taskix__subcmd__obsidian__subcmd__setup"
-                ;;
             taskix__subcmd__obsidian,show)
                 cmd="taskix__subcmd__obsidian__subcmd__show"
                 ;;
@@ -939,9 +939,6 @@ _taskix() {
                 ;;
             taskix__subcmd__obsidian__subcmd__help,help)
                 cmd="taskix__subcmd__obsidian__subcmd__help__subcmd__help"
-                ;;
-            taskix__subcmd__obsidian__subcmd__help,setup)
-                cmd="taskix__subcmd__obsidian__subcmd__help__subcmd__setup"
                 ;;
             taskix__subcmd__obsidian__subcmd__help,show)
                 cmd="taskix__subcmd__obsidian__subcmd__help__subcmd__show"
@@ -1214,7 +1211,7 @@ _taskix() {
 
     case "${cmd}" in
         taskix)
-            opts="-h -V --config --json --offline --project --actor --executor --session --delegated-by --lease-token --expect-revision --idempotency-key --help --version env issue milestone serve reload memory conversation completions init obsidian doctor status sync project job task plan context routing hook event help"
+            opts="-h -V --config --json --offline --project --actor --executor --session --delegated-by --lease-token --expect-revision --idempotency-key --help --version env issue milestone serve reload memory conversation completions init setup obsidian doctor status sync project job task plan context routing hook event help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -2207,7 +2204,7 @@ _taskix() {
             return 0
             ;;
         taskix__subcmd__help)
-            opts="env issue milestone serve reload memory conversation completions init obsidian doctor status sync project job task plan context routing hook event help"
+            opts="env issue milestone serve reload memory conversation completions init setup obsidian doctor status sync project job task plan context routing hook event help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3341,7 +3338,7 @@ _taskix() {
             return 0
             ;;
         taskix__subcmd__help__subcmd__obsidian)
-            opts="connection show sync snapshot setup"
+            opts="connection show sync snapshot"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -3355,20 +3352,6 @@ _taskix() {
             return 0
             ;;
         taskix__subcmd__help__subcmd__obsidian__subcmd__connection)
-            opts=""
-            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
-                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
-                return 0
-            fi
-            case "${prev}" in
-                *)
-                    COMPREPLY=()
-                    ;;
-            esac
-            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
-            return 0
-            ;;
-        taskix__subcmd__help__subcmd__obsidian__subcmd__setup)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -3747,6 +3730,20 @@ _taskix() {
             return 0
             ;;
         taskix__subcmd__help__subcmd__serve)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        taskix__subcmd__help__subcmd__setup)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -9507,7 +9504,7 @@ _taskix() {
             return 0
             ;;
         taskix__subcmd__obsidian)
-            opts="-h --config --json --offline --project --actor --executor --session --delegated-by --lease-token --expect-revision --idempotency-key --help connection show sync snapshot setup help"
+            opts="-h --config --json --offline --project --actor --executor --session --delegated-by --lease-token --expect-revision --idempotency-key --help connection show sync snapshot help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -9629,7 +9626,7 @@ _taskix() {
             return 0
             ;;
         taskix__subcmd__obsidian__subcmd__help)
-            opts="connection show sync snapshot setup help"
+            opts="connection show sync snapshot help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -9657,20 +9654,6 @@ _taskix() {
             return 0
             ;;
         taskix__subcmd__obsidian__subcmd__help__subcmd__help)
-            opts=""
-            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
-                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
-                return 0
-            fi
-            case "${prev}" in
-                *)
-                    COMPREPLY=()
-                    ;;
-            esac
-            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
-            return 0
-            ;;
-        taskix__subcmd__obsidian__subcmd__help__subcmd__setup)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -9719,67 +9702,6 @@ _taskix() {
                 return 0
             fi
             case "${prev}" in
-                *)
-                    COMPREPLY=()
-                    ;;
-            esac
-            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
-            return 0
-            ;;
-        taskix__subcmd__obsidian__subcmd__setup)
-            opts="-h --no-reload --config --json --offline --project --actor --executor --session --delegated-by --lease-token --expect-revision --idempotency-key --help"
-            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
-                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
-                return 0
-            fi
-            case "${prev}" in
-                --config)
-                    local oldifs
-                    if [ -n "${IFS+x}" ]; then
-                        oldifs="$IFS"
-                    fi
-                    IFS=$'\n'
-                    COMPREPLY=($(compgen -f "${cur}"))
-                    if [ -n "${oldifs+x}" ]; then
-                        IFS="$oldifs"
-                    fi
-                    if [[ "${BASH_VERSINFO[0]}" -ge 4 ]]; then
-                        compopt -o filenames
-                    fi
-                    return 0
-                    ;;
-                --project)
-                    COMPREPLY=($(compgen -f "${cur}"))
-                    return 0
-                    ;;
-                --actor)
-                    COMPREPLY=($(compgen -f "${cur}"))
-                    return 0
-                    ;;
-                --executor)
-                    COMPREPLY=($(compgen -f "${cur}"))
-                    return 0
-                    ;;
-                --session)
-                    COMPREPLY=($(compgen -f "${cur}"))
-                    return 0
-                    ;;
-                --delegated-by)
-                    COMPREPLY=($(compgen -f "${cur}"))
-                    return 0
-                    ;;
-                --lease-token)
-                    COMPREPLY=($(compgen -f "${cur}"))
-                    return 0
-                    ;;
-                --expect-revision)
-                    COMPREPLY=($(compgen -f "${cur}"))
-                    return 0
-                    ;;
-                --idempotency-key)
-                    COMPREPLY=($(compgen -f "${cur}"))
-                    return 0
-                    ;;
                 *)
                     COMPREPLY=()
                     ;;
@@ -11867,6 +11789,67 @@ _taskix() {
             ;;
         taskix__subcmd__serve)
             opts="-h --config --json --offline --project --actor --executor --session --delegated-by --lease-token --expect-revision --idempotency-key --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --config)
+                    local oldifs
+                    if [ -n "${IFS+x}" ]; then
+                        oldifs="$IFS"
+                    fi
+                    IFS=$'\n'
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    if [ -n "${oldifs+x}" ]; then
+                        IFS="$oldifs"
+                    fi
+                    if [[ "${BASH_VERSINFO[0]}" -ge 4 ]]; then
+                        compopt -o filenames
+                    fi
+                    return 0
+                    ;;
+                --project)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --actor)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --executor)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --session)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --delegated-by)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --lease-token)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --expect-revision)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --idempotency-key)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        taskix__subcmd__setup)
+            opts="-h --no-reload --config --json --offline --project --actor --executor --session --delegated-by --lease-token --expect-revision --idempotency-key --help obsidian"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
