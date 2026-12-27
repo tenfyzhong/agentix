@@ -318,7 +318,8 @@ pub(crate) async fn request_scope(conn: &mut SqliteConnection, request: &Value) 
     if matches!(
         command,
         "job.status" | "task.start" | "task.depend" | "task.retry" | "task.reopen"
-    ) {
+    ) || (command == "task.claim" && request["workflow"].get("accept").is_some())
+    {
         scope.dependencies(conn, false).await?;
     }
     if command == "task.claim" {

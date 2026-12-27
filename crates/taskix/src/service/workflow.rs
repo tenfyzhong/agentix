@@ -1,6 +1,8 @@
 //! Scenario RPCs accept domain inputs only. The transport owns identity and keys.
 use super::{Application, HostContext};
-use agentix_task::{ProjectDirectory, ReviewPolicy, Service, WriteOptions};
+use agentix_task::{
+    DeliveryEvidence, ProjectDirectory, ReviewPolicy, Service, TaskDelivery, WriteOptions,
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -10,6 +12,7 @@ pub(super) const METHODS: &[&str] = &[
     "job.begin",
     "job.supplement",
     "job.resume",
+    "task.accept",
     "task.launch",
     "task.finish",
     "task.pause",
@@ -136,9 +139,21 @@ struct Pause {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Evidence {
-    criterion: String,
-    observation: String,
+struct Assignment {
+    job_id: String,
+    task_id: String,
+    expect_job_revision: i64,
+    expect_task_revision: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskResult {
+    summary: String,
+    #[serde(default)]
+    commits: Vec<String>,
+    #[serde(default)]
+    artifacts: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -147,8 +162,45 @@ struct Finish {
     task_id: String,
     expect_task_revision: i64,
     expect_job_revision: i64,
-    evidence: Vec<Evidence>,
+    evidence: Vec<DeliveryEvidence>,
+    result: Option<TaskResult>,
     assessment: Option<Assessment>,
+}
+
+fn delivery(result: Option<TaskResult>, evidence: Vec<DeliveryEvidence>) -> Result<TaskDelivery> {
+    ensure!(
+        !evidence.is_empty()
+            && evidence
+                .iter()
+                .all(|e| !e.criterion.trim().is_empty() && !e.observation.trim().is_empty()),
+        "invalid: acceptance evidence required"
+    );
+    let mut delivery = TaskDelivery {
+        summary: None,
+        commits: Vec::new(),
+        artifacts: Vec::new(),
+        evidence,
+    };
+    if let Some(result) = result {
+        ensure!(
+            !result.summary.trim().is_empty(),
+            "invalid: result summary required"
+        );
+        ensure!(
+            result.commits.iter().all(|id| {
+                (7..=64).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_hexdigit())
+            }),
+            "invalid: expected Git commit IDs (7 to 64 hexadecimal characters)"
+        );
+        ensure!(
+            result.artifacts.iter().all(|s| !s.trim().is_empty()),
+            "invalid: empty artifact"
+        );
+        delivery.summary = Some(result.summary);
+        delivery.commits = result.commits;
+        delivery.artifacts = result.artifacts;
+    }
+    Ok(delivery)
 }
 
 #[derive(Deserialize)]
@@ -394,7 +446,9 @@ async fn scenario_response(
     method: &str,
     mut outcome: agentix_task::Outcome,
 ) -> Result<Value> {
-    if method == "job.resume" && outcome.result["task"]["current_plan"].is_string() {
+    if matches!(method, "job.resume" | "task.accept")
+        && outcome.result["task"]["current_plan"].is_string()
+    {
         let task = outcome.result["task"]["id"]
             .as_str()
             .context("expected Task")?;
@@ -404,6 +458,25 @@ async fn scenario_response(
         }
     }
     Ok(crate::mutation_response(&outcome))
+}
+
+async fn inspect(service: &Service, method: &str, params: Value, project: &str) -> Result<Value> {
+    if method == "job.status" {
+        let status: Status = serde_json::from_value(params)?;
+        return Ok(crate::response(
+            service
+                .store()
+                .workflow_status(&status.job_id, project)
+                .await?,
+        ));
+    }
+    let issue: Inspect = serde_json::from_value(params)?;
+    ensure!(
+        service.store().issue_record(&issue.id).await?.project_id == project,
+        "conflict: wrong Project"
+    );
+    service.sync_delivery_document(&issue.id).await?;
+    Ok(crate::response(service.issue_detail(&issue.id).await?))
 }
 
 impl Application {
@@ -485,13 +558,7 @@ impl Application {
         source: Value,
     ) -> Result<Value> {
         let f: Finish = serde_json::from_value(params)?;
-        ensure!(
-            !f.evidence.is_empty()
-                && f.evidence
-                    .iter()
-                    .all(|e| !e.criterion.trim().is_empty() && !e.observation.trim().is_empty()),
-            "invalid: acceptance evidence required"
-        );
+        let delivery = delivery(f.result, f.evidence)?;
         options.expected_revision = Some(f.expect_task_revision);
         if let Some(done) = service.workflow_replay(&source, &options).await? {
             return Ok(crate::mutation_response(&done));
@@ -535,6 +602,7 @@ impl Application {
             done["expected_job_revision"] = json!(f.expect_job_revision);
         }
         done["workflow"]["project"] = json!(project);
+        done["workflow"]["delivery"] = serde_json::to_value(delivery)?;
         Ok(crate::mutation_response(
             &service.apply_workflow(done, options, source).await?,
         ))
@@ -559,6 +627,9 @@ impl Application {
             .await?
             .context("register this Git Project first")?
             .id;
+        if matches!(method, "job.status" | "issue.inspect") {
+            return inspect(&service, method, params, &project).await;
+        }
         let mut options = WriteOptions {
             actor_ref: host.executor,
             session_ref: Some(host.session.clone()),
@@ -569,23 +640,20 @@ impl Application {
         let source =
             json!({"command":method,"project":project,"params":params,"turn":host.turn_id});
         let mut request = match method {
-            "job.status" => {
-                let status: Status = serde_json::from_value(params)?;
-                return Ok(crate::response(
-                    service
-                        .store()
-                        .workflow_status(&status.job_id, &project)
-                        .await?,
-                ));
-            }
-            "issue.inspect" => {
-                let issue: Inspect = serde_json::from_value(params)?;
-                ensure!(
-                    service.store().issue_record(&issue.id).await?.project_id == project,
-                    "conflict: wrong Project"
-                );
-                service.sync_delivery_document(&issue.id).await?;
-                return Ok(crate::response(service.issue_detail(&issue.id).await?));
+            "task.accept" => {
+                let a: Assignment = serde_json::from_value(params)?;
+                options.expected_revision = Some(a.expect_task_revision);
+                let outcome = service
+                    .accept_task(
+                        &a.job_id,
+                        &a.task_id,
+                        &project,
+                        a.expect_job_revision,
+                        options,
+                        source,
+                    )
+                    .await?;
+                return scenario_response(&service, method, outcome).await;
             }
             "task.launch" => {
                 let l: Launch = serde_json::from_value(params)?;

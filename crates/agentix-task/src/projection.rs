@@ -17,12 +17,15 @@ use crate::{
 #[path = "projection_tests.rs"]
 mod tests;
 
+#[path = "projection_delivery.rs"]
+mod delivery;
 #[path = "projection_index.rs"]
 mod index;
 #[path = "issue_content.rs"]
 mod issue_content;
 #[path = "issue_projection.rs"]
 mod issue_documents;
+use delivery::split_task_document;
 use index::ProjectionIndex;
 
 fn verify_review(plan: &Plan, bytes: &[u8], review: &Value) -> Result<()> {
@@ -30,7 +33,7 @@ fn verify_review(plan: &Plan, bytes: &[u8], review: &Value) -> Result<()> {
         plan.pending_body.is_none() && review["version"] == plan.version,
         "conflict: Plan version changed or publication pending"
     );
-    let (properties, body) = split_properties(std::str::from_utf8(bytes)?)?;
+    let (properties, body) = split_task_document(std::str::from_utf8(bytes)?)?;
     ensure!(
         properties["id"] == plan.task_id,
         "conflict: wrong Plan document"
@@ -41,7 +44,7 @@ fn verify_review(plan: &Plan, bytes: &[u8], review: &Value) -> Result<()> {
             "conflict: reviewed Plan hash changed"
         );
     } else {
-        let reviewed = split_properties(required(review, "body")?)?.1;
+        let reviewed = split_task_document(required(review, "body")?)?.1;
         ensure!(
             body.trim_end_matches('\n') == reviewed.trim_end_matches('\n'),
             "conflict: reviewed Plan body changed"
@@ -321,7 +324,7 @@ impl Service {
                 verify_review(plan, &bytes, review)?;
             }
             ensure!(
-                !split_properties(std::str::from_utf8(&bytes)?)?
+                !split_task_document(std::str::from_utf8(&bytes)?)?
                     .1
                     .trim()
                     .is_empty(),
@@ -572,11 +575,7 @@ impl Service {
             }
             _ => {}
         }
-        let body = required(&request, "body")?;
-        ensure!(
-            !split_properties(body)?.1.trim().is_empty(),
-            "invalid: Plan body is empty"
-        );
+        let body = delivery::plan_input(required(&request, "body")?)?;
         let version = state
             .plans
             .iter()
@@ -594,7 +593,7 @@ impl Service {
             hash: hash_bytes(body.as_bytes()),
             created_at: current.map_or_else(|| self.store.now(), |p| p.created_at),
             updated_at: self.store.now(),
-            pending_body: Some(body.into()),
+            pending_body: Some(body.into_owned()),
         };
         let path = self.safe_path(&plan.path)?;
         if let Some(review) = request.get("review") {
@@ -635,13 +634,12 @@ impl Service {
         let plan = self.store.current_plan(task).await?;
         let path = self.safe_path(&plan.path)?;
         let body = std::fs::read_to_string(&path)?;
-        self.store
-            .update_plan_hash(&plan.id, &hash_bytes(body.as_bytes()))
-            .await?;
+        let (properties, content) = split_task_document(&body)?;
+        let hash = hash_bytes(body.as_bytes());
+        self.store.update_plan_hash(&plan.id, &hash).await?;
         let mut result = serde_json::to_value(&plan)?;
-        result["hash"] = json!(hash_bytes(body.as_bytes()));
+        result["hash"] = json!(hash);
         result["absolute_path"] = json!(path);
-        let (properties, content) = split_properties(&body)?;
         result["body"] = json!(content);
         result["properties"] = properties;
         Ok(result)
@@ -653,7 +651,7 @@ impl Service {
         let task = &state.tasks[state.task_index(id)?];
         let path = self.safe_path(&crate::naming::task_path(&state, task)?)?;
         let document = std::fs::read_to_string(path)?;
-        Ok(split_properties(&document)?.1.to_owned())
+        Ok(split_task_document(&document)?.1.to_owned())
     }
 
     /// Read authored Job sections, excluding generated local navigation and graphs.
@@ -788,6 +786,7 @@ impl Service {
                     "\n### Task board\n\n```base\n{}\n```\n",
                     self.native_base(project, "Task", &json!(TaskStatus::ALL), Some(&job.id))?
                 ));
+                delivery::append_job_delivery(&mut doc, self, &index, &job.id)?;
                 doc.push_str(&format!(
                     "\n## {}\n\n<!-- taskix:notes:start -->\n{notes}\n<!-- taskix:notes:end -->\n",
                     "Notes"
@@ -1277,10 +1276,10 @@ impl Service {
         plan: Option<&Plan>,
         existing: &str,
     ) -> Result<String> {
-        let (mut authored, existing_body) = split_properties(existing)?;
+        let (mut authored, existing_body) = split_task_document(existing)?;
         let default_body = format!("# {}\n\n{}\n", escape(&task.name), escape(&task.title));
         let body = if let Some(pending) = plan.and_then(|p| p.pending_body.as_ref()) {
-            let (properties, body) = split_properties(pending)?;
+            let (properties, body) = split_task_document(pending)?;
             authored
                 .as_object_mut()
                 .unwrap()
@@ -1329,7 +1328,13 @@ impl Service {
             }
         }
         authored["tags"] = json!(tags);
+        if task.delivery.is_some() {
+            authored[delivery::DELIVERY_PROPERTY] = json!(true);
+        }
         let mut doc = frontmatter(authored);
+        if let Some(delivery) = &task.delivery {
+            delivery::append_task_delivery(&mut doc, task, delivery);
+        }
         doc.push_str(body);
         Ok(doc)
     }

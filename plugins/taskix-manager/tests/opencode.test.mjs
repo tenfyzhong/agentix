@@ -543,6 +543,40 @@ test('opencode2 restores active source after compaction without rerouting the pr
     await cleanup();
 });
 
+test('opencode2 retains assignment identity across reload without saving it as user discussion', async t => {
+    const first = fixture({ maxPersistedPromptBytes: 1, maxPersistedContextBytes: 1 });
+    const stop = await first.start();
+    await first.prompt('worker', 'msg_assignment', {
+        text: 'Taskix Assignment\nJob: job_example\nTask: task_example\n\nWorker-only instruction',
+    });
+    const store = new Map(structuredClone([...first.store]));
+    await stop();
+    assert.deepEqual(store.get('active:worker').turns, [{ id: 'msg_assignment', assignment: true }]);
+    assert.doesNotMatch(JSON.stringify(store.get('active:worker')), /Worker-only instruction|Current discussion turn/);
+    const restored = fixture({
+        store,
+        rpcRunner: async (method) => {
+            assert.equal(method, 'task.accept');
+            return { ok: true, result: { task: { id: 'task_example', revision: 2, lease: { token: 'secret' } } } };
+        },
+    });
+    t.after(await restored.start());
+    await restored.hooks.get('context')({ sessionID: 'worker', system: [] });
+    const reply = await restored.tools.get('taskix').execute({
+        method: 'task.accept',
+        params: { job_id: 'job_example', task_id: 'task_example', expect_job_revision: 1, expect_task_revision: 1 },
+    }, { sessionID: 'worker', id: 'accept' });
+    assert.doesNotMatch(reply.content, /secret/);
+    assert.equal(restored.timers.size, 1);
+    await restored.event('session.step.started', { sessionID: 'worker', assistantMessageID: 'msg_assistant' });
+    await restored.event('session.text.ended', {
+        sessionID: 'worker', assistantMessageID: 'msg_assistant', ordinal: 0, text: 'Worker result',
+    });
+    await restored.event('session.execution.succeeded', { sessionID: 'worker' });
+    assert.deepEqual(restored.captures, []);
+    assert.deepEqual([...store.keys()], []);
+});
+
 test('opencode2 evicted queued payload is recovered by native identity at delivery', async () => {
     const f = fixture({ maxPendingPrompts: 1, maxPendingBytes: 64 }),
         cleanup = await f.start();

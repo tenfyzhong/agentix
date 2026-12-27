@@ -3,6 +3,13 @@ import { mkdtemp, open, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+/** Interpret the explicit assignment header as a routing hint only. */
+export function assignmentFromPrompt(prompt) {
+    if (typeof prompt !== "string") return undefined;
+    const match = /^Taskix Assignment\r?\nJob: (job_[A-Za-z0-9_-]{1,120})\r?\nTask: (task_[A-Za-z0-9_-]{1,120})(?:\r?\n(?:\r?\n|$)|$)/.exec(prompt);
+    return match && { job_id: match[1], task_id: match[2] };
+}
+
 /** Unwrap native user input without treating ordinary inline tags as an envelope. */
 function nativeUserText(text) {
     const envelope = /^\s*<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>(?:\s*<(ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>[\s\S]*?<\/\2>)*\s*$/.exec(text);

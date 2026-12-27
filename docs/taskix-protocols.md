@@ -161,8 +161,9 @@ current lease token. The manager retains it privately for workflow responses.
 | `job.begin` | Bind pending discussion, create a Job and graph, optionally claim one ready Task. |
 | `job.supplement` | Check the pending revision, retain the original delivery and snapshot previous dependencies. |
 | `job.resume` | Attach to ACTIVE work and return the owned Task or claim an explicitly eligible one. |
+| `task.accept` | Take a ready TODO Task from its ACTIVE Job under the current worker's session and both expected revisions. |
 | `task.launch` | Register and publish a reviewed Plan or verify its version and hash. Recheck the file, lease and dependencies before starting. |
-| `task.finish` | Check acceptance evidence, ask one combined decision if configured, guard both revisions and return the Job and ready Tasks. |
+| `task.finish` | Check acceptance evidence, ask one combined decision if configured, guard both revisions, and return the recorded delivery, Job and ready Tasks. |
 | `task.pause` | Wait, block, release or fail with a reason and the owned revision. |
 | `job.status` | Read counts, ownership, blockers, Plan versions and review state. |
 | `issue.inspect` | Reconcile the selected document and return full Issue details. |
@@ -177,11 +178,46 @@ new key. Conflicts and blocked preconditions use JSON-RPC errors. The adapter
 falls back to legacy guarded single-task intake only on method-not-found.
 No fallback follows a timeout or an ambiguous write.
 
-For a `task.finish` continuation, retain the evidence, revision guards and
-valid answers. Set `assessment.outcome` to `"ready"` after verification.
+For a `task.finish` continuation, retain the evidence, delivery result,
+revision guards and valid answers. Set `assessment.outcome` to `"ready"`
+after verification.
 Manual assessments also accept `"verified"` as an alias. The provider protocol
 still uses `"ready"`. A final Task requires `assessment.review_policy` for
 the entire Job and cannot downgrade required review.
+
+### Cross-session assignment and delivery
+
+The coordinating session uses `job.begin` with a Task graph to register new
+delegated work and omits the graph claim when it owns none of those Tasks.
+Dispatch is external to Taskix. An assignment starts with these three lines,
+then a blank line and the Task instructions.
+
+```text
+Taskix Assignment
+Job: job_...
+Task: task_...
+```
+
+The worker verifies the assignment's source and reads `job.status {job_id}`
+before accepting it. `task.accept` takes
+`{job_id,task_id,expect_job_revision,expect_task_revision}`. The service checks
+the current Project, Job membership, ACTIVE state, TODO state, readiness and
+both revisions. Acceptance creates the worker session's own planning lease
+with `delegated_by` set to `job:<job_id>`. For these assignments `task.show`
+and `context` omit the lease token unless the session and executor match.
+Legacy hooks skip implicit worker
+transcript capture for these assignments. Explicit attachment remains available.
+The worker continues with normal Plan review, launch and verified finish.
+
+`task.finish` accepts optional `result: {summary, commits?, artifacts?}`.
+`summary` is a nonempty string. `commits` and `artifacts` are arrays of strings,
+and each commit ID has 7–64 hexadecimal characters. Existing requests that
+omit `result` still record acceptance evidence. The finished Task in the
+response and in `task.show` exposes `delivery` with the evidence and any
+supplied result. The Task's `last_executor` and `last_session` record the owner.
+`job.status` remains a compact progress read. Job documents summarize delivery,
+and Task documents hold the details. Supply concise results and artifact
+references. Keep raw worker transcripts out of this protocol.
 
 ### Reproducible supplement benchmark
 

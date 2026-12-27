@@ -5,8 +5,9 @@ import { withDeadline } from "./jev-io.mjs";
 import { assessLifecycle, lifecycleNotice } from "./lifecycle.mjs";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { stageTranscript, discussionNotice, selectDiscussion } from "./discussion.mjs";
-import { visibleMessage, transcriptConversation, recordMessages, codexSideConversation } from "./conversation.mjs";
+import { assignmentFromPrompt, visibleMessage, transcriptConversation, recordMessages, codexSideConversation } from "./conversation.mjs";
 import { routePrompt, withJevMetrics } from "./jev.mjs";
 import { routingReceipt } from "./routing-state.mjs";
 import { runTaskix, runRpc, rpcToolSchema, batchHint, nativeWorkflowHint, HOOK_IPC_TIMEOUT_MS, isTaskixUnavailable, parseTaskixArgs, validateManagedOptions, selectedTaskixConfig } from "./taskix-cli.mjs";
@@ -22,7 +23,7 @@ const writeActions = new Set([
 ]);
 
 const intakeMethods = new Set(["job.begin", "job.supplement", "job.resume"]);
-const workflowMethods = new Set([...intakeMethods, "task.launch", "task.finish", "task.pause"]);
+const workflowMethods = new Set([...intakeMethods, "task.accept", "task.launch", "task.finish", "task.pause"]);
 const classifiers = new Set(["lifecycle.classify", "conversation.classify"]);
 // Keep unknown methods, implicit registration, sync and lifecycle changes as barriers.
 const batchReads = new Set([
@@ -238,6 +239,20 @@ function cancellationContext(context) {
     return `Human Issue work has been cancelled. Stop work on these Jobs at the next safe boundary, preserve completed results, and do not retry stale writes or roll back changes automatically. Inspect taskix context before selecting other work.\nCancellation facts: ${JSON.stringify(entries.map(entry => ({ id: entry.id, job_id: entry.job_id })))}`;
 }
 
+function assignmentContext({ job_id, task_id }, { structuredTool, explicitIdentity = structuredTool, session, cwd }) {
+    const request = JSON.stringify({ method: "job.status", params: { job_id } });
+    let tool;
+    if (structuredTool) {
+        tool = "Use the Taskix tool.";
+        if (explicitIdentity) tool += ` Supply session_id ${JSON.stringify(session)} and cwd ${JSON.stringify(cwd)}.`;
+    } else {
+        const helper = fileURLToPath(new URL("./hooks/assignment.mjs", import.meta.url));
+        const argument = value => "'" + String(value).replaceAll("'", "'\\''") + "'";
+        tool = `Run node ${argument(helper)} --session ${argument(session)} with each request as JSON on stdin.`;
+    }
+    return `Taskix assignment for Job ${job_id} and Task ${task_id}. Verify a trusted delegation or explicit user instruction before acting. ${tool} Read ${request}. For the ready TODO Task in this ACTIVE Job, use task.accept with both IDs, expect_job_revision and expect_task_revision. If only a sibling changed the Job revision, refresh status and retry once for the same Task with both guards. Otherwise stop on conflicts. Review the Plan before task.launch. Verify before task.finish and include evidence and result {summary,commits?,artifacts?}.`;
+}
+
 function deferPrompt(context, routed, routing) {
     if (routing.telemetry) routing.telemetry.outcome = { action: "agent", reason: routed.decision.reason };
     return agentFallback(skillContext(context, routing.env), routed, routing.structuredTool,
@@ -359,9 +374,10 @@ export async function runHook(event, runner = runTaskix, routing = {}) {
               : ["Interrupt", "PostToolUseFailure"].includes(event.hook_event_name)
                 ? "interrupt"
                 : "heartbeat";
+    const assignment = event.hook_event_name === "UserPromptSubmit" && assignmentFromPrompt(event.prompt);
     let maintenance;
     if (runner === runTaskix && ["UserPromptSubmit", "PreToolUse", "PostToolUse"].includes(event.hook_event_name)) {
-        const method = event.hook_event_name === "UserPromptSubmit" ? "session.prepare" : "session.touch";
+        const method = event.hook_event_name === "UserPromptSubmit" && !assignment ? "session.prepare" : "session.touch";
         try {
             maintenance = (await runRpc(method, {}, { ...options, executor: "agent:hook:" + event.session_id })).result;
             if (!maintenance.tracking.enabled) return {};
@@ -375,6 +391,15 @@ export async function runHook(event, runner = runTaskix, routing = {}) {
         // Preserve lifecycle maintenance for pre-existing leases, without intake.
         await runner(["hook", operation], options);
         return {};
+    }
+    if (assignment) {
+        await routingReceipt(event, "clear", routing.cacheDir);
+        if (event.turn_id) await routingReceipt(event, "write", routing.cacheDir, { assignment: true });
+        const notice = cancellationContext({ ...maintenance, job_id: assignment.job_id });
+        return { hookSpecificOutput: {
+            hookEventName: "UserPromptSubmit",
+            additionalContext: [notice, assignmentContext(assignment, { ...routing, session: event.session_id, cwd: event.cwd })].filter(Boolean).join("\n"),
+        } };
     }
     if (runner === runTaskix && !routing.env && ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse"].includes(event.hook_event_name))
         routing = { ...routing, env: await hostEnvironment(options) };
@@ -420,7 +445,8 @@ export async function runHook(event, runner = runTaskix, routing = {}) {
     }
     if (["PreToolUse", "PostToolUse"].includes(event.hook_event_name)) {
         // A receipt suppresses discovery, never the live lease/cancellation heartbeat.
-        const routed = reuseRoute && await routingReceipt(event, "read", routing.cacheDir);
+        const routed = (reuseRoute || event.turn_id) &&
+            await routingReceipt(event, "read", routing.cacheDir, { assignment: !reuseRoute });
         if (routed &&
             Array.isArray(heartbeat?.result?.issue_cancellations)) {
             const notice = [cancellationContext(heartbeat.result), discussion].filter(Boolean).join("\n");
@@ -480,6 +506,7 @@ export function registerExtension(
         const { idempotency_key: explicit, ...fields } = params;
         const key = explicit ?? writeKey(options.session, callId);
         const intake = intakeMethods.has(method);
+        const accept = method === "task.accept";
         const turnId = intake ? stateFor(ctx)?.turn ?? ctx.turnId : undefined;
         if (method === "job.begin" && !fields.tasks && (!turnId || fields.job?.conversation_turns))
             validateLegacyBegin(fields);
@@ -487,9 +514,9 @@ export function registerExtension(
         const identity = id => JSON.stringify([...scope, id]);
         const request = JSON.stringify([...scope, method, key]);
         let token;
-        if (!intake) {
+        if (!intake && !accept) {
             token = requestTokens.get(request) ?? leases.get(identity(fields.task_id))?.token;
-            if (!token) throw new Error("Missing workflow lease. Use job.resume to restore current ownership.");
+            if (!token) throw new Error("Missing workflow lease. Use task.accept for an assigned Task or job.resume to restore current ownership.");
             remember(requestTokens, request, token);
         }
         let reply;
@@ -507,8 +534,14 @@ export function registerExtension(
         if (task?.lease?.token) {
             const { token: current, ...publicLease } = task.lease;
             const id = identity(task.id);
-            if ((leases.get(id)?.revision ?? 0) <= task.revision)
+            if ((leases.get(id)?.revision ?? 0) <= task.revision) {
                 remember(leases, id, { token: current, revision: task.revision });
+                const state = accept && host === "opencode" && stateFor(ctx);
+                if (state?.started && state.tracking && !state.ended) {
+                    state.ownedLease = true;
+                    renew(state, ctx);
+                }
+            }
             task.lease = publicLease;
         } else if (task && (method === "task.finish" || method === "task.pause") && leases.get(identity(task.id))?.token === token) {
             // Keep the terminal revision so a late intake replay cannot restore
@@ -647,6 +680,7 @@ export function registerExtension(
         }
         const turn = host === "opencode" ? event.turnId ?? state.turn : state.turn;
         const prompt = host === "opencode" ? event.prompt ?? state.prompt : state.prompt;
+        const assignment = event.assignment === true || assignmentFromPrompt(prompt?.text);
         let messages = (event.messages || []).map((message, index) => visibleMessage(message, `${turn}:${index}`)).filter(Boolean);
         if (turn && (host === "opencode" || turnRegistry.get(state.options.session)?.bridge)) {
             const text = messages.filter(message => message.role === "assistant").map(message => message.text).join("");
@@ -667,8 +701,10 @@ export function registerExtension(
         const lastAssistant = event.messages?.findLast(message => message.role === "assistant");
         state.aborted = lastAssistant?.stopReason === "aborted" && event.willContinue !== true;
         try {
-            await recordMessages(messages, runner, state.options, undefined, turn ? {turn_id:turn,source:host} : undefined);
-            state.history = [...(state.history || []), ...messages].slice(-8);
+            if (!assignment) {
+                await recordMessages(messages, runner, state.options, undefined, turn ? {turn_id:turn,source:host} : undefined);
+                state.history = [...(state.history || []), ...messages].slice(-8);
+            }
             const shared = turnRegistry.get(state.options.session);
             if (shared && shared.id === turn) shared.active = false;
         } finally {
@@ -718,6 +754,7 @@ export function registerExtension(
     }
     onHook("before_agent_start", async (event, ctx) => {
         const submittedAt = Date.now();
+        const assignment = assignmentFromPrompt(event.prompt);
         const state = stateFor(ctx);
         if (state && !state.started) await startSession(state, ctx);
         if (state ? !state.tracking : !await trackingEnabled(optionsFor(ctx), runner)) return;
@@ -735,8 +772,12 @@ export function registerExtension(
             turnRegistry.set(state.options.session, {id:state.turn,prompt:event.prompt,active:true,bridge:shared?.id===state.turn && shared.bridge});
             state.prompt = visibleMessage({id:`${state.turn}:${state.turn}:user`,role:"user",content:event.prompt});
             if (state.prompt) state.prompt.completed_at_ms = submittedAt;
-            if (state.prompt) await recordMessages([state.prompt], runner, state.options, undefined, {turn_id:state.turn,source:host});
+            if (state.prompt && !assignment) await recordMessages([state.prompt], runner, state.options, undefined, {turn_id:state.turn,source:host});
         }
+        if (assignment) return {
+            message: { customType: "taskix-context",
+                content: assignmentContext(assignment, { structuredTool: true, explicitIdentity: false }), display: false },
+        };
         const options = optionsFor(ctx);
         const settings = { ...routing, structuredTool: true };
         if (commandRunner === runTaskix && !settings.env) settings.env = await hostEnvironment(options);

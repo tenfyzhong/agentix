@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { runHook, registerExtension, trackingEnabled } from '../runtime.mjs';
 import { hostEnvironment } from '../decision-provider.mjs';
 import { runTaskix, buildArgs, HOOK_IPC_TIMEOUT_MS } from '../taskix-cli.mjs';
-import { transcriptConversation } from '../conversation.mjs';
+import { assignmentFromPrompt, transcriptConversation } from '../conversation.mjs';
 
 export function hostKey(pid = process.ppid) {
     const started = execFileSync('ps', ['-p', String(pid), '-o', 'lstart='], { encoding: 'utf8' }).trim();
@@ -160,11 +160,16 @@ export function createAntigravityHooks(options = {}) {
             const capture = await transcriptConversation(event.transcript_path, { currentOnly: true, maxBytes: 1024 * 1024, sessionId: event.session_id });
             state.turn_id = capture.turn_id;
             state.interrupted = false;
+            const prompt = capture.messages.find(message => message.role === 'user')?.text;
+            const unrouted = state.turn_id && prompt && state.routed_turn !== state.turn_id;
+            const assignment = unrouted && assignmentFromPrompt(prompt);
+            // Establish the assignment receipt before the pre-tool hook can
+            // suggest a different Job from general session context.
+            if (assignment) collect(await invoke('UserPromptSubmit', { turn_id: state.turn_id, prompt }));
             collect(await invoke('PreToolUse', { turn_id: state.turn_id,
                 ...(state.routed_turn !== state.turn_id ? { submitted_at_ms: receivedAt } : {}) }));
-            const prompt = capture.messages.find(message => message.role === 'user')?.text;
-            if (state.turn_id && prompt && state.routed_turn !== state.turn_id) {
-                collect(await invoke('UserPromptSubmit', { turn_id: state.turn_id, prompt }));
+            if (unrouted) {
+                if (!assignment) collect(await invoke('UserPromptSubmit', { turn_id: state.turn_id, prompt }));
                 state.routed_turn = state.turn_id;
             }
         } else if (value.hookEventName === 'Stop') {

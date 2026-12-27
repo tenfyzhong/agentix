@@ -19,6 +19,9 @@ mod job_prompt;
 #[path = "support/job_graph.rs"]
 mod job_graph;
 
+#[path = "support/task_accept.rs"]
+mod task_accept;
+
 #[path = "support/dashboard.rs"]
 mod dashboard;
 
@@ -3192,4 +3195,107 @@ async fn quoted_authored_frontmatter_keys_round_trip_through_publication_and_syn
         assert_eq!(plan["body"], "# Plan\n");
         f.service.sync().await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn verified_delivery_is_atomic_with_completion_and_cleared_on_reopen() {
+    let f = Fixture::new().await;
+    let id = f.task("Worker delivery").await;
+    let started = f.start(&id, "worker").await;
+    let delivery = json!({"summary":"Implemented validation", "commits":["abc1234"],
+        "artifacts":["src/lib.rs"], "evidence":[{"criterion":"Unit tests","observation":"Passed"}]});
+    let job = f.service.store().job_record(&f.job).await.unwrap();
+    let request = |revision| {
+        json!({"command":"task.done","task":id,
+        "workflow":{"project":f.project,"expect_job_revision":revision,"delivery":delivery}})
+    };
+    let mut options = owner(&started);
+    options.expected_revision = started["revision"].as_i64();
+    assert!(
+        f.service
+            .execute(request(job.revision - 1), options.clone())
+            .await
+            .is_err()
+    );
+    let read = async || f.service.store().task_result(&id).await.unwrap();
+    assert!(read().await.get("delivery").is_none());
+    f.service
+        .execute(request(job.revision), options)
+        .await
+        .unwrap();
+    let task = read().await;
+    assert_eq!(task["status"], "DONE");
+    assert_eq!(task["delivery"], delivery);
+    assert_eq!(task["last_session"], "worker");
+    f.service
+        .execute(
+            json!({"command":"task.reopen","task":id}),
+            WriteOptions::default(),
+        )
+        .await
+        .unwrap();
+    assert!(read().await.get("delivery").is_none());
+}
+
+#[tokio::test]
+async fn legacy_capture_does_not_append_an_assigned_workers_chat_to_the_parent_job() {
+    let f = Fixture::new().await;
+    let id = f.task("Delegated review").await;
+    let before = f.service.store().job_record(&f.job).await.unwrap();
+    let session = "worker";
+    let options = WriteOptions {
+        actor_ref: "agent:codex:worker".to_owned(),
+        session_ref: Some(session.into()),
+        ..WriteOptions::default()
+    };
+    let accept = f
+        .service
+        .accept_task(
+            &f.job,
+            &id,
+            &f.project,
+            before.revision,
+            WriteOptions {
+                expected_revision: Some(1),
+                idempotency_key: Some("accept".into()),
+                ..options.clone()
+            },
+            json!({"command":"task.accept","params":{"job_id":f.job,"task_id":id}}),
+        )
+        .await
+        .unwrap();
+    let record = async |message: &str, explicit: bool| {
+        let mut request = json!({"command":"session.record","session":session,
+            "messages":[{"id":message,"role":"assistant","text":message}]});
+        if explicit {
+            request["job"] = json!(f.job);
+        }
+        f.service
+            .execute(request, options.clone())
+            .await
+            .unwrap()
+            .result["recorded"]
+            .clone()
+    };
+    assert_eq!(record("Draft", false).await, 0);
+    let accepted = &accept.result["task"];
+    assert_eq!(accepted["delegated_by"], format!("job:{}", f.job));
+    f.plan(&id).await;
+    for command in ["task.start", "task.done"] {
+        f.service
+            .execute(json!({"command":command,"task":id}), owner(accepted))
+            .await
+            .unwrap();
+    }
+    assert_eq!(record("Worker transcript", false).await, 0);
+    assert_eq!(
+        f.service
+            .store()
+            .job_record(&f.job)
+            .await
+            .unwrap()
+            .conversation,
+        before.conversation
+    );
+    assert_eq!(record("Explicit note", true).await, 1);
 }

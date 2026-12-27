@@ -624,8 +624,10 @@ fn plugin_entrypoints_execute_the_compiled_taskix() {
             "--test",
             "tests/integration.mjs",
             "tests/jev-metrics.test.mjs",
+            "tests/workflow.test.mjs",
         ])
         .env("TASKIX_TEST_METRICS_BIN", env!("CARGO_BIN_EXE_taskix"))
+        .env("AGENTIX_WORKFLOW_TASKIX", env!("CARGO_BIN_EXE_taskix"))
         .current_dir(plugin)
         .env("PATH", std::env::join_paths(paths).unwrap())
         .output()

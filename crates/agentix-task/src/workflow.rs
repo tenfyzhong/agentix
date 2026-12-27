@@ -29,6 +29,34 @@ impl Service {
         Box::pin(self.execute_sourced(request, options, Some(source))).await
     }
 
+    /// Claim a ready Task in the accepting host session without attaching discussion.
+    pub async fn accept_task(
+        &self,
+        job: &str,
+        task: &str,
+        project: &str,
+        expect_job_revision: i64,
+        options: WriteOptions,
+        source: Value,
+    ) -> Result<Outcome> {
+        if let Some(outcome) = self.workflow_replay(&source, &options).await? {
+            return Ok(outcome);
+        }
+        let request = json!({
+            "command": "task.claim",
+            "task": task,
+            "executor": options.actor_ref,
+            "session": options.session_ref,
+            "delegated_by": format!("job:{job}"),
+            "workflow": {
+                "accept": job,
+                "project": project,
+                "expect_job_revision": expect_job_revision
+            }
+        });
+        self.apply_workflow(request, options, source).await
+    }
+
     /// A single snapshot for the decision. Recheck both revisions and the lease on write.
     pub async fn finish_context(
         &self,

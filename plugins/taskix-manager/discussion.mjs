@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { classifyDiscussionTurns, withDecisionMetrics } from "./jev.mjs";
-import { transcriptConversation, recordMessages } from "./conversation.mjs";
+import { assignmentFromPrompt, transcriptConversation, recordMessages } from "./conversation.mjs";
 
 export function discussionNotice(turn, { structuredTool = false, explicitIdentity = structuredTool } = {}) {
     const target = '{"title":"delivery title","goal":"acceptance goal","prompt":"current verbatim prompt","job_id":"existing Job only"}';
@@ -35,6 +35,8 @@ export async function stageTranscript(event, runner, options, directory = join(t
     if (initial && receipt?.turn === capture.turn_id && receipt.expires > Date.now()) return;
     const output = capture.messages.findLast(message => message.role === "assistant");
     if (output && Number.isSafeInteger(event.completed_at_ms)) output.completed_at_ms ??= event.completed_at_ms;
+    // Keep worker assignments and their replies outside pending user discussion.
+    if (assignmentFromPrompt(capture.messages.find(message => message.role === "user")?.text)) return;
     const input = capture.messages.findLast(message => message.role === "user");
     if (input && Number.isSafeInteger(event.submitted_at_ms)) input.completed_at_ms ??= event.submitted_at_ms;
     await recordMessages(capture.messages,runner,options,undefined,{

@@ -226,6 +226,23 @@ pub struct Task {
     pub last_session: Option<String>,
     pub delegated_by: Option<String>,
     pub system_block: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<TaskDelivery>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskDelivery {
+    pub summary: Option<String>,
+    pub commits: Vec<String>,
+    pub artifacts: Vec<String>,
+    pub evidence: Vec<DeliveryEvidence>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeliveryEvidence {
+    pub criterion: String,
+    pub observation: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
