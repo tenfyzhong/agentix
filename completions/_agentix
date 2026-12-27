@@ -30,7 +30,83 @@ _agentix() {
         (( CURRENT += 1 ))
         curcontext="${curcontext%:*:*}:agentix-command-$line[1]:"
         case $line[1] in
-            (env)
+            (codex)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help]' \
+'--help[Print help]' \
+":: :_agentix__subcmd__codex_commands" \
+"*::: :->codex" \
+&& ret=0
+
+    case $state in
+    (codex)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:agentix-codex-command-$line[1]:"
+        case $line[1] in
+            (install)
+_arguments "${_arguments_options[@]}" : \
+'--shell=[]:SHELL:(bash zsh fish)' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
+(uninstall)
+_arguments "${_arguments_options[@]}" : \
+'--shell=[]:SHELL:(bash zsh fish)' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+":: :_agentix__subcmd__codex__subcmd__help_commands" \
+"*::: :->help" \
+&& ret=0
+
+    case $state in
+    (help)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:agentix-codex-help-command-$line[1]:"
+        case $line[1] in
+            (install)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(uninstall)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+        esac
+    ;;
+esac
+;;
+(launch-codex)
+_arguments "${_arguments_options[@]}" : \
+'--command=[]:COMMAND:_files' \
+'-h[Print help]' \
+'--help[Print help]' \
+'*::args:_default' \
+&& ret=0
+;;
+(launch-codex-proxy)
+_arguments "${_arguments_options[@]}" : \
+'--listen=[]:LISTEN:_files' \
+'--command=[]:COMMAND:_files' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
+(env)
 _arguments "${_arguments_options[@]}" : \
 '--shell=[Override automatic shell detection]:SHELL:(sh bash zsh fish powershell pwsh)' \
 '-h[Print help]' \
@@ -225,7 +301,39 @@ _arguments "${_arguments_options[@]}" : \
         (( CURRENT += 1 ))
         curcontext="${curcontext%:*:*}:agentix-help-command-$line[1]:"
         case $line[1] in
-            (env)
+            (codex)
+_arguments "${_arguments_options[@]}" : \
+":: :_agentix__subcmd__help__subcmd__codex_commands" \
+"*::: :->codex" \
+&& ret=0
+
+    case $state in
+    (codex)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:agentix-help-codex-command-$line[1]:"
+        case $line[1] in
+            (install)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(uninstall)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+(launch-codex)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(launch-codex-proxy)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(env)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -313,6 +421,9 @@ esac
 (( $+functions[_agentix_commands] )) ||
 _agentix_commands() {
     local commands; commands=(
+'codex:Manage the optional shell integration for Codex' \
+'launch-codex:' \
+'launch-codex-proxy:' \
 'env:Print configured environment exports for the calling shell' \
 'launch-antigravity:' \
 'launch-open-code:' \
@@ -428,6 +539,49 @@ _agentix__subcmd__client__subcmd__stop_commands() {
     local commands; commands=()
     _describe -t commands 'agentix client stop commands' commands "$@"
 }
+(( $+functions[_agentix__subcmd__codex_commands] )) ||
+_agentix__subcmd__codex_commands() {
+    local commands; commands=(
+'install:Install the Codex PATH entry for the current shell' \
+'uninstall:Remove the PATH entry for the current shell' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'agentix codex commands' commands "$@"
+}
+(( $+functions[_agentix__subcmd__codex__subcmd__help_commands] )) ||
+_agentix__subcmd__codex__subcmd__help_commands() {
+    local commands; commands=(
+'install:Install the Codex PATH entry for the current shell' \
+'uninstall:Remove the PATH entry for the current shell' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'agentix codex help commands' commands "$@"
+}
+(( $+functions[_agentix__subcmd__codex__subcmd__help__subcmd__help_commands] )) ||
+_agentix__subcmd__codex__subcmd__help__subcmd__help_commands() {
+    local commands; commands=()
+    _describe -t commands 'agentix codex help help commands' commands "$@"
+}
+(( $+functions[_agentix__subcmd__codex__subcmd__help__subcmd__install_commands] )) ||
+_agentix__subcmd__codex__subcmd__help__subcmd__install_commands() {
+    local commands; commands=()
+    _describe -t commands 'agentix codex help install commands' commands "$@"
+}
+(( $+functions[_agentix__subcmd__codex__subcmd__help__subcmd__uninstall_commands] )) ||
+_agentix__subcmd__codex__subcmd__help__subcmd__uninstall_commands() {
+    local commands; commands=()
+    _describe -t commands 'agentix codex help uninstall commands' commands "$@"
+}
+(( $+functions[_agentix__subcmd__codex__subcmd__install_commands] )) ||
+_agentix__subcmd__codex__subcmd__install_commands() {
+    local commands; commands=()
+    _describe -t commands 'agentix codex install commands' commands "$@"
+}
+(( $+functions[_agentix__subcmd__codex__subcmd__uninstall_commands] )) ||
+_agentix__subcmd__codex__subcmd__uninstall_commands() {
+    local commands; commands=()
+    _describe -t commands 'agentix codex uninstall commands' commands "$@"
+}
 (( $+functions[_agentix__subcmd__completions_commands] )) ||
 _agentix__subcmd__completions_commands() {
     local commands; commands=()
@@ -446,6 +600,9 @@ _agentix__subcmd__env_commands() {
 (( $+functions[_agentix__subcmd__help_commands] )) ||
 _agentix__subcmd__help_commands() {
     local commands; commands=(
+'codex:Manage the optional shell integration for Codex' \
+'launch-codex:' \
+'launch-codex-proxy:' \
 'env:Print configured environment exports for the calling shell' \
 'launch-antigravity:' \
 'launch-open-code:' \
@@ -506,6 +663,24 @@ _agentix__subcmd__help__subcmd__client__subcmd__stop_commands() {
     local commands; commands=()
     _describe -t commands 'agentix help client stop commands' commands "$@"
 }
+(( $+functions[_agentix__subcmd__help__subcmd__codex_commands] )) ||
+_agentix__subcmd__help__subcmd__codex_commands() {
+    local commands; commands=(
+'install:Install the Codex PATH entry for the current shell' \
+'uninstall:Remove the PATH entry for the current shell' \
+    )
+    _describe -t commands 'agentix help codex commands' commands "$@"
+}
+(( $+functions[_agentix__subcmd__help__subcmd__codex__subcmd__install_commands] )) ||
+_agentix__subcmd__help__subcmd__codex__subcmd__install_commands() {
+    local commands; commands=()
+    _describe -t commands 'agentix help codex install commands' commands "$@"
+}
+(( $+functions[_agentix__subcmd__help__subcmd__codex__subcmd__uninstall_commands] )) ||
+_agentix__subcmd__help__subcmd__codex__subcmd__uninstall_commands() {
+    local commands; commands=()
+    _describe -t commands 'agentix help codex uninstall commands' commands "$@"
+}
 (( $+functions[_agentix__subcmd__help__subcmd__completions_commands] )) ||
 _agentix__subcmd__help__subcmd__completions_commands() {
     local commands; commands=()
@@ -531,6 +706,16 @@ _agentix__subcmd__help__subcmd__launch-antigravity_commands() {
     local commands; commands=()
     _describe -t commands 'agentix help launch-antigravity commands' commands "$@"
 }
+(( $+functions[_agentix__subcmd__help__subcmd__launch-codex_commands] )) ||
+_agentix__subcmd__help__subcmd__launch-codex_commands() {
+    local commands; commands=()
+    _describe -t commands 'agentix help launch-codex commands' commands "$@"
+}
+(( $+functions[_agentix__subcmd__help__subcmd__launch-codex-proxy_commands] )) ||
+_agentix__subcmd__help__subcmd__launch-codex-proxy_commands() {
+    local commands; commands=()
+    _describe -t commands 'agentix help launch-codex-proxy commands' commands "$@"
+}
 (( $+functions[_agentix__subcmd__help__subcmd__launch-open-code_commands] )) ||
 _agentix__subcmd__help__subcmd__launch-open-code_commands() {
     local commands; commands=()
@@ -550,6 +735,16 @@ _agentix__subcmd__help__subcmd__serve_commands() {
 _agentix__subcmd__launch-antigravity_commands() {
     local commands; commands=()
     _describe -t commands 'agentix launch-antigravity commands' commands "$@"
+}
+(( $+functions[_agentix__subcmd__launch-codex_commands] )) ||
+_agentix__subcmd__launch-codex_commands() {
+    local commands; commands=()
+    _describe -t commands 'agentix launch-codex commands' commands "$@"
+}
+(( $+functions[_agentix__subcmd__launch-codex-proxy_commands] )) ||
+_agentix__subcmd__launch-codex-proxy_commands() {
+    local commands; commands=()
+    _describe -t commands 'agentix launch-codex-proxy commands' commands "$@"
 }
 (( $+functions[_agentix__subcmd__launch-open-code_commands] )) ||
 _agentix__subcmd__launch-open-code_commands() {

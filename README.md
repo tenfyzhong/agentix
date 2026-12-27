@@ -81,12 +81,15 @@ Send the printed `/claim <code>` command to the bot in a private chat. In Slack,
 
 ### Connect and use a session
 
-With Codex, after Agentix starts, run:
+For Codex in fish, zsh, or bash, install the shell integration once:
 
 ```sh
-agentix doctor
-codex --remote unix://
+agentix codex install
 ```
+
+Open a new terminal and run `codex` as usual. Agentix starts its local Codex proxy when you launch an integrated session. The Codex CLI and its daemon can run while `agentix serve` is down. Once the service starts, it can discover the sessions launched through the integration. Sessions already connected directly to Codex can rejoin through the integration by resuming them in a new CLI process.
+
+Run `agentix codex uninstall` before removing Agentix. Pass `--shell fish`, `--shell zsh`, or `--shell bash` to either command to select a specific shell. See [Codex configuration and troubleshooting](https://github.com/tenfyzhong/agentix/wiki/Configuration-and-Operations#codex) for custom endpoints.
 
 For Pi, OMP, Claude Code, OpenCode, or Antigravity, start the configured host with its bridge loaded and keep the original terminal running.
 

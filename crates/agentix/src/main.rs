@@ -1,3 +1,6 @@
+mod codex_runtime;
+#[cfg(unix)]
+mod codex_shell;
 mod control;
 mod control_runtime;
 #[cfg(unix)]
@@ -65,6 +68,28 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum CliCommand {
+    /// Manage the optional shell integration for Codex.
+    #[cfg(unix)]
+    Codex {
+        #[command(subcommand)]
+        command: CodexCommand,
+    },
+    #[cfg(unix)]
+    #[command(hide = true)]
+    LaunchCodex {
+        #[arg(long)]
+        command: Option<PathBuf>,
+        #[arg(last = true)]
+        args: Vec<std::ffi::OsString>,
+    },
+    #[cfg(unix)]
+    #[command(hide = true)]
+    LaunchCodexProxy {
+        #[arg(long)]
+        listen: PathBuf,
+        #[arg(long)]
+        command: PathBuf,
+    },
     /// Print configured environment exports for the calling shell.
     Env {
         /// Override automatic shell detection.
@@ -111,6 +136,21 @@ enum CliCommand {
     Completions {
         #[arg(value_enum)]
         shell: Shell,
+    },
+}
+
+#[cfg(unix)]
+#[derive(Debug, Subcommand)]
+enum CodexCommand {
+    /// Install the Codex PATH entry for the current shell.
+    Install {
+        #[arg(long, value_parser = ["bash", "zsh", "fish"])]
+        shell: Option<String>,
+    },
+    /// Remove the PATH entry for the current shell.
+    Uninstall {
+        #[arg(long, value_parser = ["bash", "zsh", "fish"])]
+        shell: Option<String>,
     },
 }
 
@@ -161,6 +201,31 @@ enum ClientCommand {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    // Shell setup and terminal launches must not depend on service credentials.
+    #[cfg(unix)]
+    match cli.command {
+        CliCommand::Codex { command } => {
+            return match command {
+                CodexCommand::Install { shell } => codex_shell::install(shell.as_deref()),
+                CodexCommand::Uninstall { shell } => codex_shell::uninstall(shell.as_deref()),
+            };
+        }
+        CliCommand::LaunchCodex { command, args } => {
+            return tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(codex_shell::launch(
+                    &cli.config,
+                    command.as_deref().unwrap_or_else(|| Path::new("codex")),
+                    args,
+                    command.is_some(),
+                ));
+        }
+        CliCommand::LaunchCodexProxy { listen, command } => {
+            return codex_runtime::run(&listen, &command);
+        }
+        _ => {}
+    }
     if !matches!(
         cli.command,
         CliCommand::Env { .. } | CliCommand::Completions { .. }
@@ -247,6 +312,12 @@ async fn run(cli: Cli) -> Result<()> {
         }
         CliCommand::Doctor => doctor(&config).await,
         CliCommand::Client { command } => client(&config.server.endpoint, command).await,
+        #[cfg(unix)]
+        CliCommand::Codex { .. }
+        | CliCommand::LaunchCodex { .. }
+        | CliCommand::LaunchCodexProxy { .. } => {
+            unreachable!("Codex launchers run before service initialization")
+        }
         CliCommand::Env { .. }
         | CliCommand::Completions { .. }
         | CliCommand::Reload { .. }
@@ -578,6 +649,7 @@ async fn build_service(
                 bridge_hub.clone(),
                 &multiplexer,
                 &config.server.endpoint,
+                &config_path,
             )
             .await
             {
@@ -591,8 +663,9 @@ async fn build_service(
                     let directory = multiplexer.home_dir.to_string_lossy().into_owned();
                     let multiplexer = multiplexer.clone();
                     let endpoint = config.server.endpoint.clone();
-                    let adapter = agentix_core::DeferredAgent::new(
-                        agent.kind().display_name(),
+                    let path = config_path.clone();
+                    let adapter = agentix_core::DeferredAgent::new_for_kind(
+                        agent.kind(),
                         directory,
                         move || {
                             let retry = retry.clone();
@@ -600,11 +673,19 @@ async fn build_service(
                             let bridge_hub = bridge_hub.clone();
                             let background = background.clone();
                             let endpoint = endpoint.clone();
+                            let path = path.clone();
                             async move {
-                                build_agent(&retry, background, bridge_hub, &multiplexer, &endpoint)
-                                    .await
-                                    .map(|built| built.adapter)
-                                    .map_err(|error| AgentError::Unavailable(error.to_string()))
+                                build_agent(
+                                    &retry,
+                                    background,
+                                    bridge_hub,
+                                    &multiplexer,
+                                    &endpoint,
+                                    &path,
+                                )
+                                .await
+                                .map(|built| built.adapter)
+                                .map_err(|error| AgentError::Unavailable(error.to_string()))
                             }
                         },
                     );
@@ -967,6 +1048,7 @@ async fn build_agent(
     bridge_hub: Option<Arc<BridgeHub>>,
     multiplexer: &agentix::MultiplexerConfig,
     endpoint: &str,
+    config_path: &Path,
 ) -> Result<BuiltAgent> {
     let directory = &multiplexer.home_dir;
     let driver = build_multiplexer(multiplexer.resolved_kind);
@@ -1024,13 +1106,14 @@ async fn build_agent(
             command,
         } => {
             let endpoint = CodexEndpoint::parse(endpoint)?;
-            let client = CodexClient::connect_with_proxy_notification_setting(
+            let client = codex_runtime::connect(
                 proxy_endpoint,
                 endpoint,
                 command,
                 directory,
                 background_turn_notifications,
                 proxy,
+                config_path,
             )
             .await?
             .with_optional_multiplexer(driver);

@@ -1,6 +1,10 @@
 use crate::{ServerMessage, decode_server_frame};
 use agentix_domain::AgentEvent;
 mod content;
+#[cfg(unix)]
+mod mirror;
+#[cfg(all(test, unix))]
+mod mirror_tests;
 mod questions;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,13 +17,30 @@ const TITLE_NOTIFICATION: &str = "thread/name/updated";
 const MAX_TITLE_REPLAY_BYTES: usize = 4096;
 
 /// A live transport connection. PID is absent when the OS cannot establish it.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ClientBinding {
     pub connection_id: u64,
     pub client_id: String,
     pub pid: Option<u32>,
     pub client_name: Option<String>,
     pub sessions: Vec<String>,
+}
+
+impl ClientBinding {
+    fn for_connection(connection_id: u64, connection: &Connection) -> Self {
+        Self {
+            connection_id,
+            client_id: connection.client_id.clone(),
+            pid: connection.pid,
+            client_name: connection.client_name.clone(),
+            sessions: connection.sessions.iter().cloned().collect(),
+        }
+    }
+
+    pub(crate) fn verified_pid(&self) -> Option<u32> {
+        let pid = self.pid?;
+        (process_identity(Some(pid)).as_deref() == Some(&self.client_id)).then_some(pid)
+    }
 }
 
 #[derive(Default)]
@@ -73,6 +94,10 @@ pub struct ClientRegistry {
     content_changed: watch::Sender<u64>,
     background_changed: watch::Sender<u64>,
     prompts: broadcast::Sender<AgentEvent>,
+    #[cfg(unix)]
+    epoch: Arc<std::sync::OnceLock<String>>,
+    #[cfg(unix)]
+    follower: Option<Arc<mirror::Follower>>,
 }
 
 impl Default for ClientRegistry {
@@ -83,6 +108,10 @@ impl Default for ClientRegistry {
             content_changed: watch::channel(0).0,
             background_changed: watch::channel(0).0,
             prompts: broadcast::channel(64).0,
+            #[cfg(unix)]
+            epoch: Arc::default(),
+            #[cfg(unix)]
+            follower: None,
         }
     }
 }
@@ -114,6 +143,51 @@ fn leading_method(text: &str) -> Option<String> {
 }
 
 impl ClientRegistry {
+    /// Return whether the registry is populated by an independent proxy.
+    #[must_use]
+    pub fn is_mirror(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.follower.is_some()
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+
+    /// A missing mirror stream is temporary and provides no evidence of CLI exit.
+    #[must_use]
+    pub fn mirror_is_ready(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.follower_is_ready()
+        }
+        #[cfg(not(unix))]
+        {
+            true
+        }
+    }
+
+    /// Arm or clear a switch on its owning registry before operating the pane.
+    pub async fn request_switch(&self, session: &str, client_id: &str, pending: bool) -> bool {
+        #[cfg(unix)]
+        if self.is_mirror() {
+            return self
+                .request_remote_switch(session, client_id, pending)
+                .await;
+        }
+        self.set_requested_switch(session, client_id, pending)
+    }
+
+    pub(crate) async fn complete_question_on_source(&self, id: &Value) {
+        #[cfg(unix)]
+        if self.is_mirror() {
+            self.complete_remote_question(id).await;
+        }
+        self.complete_question(id);
+    }
+
     /// Record only a verified original-client request. A start already in
     /// flight, another connection, a fork, or a helper thread cannot match it.
     #[must_use]
@@ -422,15 +496,40 @@ impl ClientRegistry {
         &self,
         panes: &HashMap<u32, agentix_domain::TerminalLocation>,
     ) -> HashMap<String, agentix_domain::TerminalLocation> {
-        let mut terminals = HashMap::new();
-        for client in self.snapshot() {
-            if let Some(terminal) = client.pid.and_then(|pid| panes.get(&pid)) {
-                for session in client.sessions {
-                    terminals.entry(session).or_insert_with(|| terminal.clone());
-                }
+        let clients = self.snapshot();
+        let mut owners = HashMap::new();
+        for client in &clients {
+            for session in &client.sessions {
+                owners
+                    .entry(session.clone())
+                    .and_modify(|owner| *owner = None)
+                    .or_insert(Some(client));
             }
         }
-        terminals
+        let mut verified_panes = HashMap::new();
+        owners
+            .into_iter()
+            .filter_map(|(session, owner)| {
+                let client = owner?;
+                let pane = verified_panes
+                    .entry(client.connection_id)
+                    .or_insert_with(|| {
+                        let pane = panes.get(&client.pid?)?;
+                        client.verified_pid()?;
+                        Some(pane)
+                    });
+                pane.map(|pane| (session, pane.clone()))
+            })
+            .collect()
+    }
+
+    pub(crate) fn unique_owner(&self, session: &str) -> Option<ClientBinding> {
+        let mut owners = self
+            .snapshot()
+            .into_iter()
+            .filter(|client| client.sessions.iter().any(|id| id == session));
+        let owner = owners.next()?;
+        owners.next().is_none().then_some(owner)
     }
 
     #[must_use]
@@ -448,6 +547,8 @@ impl ClientRegistry {
                 ..Connection::default()
             },
         );
+        drop(state);
+        self.wake();
         id
     }
 
@@ -467,13 +568,7 @@ impl ClientRegistry {
             .unwrap()
             .connections
             .iter()
-            .map(|(&id, c)| ClientBinding {
-                connection_id: id,
-                client_id: c.client_id.clone(),
-                pid: c.pid,
-                client_name: c.client_name.clone(),
-                sessions: c.sessions.iter().cloned().collect(),
-            })
+            .map(|(&id, connection)| ClientBinding::for_connection(id, connection))
             .collect()
     }
 
@@ -526,6 +621,9 @@ impl ClientRegistry {
             c.client_name = message["params"]["clientInfo"]["name"]
                 .as_str()
                 .map(str::to_owned);
+            drop(state);
+            self.wake();
+            return;
         }
         if matches!(
             method,
@@ -660,8 +758,13 @@ fn process_identity(pid: Option<u32>) -> Option<String> {
     let pid = pid?;
     let output = std::process::Command::new("ps")
         .args(["-p", &pid.to_string(), "-o", "lstart="])
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
         .output()
         .ok()?;
+    if !output.status.success() {
+        return None;
+    }
     let started = String::from_utf8(output.stdout).ok()?;
     let started = started.trim();
     (!started.is_empty()).then(|| format!("process:{pid}:{started}"))
@@ -671,6 +774,46 @@ fn process_identity(pid: Option<u32>) -> Option<String> {
 mod switch_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn pane_binding_rejects_shared_threads_and_reused_pids() {
+        use agentix_domain::{MultiplexerKind, TerminalLocation};
+
+        let registry = ClientRegistry::default();
+        let pid = std::process::id();
+        let client = registry.connect(Some(pid));
+        let bind = |connection| {
+            registry.client_message(connection, &json!({"id":1,"method":"thread/start"}));
+            registry.server_message(connection, &json!({"id":1,"result":{"thread":{"id":"a"}}}));
+        };
+        bind(client);
+        let terminal = TerminalLocation {
+            multiplexer: MultiplexerKind::Tmux,
+            session: "work".into(),
+            window_index: "1".into(),
+            window_name: "shell".into(),
+            pane_index: "0".into(),
+            pane_id: "%1".into(),
+        };
+        let panes = HashMap::from([(pid, terminal.clone())]);
+        assert_eq!(registry.session_terminals(&panes).get("a"), Some(&terminal));
+
+        let other = registry.connect(None);
+        bind(other);
+        assert!(registry.session_terminals(&panes).is_empty());
+        registry.disconnect(other);
+        assert_eq!(registry.session_terminals(&panes).get("a"), Some(&terminal));
+
+        registry
+            .state
+            .lock()
+            .unwrap()
+            .connections
+            .get_mut(&client)
+            .unwrap()
+            .client_id = format!("process:{pid}:prior-process");
+        assert!(registry.session_terminals(&panes).is_empty());
+    }
 
     #[test]
     fn expired_or_rearmed_intents_cannot_match_an_old_start_response() {

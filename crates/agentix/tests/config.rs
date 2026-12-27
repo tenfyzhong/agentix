@@ -918,8 +918,8 @@ fn codex_proxy_and_upstream_have_separate_configurable_endpoints() {
     else {
         panic!()
     };
-    assert_eq!(proxy_endpoint, "unix://");
-    assert!(endpoint.ends_with("/app-server-control/app-server-control-upstream.sock"));
+    assert!(proxy_endpoint.ends_with("/.local/share/agentix/codex.sock"));
+    assert_eq!(endpoint, "unix://");
     let AgentConfig::Codex {
         endpoint,
         proxy_endpoint,
@@ -935,6 +935,36 @@ fn codex_proxy_and_upstream_have_separate_configurable_endpoints() {
     };
     assert!(endpoint.ends_with("/upstream.sock"));
     assert_eq!(proxy_endpoint, "ws://127.0.0.1:4501");
+}
+
+#[test]
+fn legacy_codex_defaults_reserve_the_native_endpoint_for_the_daemon() {
+    let old = agentix_codex::CodexEndpoint::parse("unix://").unwrap();
+    let base = "[channel]\nkind='telegram'\n[channel.telegram]\ntoken='test'\n[storage]\npath='/tmp/state'\n[agent.codex]\n";
+    let config = Config::from_toml(&format!(
+        "{base}proxy_endpoint='{}'\nendpoint='unix://{}'\n",
+        old.address(),
+        old.socket_path()
+            .with_file_name("app-server-control-upstream.sock")
+            .display(),
+    ))
+    .unwrap();
+    let AgentConfig::Codex {
+        endpoint,
+        proxy_endpoint,
+        ..
+    } = &config.agents[0]
+    else {
+        panic!()
+    };
+    assert_eq!(endpoint, "unix://");
+    assert!(proxy_endpoint.ends_with("/.local/share/agentix/codex.sock"));
+    assert!(
+        Config::from_toml(&format!(
+            "{base}proxy_endpoint='unix://'\nendpoint='unix:///other.sock'\n"
+        ))
+        .is_err()
+    );
 }
 
 #[test]

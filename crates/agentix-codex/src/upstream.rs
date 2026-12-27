@@ -35,6 +35,13 @@ impl Drop for OwnedChild {
 }
 
 impl UpstreamServer {
+    fn adopted() -> Self {
+        Self {
+            stop: CancellationToken::new(),
+            reaper: Mutex::new(None),
+        }
+    }
+
     /// Terminate and reap our child, leaving adopted upstreams untouched.
     /// Concurrent callers share one shutdown; cancellation does not lose the reaper.
     pub async fn shutdown(&self) -> Result<()> {
@@ -53,16 +60,15 @@ impl UpstreamServer {
             !endpoint.is_stdio(),
             "stdio:// is a client-facing proxy transport; shared upstream must use unix:// or ws://"
         );
+        if endpoint.is_native_daemon() {
+            crate::client::ensure_daemon(endpoint, command).await?;
+            return Ok(Self::adopted());
+        }
         let address = endpoint.address();
         match tokio::time::timeout(Duration::from_secs(3), crate::proxy::open_socket(&address))
             .await
         {
-            Ok(Ok(_)) => {
-                return Ok(Self {
-                    stop: CancellationToken::new(),
-                    reaper: Mutex::new(None),
-                });
-            }
+            Ok(Ok(_)) => return Ok(Self::adopted()),
             Ok(Err(error)) => {
                 let unavailable = error
                     .chain()

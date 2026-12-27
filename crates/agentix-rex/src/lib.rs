@@ -413,19 +413,7 @@ impl MultiplexerDriver for RexDriver {
                 roots.insert(root, terminal_location(&pane));
             }
         }
-        if roots.is_empty() {
-            return Ok(std::collections::HashMap::new());
-        }
-        let mut command = Command::new("ps");
-        command.args(["-A", "-o", "pid=,ppid="]);
-        let output = agentix_multiplexer::terminal_command_output(&mut command).await?;
-        if !output.status.success() {
-            return Err(error("Cannot read local process ancestry"));
-        }
-        Ok(descendants(
-            &roots,
-            &String::from_utf8_lossy(&output.stdout),
-        ))
+        agentix_multiplexer::process_locations_for_roots(&roots).await
     }
     fn kind(&self) -> MultiplexerKind {
         MultiplexerKind::Rex
@@ -1196,7 +1184,10 @@ mod process_tests {
     #[test]
     fn ancestry_mapping_rejects_cycles_and_unrelated_processes() {
         let roots = std::collections::HashMap::from([(100u32, "block:one".to_string())]);
-        let result = descendants(&roots, "100 1\n200 100\n300 200\n400 500\n500 400\n600 1\n");
+        let result = agentix_multiplexer::process_descendants(
+            &roots,
+            "100 1\n200 100\n300 200\n400 500\n500 400\n600 1\n",
+        );
         assert_eq!(result.get(&300).map(String::as_str), Some("block:one"));
         assert!(!result.contains_key(&400));
         assert!(!result.contains_key(&600));
@@ -1205,29 +1196,4 @@ mod process_tests {
 
 fn blob_data(value: &Value) -> Result<&str, MultiplexerError> {
     field(value, "data")
-}
-fn descendants<T: Clone>(
-    roots: &std::collections::HashMap<u32, T>,
-    text: &str,
-) -> std::collections::HashMap<u32, T> {
-    let parents: std::collections::HashMap<u32, u32> = text
-        .lines()
-        .filter_map(|line| {
-            let mut f = line.split_whitespace();
-            Some((f.next()?.parse().ok()?, f.next()?.parse().ok()?))
-        })
-        .collect();
-    let mut result = std::collections::HashMap::new();
-    for &pid in parents.keys() {
-        let mut current = pid;
-        let mut seen = std::collections::HashSet::new();
-        while current != 0 && seen.insert(current) {
-            if let Some(location) = roots.get(&current) {
-                result.insert(pid, location.clone());
-                break;
-            }
-            current = parents.get(&current).copied().unwrap_or_default();
-        }
-    }
-    result
 }

@@ -7,7 +7,7 @@ supported hosts: Codex, Claude Code, Pi, OMP, OpenCode, and Antigravity.
 
 | Host | Installed components |
 | --- | --- |
-| Codex | Taskix Manager; Agentix connects through Codex app-server |
+| Codex | Agentix shell integration and optional Taskix Manager plugin |
 | Claude Code | Taskix Manager and Agentix Bridge |
 | Pi | Taskix Manager and Agentix Bridge in one package |
 | OMP | Taskix Manager and Agentix Bridge |
@@ -16,7 +16,17 @@ supported hosts: Codex, Claude Code, Pi, OMP, OpenCode, and Antigravity.
 
 ## Codex
 
-Install Taskix Manager from the marketplace:
+Install Agentix's shell integration, then open a new terminal and run `codex`:
+
+```sh
+agentix codex install
+```
+
+Use `agentix codex uninstall` to remove the shell integration. See the
+[Codex setup guide](https://github.com/tenfyzhong/agentix/wiki/Configuration-and-Operations#codex)
+for shell selection, lifecycle, and custom endpoints.
+
+For Taskix workflows, install Taskix Manager from the marketplace:
 
 ```sh
 codex plugin marketplace add tenfyzhong/agentix --ref main
@@ -24,9 +34,8 @@ codex plugin add taskix-manager@agentix
 codex plugin list
 ```
 
-Codex does not need the Agentix Bridge plugin: Agentix connects through its
-app-server integration. Start a new Codex thread after installation, and review
-and trust the Taskix hooks with `/hooks`.
+Start a new Codex thread after installing Taskix Manager, and review and trust
+its hooks with `/hooks`.
 
 To refresh the marketplace and installed plugin:
 

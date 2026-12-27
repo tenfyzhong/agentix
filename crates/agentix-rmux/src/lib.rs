@@ -10,6 +10,7 @@ use rmux_sdk::{
     EnsureSession, Pane, PaneId, PaneProcessState, Rmux, RmuxEndpoint, Session, SessionName,
     SplitDirection, Window,
 };
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 use thiserror::Error;
@@ -145,6 +146,19 @@ impl MultiplexerDriver for RmuxDriver {
             .await
             .map_err(|e| MultiplexerError::Backend(e.to_string()))
     }
+    async fn process_locations(&self) -> Result<HashMap<u32, TerminalLocation>, MultiplexerError> {
+        let roots: HashMap<_, _> = rmux_inventory_with_roots(false)
+            .await
+            .map_err(|error| MultiplexerError::Backend(error.to_string()))?
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|pane| {
+                pane.root_pid
+                    .map(|pid| (pid, terminal_location(&pane.state)))
+            })
+            .collect();
+        agentix_multiplexer::process_locations_for_roots(&roots).await
+    }
     async fn execute(
         &self,
         prepared: &PreparedMutation,
@@ -244,6 +258,19 @@ async fn connect_rmux(start: bool) -> Result<Option<Rmux>, RmuxManagerError> {
 }
 
 async fn rmux_inventory(start: bool) -> Result<Option<Vec<RmuxPaneState>>, RmuxManagerError> {
+    Ok(rmux_inventory_with_roots(start)
+        .await?
+        .map(|inventory| inventory.into_iter().map(|pane| pane.state).collect()))
+}
+
+struct RmuxPaneInventory {
+    state: RmuxPaneState,
+    root_pid: Option<u32>,
+}
+
+async fn rmux_inventory_with_roots(
+    start: bool,
+) -> Result<Option<Vec<RmuxPaneInventory>>, RmuxManagerError> {
     let Some(rmux) = connect_rmux(start).await? else {
         return Ok(None);
     };
@@ -280,26 +307,28 @@ async fn rmux_inventory(start: bool) -> Result<Option<Vec<RmuxPaneState>>, RmuxM
                 .and_then(|state| state.cwd.clone())
                 .or(discovered.working_directory)
                 .unwrap_or_default();
-            let foreground_pid = foreground.as_ref().and_then(|state| state.pid).or({
-                if let PaneProcessState::Running { pid } = discovered.process {
-                    pid
-                } else {
-                    None
-                }
-            });
-            inventory.push(RmuxPaneState {
-                multiplexer: MultiplexerKind::Rmux,
-                session_id: discovered.session_id.to_string(),
-                session_name: session_name.clone(),
-                window_id: discovered.window_id.to_string(),
-                window_index: discovered.window_index,
-                window_name,
-                pane_id: discovered.pane_id.to_string(),
-                pane_index: discovered.pane_index,
-                active,
-                current_command,
-                cwd,
-                foreground_pid,
+            let root = if let PaneProcessState::Running { pid } = discovered.process {
+                pid
+            } else {
+                None
+            };
+            let foreground_pid = foreground.as_ref().and_then(|state| state.pid).or(root);
+            inventory.push(RmuxPaneInventory {
+                state: RmuxPaneState {
+                    multiplexer: MultiplexerKind::Rmux,
+                    session_id: discovered.session_id.to_string(),
+                    session_name: session_name.clone(),
+                    window_id: discovered.window_id.to_string(),
+                    window_index: discovered.window_index,
+                    window_name,
+                    pane_id: discovered.pane_id.to_string(),
+                    pane_index: discovered.pane_index,
+                    active,
+                    current_command,
+                    cwd,
+                    foreground_pid,
+                },
+                root_pid: root.or(foreground_pid),
             });
         }
     }

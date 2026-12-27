@@ -3,6 +3,42 @@ use crate::{CodexEndpoint, CodexProxy, ProxyOptions, UpstreamServer};
 use anyhow::Result;
 use std::path::Path;
 
+/// Keep a service restart independent of the lifetime of every terminal.
+pub(crate) async fn follow_proxy(
+    listen: std::path::PathBuf,
+    upstream: CodexEndpoint,
+    registry: crate::ClientRegistry,
+) {
+    let mut delay = std::time::Duration::from_millis(100);
+    let mut warned = false;
+    loop {
+        match crate::connect_proxy_control(&listen, &upstream).await {
+            Ok(stream) => {
+                delay = std::time::Duration::from_millis(100);
+                warned = false;
+                if let Err(error) = registry.follow_mirror(stream).await {
+                    tracing::warn!(%error, "Lost the Codex proxy registry connection");
+                }
+            }
+            Err(error)
+                if !warned
+                    && !error.downcast_ref::<std::io::Error>().is_some_and(|e| {
+                        matches!(
+                            e.kind(),
+                            std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+                        )
+                    }) =>
+            {
+                tracing::warn!(%error, "Cannot follow the Codex proxy registry; retrying");
+                warned = true;
+            }
+            Err(_) => {}
+        }
+        tokio::time::sleep(delay).await;
+        delay = (delay * 2).min(std::time::Duration::from_secs(1));
+    }
+}
+
 /// Owned only by public client clones, never by the background tasks themselves.
 /// The final owner cancels readers, reconnect attempts and lifecycle polling.
 pub(crate) struct ClientTasks(pub Vec<tokio::task::JoinHandle<()>>);

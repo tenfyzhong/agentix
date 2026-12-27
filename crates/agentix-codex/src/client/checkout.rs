@@ -68,9 +68,10 @@ impl CodexClient {
             .await
             .remove(token)
             .ok_or_else(|| invalid("This checkout choice expired or was already answered"))?;
-        let result = if self.session_client_id(&pending.session).await.as_deref()
-            != Some(&pending.client_id)
-            || id["clientId"].as_str() != Some(&pending.client_id)
+        let result = if id["clientId"].as_str() != Some(&pending.client_id)
+            || !self
+                .native_terminal_owner(&pending.session)
+                .is_ok_and(|owner| owner.pid == pending.pid && owner.client_id == pending.client_id)
         {
             Err(invalid("The original Codex client changed"))
         } else {

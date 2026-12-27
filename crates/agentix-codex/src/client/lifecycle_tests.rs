@@ -118,6 +118,170 @@ async fn topic_resume_still_arrives_when_attachment_recovery_fails() {
     assert!(!client.subscriptions.lock().await.contains(&session));
 }
 
+#[tokio::test]
+async fn first_codex_subscriber_replays_startup_switch_and_pending_question() {
+    let (_server, client, registry, session) = topic_lifecycle_fixture("before").await;
+    let owner = record_startup_events(&registry, &session);
+    let mut cursor = 0;
+    forward_registry_events(&client, &registry, &mut cursor);
+    assert_eq!(cursor, 0, "the journal was consumed without a subscriber");
+
+    assert_startup_events(&mut client.subscribe(), "", &owner).await;
+}
+
+#[tokio::test]
+async fn namespaced_codex_replays_startup_events_after_the_engine_subscribes() {
+    let (_server, client, registry, session) = topic_lifecycle_fixture("before").await;
+    let owner = record_startup_events(&registry, &session);
+    let backends = agentix_core::AgentRegistry::new(vec![(
+        agentix_domain::AgentKind::Codex,
+        Arc::new(client.clone()),
+    )])
+    .unwrap();
+    assert_eq!(
+        client.events.receiver_count(),
+        0,
+        "the backend consumed startup events before the engine subscription"
+    );
+
+    assert_namespaced_startup_events(&client, &backends, &owner).await;
+}
+
+#[tokio::test]
+async fn deferred_codex_can_restore_before_replaying_startup_events() {
+    let (server, client, registry, session) = topic_lifecycle_fixture("before").await;
+    server
+        .add_thread(MockThread::new("after", "New topic", "/work"))
+        .await;
+    let owner = record_startup_events(&registry, &session);
+    let kind = agentix_domain::AgentKind::Codex;
+    let deferred = agentix_core::DeferredAgent::new_for_kind(kind, "/work".into(), {
+        let client: Arc<dyn AgentAdapter> = Arc::new(client.clone());
+        move || std::future::ready(Ok(client.clone()))
+    });
+    let backends = agentix_core::AgentRegistry::new(vec![(kind, Arc::new(deferred))]).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let Ok(page) = backends.list_sessions(None, 25).await
+                && page
+                    .sessions
+                    .iter()
+                    .any(|summary| summary.id.as_str() == "codex:after")
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the deferred backend must be available before the engine subscribes");
+    assert_eq!(client.events.receiver_count(), 0);
+    assert_namespaced_startup_events(&client, &backends, &owner).await;
+}
+
+async fn assert_namespaced_startup_events(
+    client: &CodexClient,
+    backends: &agentix_core::AgentRegistry,
+    owner: &str,
+) {
+    let mut events = backends.subscribe();
+    client
+        .events
+        .send(AgentEvent::SessionTitleChanged {
+            session_id: "after".into(),
+            title: "Immediate notification".into(),
+        })
+        .expect("the inner stream must be subscribed before the registry subscribe returns");
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let event = events.recv().await.unwrap();
+                if matches!(&event, AgentEvent::SessionTitleChanged { title, .. } if title == "Immediate notification") {
+                    return event;
+                }
+            }
+        })
+        .await
+        .unwrap(),
+        AgentEvent::SessionTitleChanged {
+            session_id: "codex:after".into(),
+            title: "Immediate notification".into(),
+        },
+    );
+    assert_startup_events(&mut events, "codex:", owner).await;
+}
+
+fn record_startup_events(registry: &crate::ClientRegistry, old: &SessionId) -> String {
+    let connection = register_lifecycle_session(registry, old);
+    let owner = registry.snapshot()[0].client_id.clone();
+    assert!(registry.set_requested_switch(old.as_str(), &owner, true));
+    registry.client_message(connection, &json!({"id": 2, "method": "thread/start"}));
+    registry.server_message(
+        connection,
+        &json!({"id": 2, "result": {"thread": {"id": "after"}}}),
+    );
+    for id in [90, 91] {
+        registry.server_frame(
+            connection,
+            &json!({"id": id, "method": "item/tool/requestUserInput", "params": {
+                "threadId": "after", "turnId": "turn", "itemId": format!("question-{id}"), "questions": []
+            }})
+            .to_string(),
+        );
+    }
+    registry.complete_question(&json!(90));
+    owner
+}
+
+async fn assert_startup_events(
+    events: &mut broadcast::Receiver<AgentEvent>,
+    prefix: &str,
+    owner: &str,
+) {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        let mut started = false;
+        let mut replaced = false;
+        loop {
+            match events.recv().await.unwrap() {
+                AgentEvent::SessionSwitchStarted {
+                    session_id,
+                    client_id,
+                } => {
+                    assert!(!started);
+                    assert_eq!(session_id, format!("{prefix}before"));
+                    assert_eq!(client_id, owner);
+                    started = true;
+                }
+                AgentEvent::SessionReplaced {
+                    session_id,
+                    replacement_session_id,
+                    client_id,
+                } => {
+                    assert!(started);
+                    assert!(!replaced);
+                    assert_eq!(session_id, format!("{prefix}before"));
+                    assert_eq!(replacement_session_id, format!("{prefix}after"));
+                    assert_eq!(client_id, owner);
+                    replaced = true;
+                }
+                AgentEvent::InteractionRequested(request) => {
+                    assert!(replaced);
+                    assert_eq!(request.session_id, format!("{prefix}after"));
+                    assert_eq!(request.item_id.as_deref(), Some("question-91"));
+                    assert_eq!(request.rpc_id.is_string(), !prefix.is_empty());
+                    if prefix.is_empty() {
+                        assert_eq!(request.rpc_id, json!(91));
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("startup switch and pending question must reach the subscriber");
+}
+
 async fn topic_lifecycle_fixture(
     id: &str,
 ) -> (
@@ -576,6 +740,41 @@ async fn managed_proxy_tracks_same_directory_clients_and_releases_its_runtime() 
             .request("thread/loaded/list", json!({}))
             .await
             .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn proxy_workspace_start_requires_the_requested_pane_even_for_one_same_directory_session() {
+    let server = MockCodexAppServer::start();
+    server
+        .add_thread(MockThread::new("other", "Other pane", "/same"))
+        .await;
+    let mut client = CodexClient::connect(server.endpoint()).await.unwrap();
+    let registry = crate::ClientRegistry::default();
+    let owner = registry.connect(None);
+    registry.client_message(owner, &json!({"id":1,"method":"thread/start"}));
+    registry.server_message(owner, &json!({"id":1,"result":{"thread":{"id":"other"}}}));
+    client.registry = Some(registry);
+
+    for multiplexer in [
+        agentix_domain::MultiplexerKind::Rex,
+        agentix_domain::MultiplexerKind::Rmux,
+        agentix_domain::MultiplexerKind::Tmux,
+    ] {
+        let location = TerminalLocation {
+            multiplexer,
+            session: "work".into(),
+            window_index: "1".into(),
+            window_name: "codex".into(),
+            pane_index: "0".into(),
+            pane_id: "%1".into(),
+        };
+        let result = client
+            .wait_for_workspace_session(&location, &HashSet::new(), Path::new("/same"))
+            .await;
+        assert!(
+            matches!(result, Err(AgentError::Rejected(error)) if error.contains("multiplexer is not configured"))
+        );
     }
 }
 

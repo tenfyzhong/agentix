@@ -7,6 +7,49 @@ use std::{path::Path, time::Duration};
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 
+#[test]
+fn legacy_proxy_cannot_bind_the_native_daemon_socket_or_an_alias() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .env("CODEX_HOME", dir.path())
+        .env("AGENTIX_TEST_RESERVED_SOCKET_HOME", dir.path())
+        .args(["--ignored", "--exact", "reserved_socket_child"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[tokio::test]
+#[ignore = "isolated CODEX_HOME set by the parent test"]
+async fn reserved_socket_child() {
+    let home =
+        std::path::PathBuf::from(std::env::var_os("AGENTIX_TEST_RESERVED_SOCKET_HOME").unwrap());
+    assert_eq!(std::env::var_os("CODEX_HOME").unwrap(), home);
+    std::os::unix::fs::symlink(&home, home.join("alias")).unwrap();
+    let upstream = format!("unix://{}", home.join("custom.sock").display());
+    let alias = format!(
+        "unix://{}/alias/app-server-control/app-server-control.sock",
+        home.display()
+    );
+    for listen in [&alias[..], "unix://"] {
+        let err = CodexProxy::bind(listen, &upstream)
+            .await
+            .err()
+            .expect("native address must be reserved");
+        assert!(err.is::<agentix_codex::ProxyConfigError>(), "{err:#}");
+        assert!(
+            !CodexEndpoint::default_upstream()
+                .unwrap()
+                .socket_path()
+                .exists()
+        );
+    }
+}
+
 #[tokio::test]
 async fn internal_client_connects_to_ipv6_upstream() {
     let listener = TcpListener::bind("[::1]:0").await.unwrap();

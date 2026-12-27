@@ -1,8 +1,10 @@
 //! Retry an unavailable backend without holding up other configured runtimes.
+use crate::registry::BackendSubscriptionStart;
 use crate::{
-    AgentAdapter, AgentError, AgentEvent, HistoryPage, InteractionDecision, MultiplexerMutation,
-    MultiplexerMutationResult, MultiplexerSnapshot, QueuedPrompt, QueuedPromptPort, SessionCommand,
-    SessionCommandResult, SessionControlPort, SessionId, SessionPage, WorkspaceRuntimePort,
+    AgentAdapter, AgentError, AgentEvent, AgentKind, HistoryPage, InteractionDecision,
+    MultiplexerMutation, MultiplexerMutationResult, MultiplexerSnapshot, QueuedPrompt,
+    QueuedPromptPort, SessionCommand, SessionCommandResult, SessionControlPort, SessionId,
+    SessionPage, WorkspaceRuntimePort,
 };
 use async_trait::async_trait;
 use std::collections::HashMap;
@@ -16,6 +18,7 @@ pub struct DeferredAgent {
     directory: String,
     connected: Arc<RwLock<Option<Arc<dyn AgentAdapter>>>>,
     events: broadcast::Sender<AgentEvent>,
+    subscription_start: Arc<Mutex<BackendSubscriptionStart>>,
     task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     terminal_enabled: Arc<std::sync::atomic::AtomicBool>,
     lifecycle_watches: Arc<Mutex<HashMap<SessionId, bool>>>,
@@ -26,6 +29,37 @@ impl DeferredAgent {
         F: Fn() -> Fut + Send + 'static,
         Fut: Future<Output = Result<Arc<dyn AgentAdapter>, AgentError>> + Send,
     {
+        Self::with_event_gate(name, directory, factory, false)
+    }
+
+    /// Preserve the Codex startup journal until the downstream relay subscribes.
+    pub fn new_for_kind<F, Fut>(kind: AgentKind, directory: String, factory: F) -> Self
+    where
+        F: Fn() -> Fut + Send + 'static,
+        Fut: Future<Output = Result<Arc<dyn AgentAdapter>, AgentError>> + Send,
+    {
+        Self::with_event_gate(
+            kind.display_name(),
+            directory,
+            factory,
+            kind == AgentKind::Codex,
+        )
+    }
+
+    fn with_event_gate<F, Fut>(
+        name: &'static str,
+        directory: String,
+        factory: F,
+        wait_for_subscriber: bool,
+    ) -> Self
+    where
+        F: Fn() -> Fut + Send + 'static,
+        Fut: Future<Output = Result<Arc<dyn AgentAdapter>, AgentError>> + Send,
+    {
+        let subscription_start = Arc::new(Mutex::new(BackendSubscriptionStart::new(
+            wait_for_subscriber,
+        )));
+        let startup = subscription_start.clone();
         let connected = Arc::new(RwLock::new(None));
         let (events, _) = broadcast::channel(1024);
         let target = connected.clone();
@@ -41,8 +75,17 @@ impl DeferredAgent {
                         if enable.load(std::sync::atomic::Ordering::Acquire) {
                             agent.enable_terminal_interactions();
                         }
-                        let mut source = agent.subscribe();
-                        *target.write().expect("backend lock") = Some(agent.clone());
+                        let source = {
+                            let mut startup = startup.lock().expect("backend subscription lock");
+                            let source = startup.source_for(&agent);
+                            // Make the backend available for restoring stored bindings
+                            // even when its event subscriber is still pending.
+                            *target.write().expect("backend lock") = Some(agent.clone());
+                            source
+                        };
+                        let Some(mut source) = source.into_receiver().await else {
+                            return;
+                        };
                         let saved_watches = watches.lock().expect("lifecycle watch lock").clone();
                         for (session, exited) in saved_watches {
                             agent.watch_session_lifecycle(&session, exited).await;
@@ -93,6 +136,7 @@ impl DeferredAgent {
             directory,
             connected,
             events,
+            subscription_start,
             task: tokio::sync::Mutex::new(Some(task)),
             terminal_enabled,
             lifecycle_watches,
@@ -157,7 +201,12 @@ impl AgentAdapter for DeferredAgent {
         1
     }
     fn subscribe(&self) -> broadcast::Receiver<AgentEvent> {
-        self.events.subscribe()
+        let subscriber = self.events.subscribe();
+        self.subscription_start
+            .lock()
+            .expect("backend subscription lock")
+            .start();
+        subscriber
     }
     async fn watch_session_lifecycle(&self, session: &SessionId, exited: bool) {
         let exited = *self

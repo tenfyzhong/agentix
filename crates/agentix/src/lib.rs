@@ -517,9 +517,7 @@ impl Config {
                     command,
                 } => {
                     *command = expand_home_path(command, home.as_deref())?;
-                    *endpoint = expand_home_in_unix_endpoint(endpoint, home.as_deref())?;
-                    *proxy_endpoint =
-                        expand_home_in_unix_endpoint(proxy_endpoint, home.as_deref())?;
+                    resolve_codex_endpoints(endpoint, proxy_endpoint, home.as_deref())?;
                     for path in [&mut proxy.ws_token_file, &mut proxy.ws_shared_secret_file]
                         .into_iter()
                         .flatten()
@@ -694,14 +692,102 @@ fn default_server_endpoint() -> String {
 }
 
 fn default_codex_endpoint() -> String {
-    agentix_codex::CodexEndpoint::default_upstream().map_or_else(
-        |_| "unix://~/.codex/app-server-control/app-server-control-upstream.sock".into(),
-        |e| e.address(),
-    )
+    "unix://".into()
 }
 
 fn default_codex_proxy_endpoint() -> String {
-    "unix://".into()
+    "unix://~/.local/share/agentix/codex.sock".into()
+}
+
+pub fn default_codex_proxy() -> Result<String> {
+    expand_home_in_unix_endpoint(&default_codex_proxy_endpoint(), dirs::home_dir().as_deref())
+}
+
+fn resolve_codex_endpoints(
+    upstream: &mut String,
+    frontend: &mut String,
+    home: Option<&Path>,
+) -> Result<()> {
+    use agentix_codex::CodexEndpoint;
+    *upstream = expand_home_in_unix_endpoint(upstream, home)?;
+    *frontend = expand_home_in_unix_endpoint(frontend, home)?;
+    let default_proxy = expand_home_in_unix_endpoint(&default_codex_proxy_endpoint(), home)?;
+    let native = CodexEndpoint::default_upstream()?;
+    let old_frontend = *frontend == "unix://" || *frontend == native.address();
+    let legacy_pair = |socket: &Path| {
+        let old_upstream = socket.with_file_name("app-server-control-upstream.sock");
+        *upstream == format!("unix://{}", old_upstream.display())
+            && (*frontend == format!("unix://{}", socket.display())
+                || *frontend == default_proxy
+                || *frontend == "unix://")
+    };
+    // The old sample spelled out ~/.codex even when CODEX_HOME was set.
+    if (old_frontend && (*upstream == "unix://" || *upstream == native.address()))
+        || legacy_pair(native.socket_path())
+        || home.is_some_and(|path| {
+            legacy_pair(&path.join(".codex/app-server-control/app-server-control.sock"))
+        })
+    {
+        tracing::warn!(
+            "Using the Agentix private Codex proxy in place of the legacy daemon socket"
+        );
+        *frontend = default_proxy;
+        *upstream = default_codex_endpoint();
+    }
+    anyhow::ensure!(
+        !CodexEndpoint::parse(frontend)?.is_native_daemon(),
+        "agent.codex.proxy_endpoint is reserved for the native Codex daemon; choose a private socket"
+    );
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct CodexLaunchEndpoints {
+    #[serde(default = "default_codex_endpoint")]
+    endpoint: String,
+    #[serde(default = "default_codex_proxy_endpoint")]
+    proxy_endpoint: String,
+}
+
+/// A terminal launch does not require a running service or configured IM credentials.
+pub fn codex_launch_endpoints(
+    path: &Path,
+) -> Result<(agentix_codex::CodexEndpoint, agentix_codex::CodexEndpoint)> {
+    let file = match std::fs::read_to_string(path) {
+        Ok(input) => input.parse::<toml::Table>()?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+        Err(error) => return Err(error.into()),
+    };
+    let codex = file
+        .get("agent")
+        .and_then(|agent| agent.get("codex"))
+        .or_else(|| {
+            file.get("agent")
+                .into_iter()
+                .chain(
+                    file.get("agents")
+                        .and_then(toml::Value::as_array)
+                        .into_iter()
+                        .flatten(),
+                )
+                .find(|agent| agent.get("kind").and_then(toml::Value::as_str) == Some("codex"))
+        });
+    let CodexLaunchEndpoints {
+        mut endpoint,
+        mut proxy_endpoint,
+    } = codex
+        .cloned()
+        .unwrap_or_else(|| toml::Value::Table(toml::Table::new()))
+        .try_into()?;
+    resolve_codex_endpoints(
+        &mut endpoint,
+        &mut proxy_endpoint,
+        dirs::home_dir().as_deref(),
+    )?;
+    Ok((
+        agentix_codex::CodexEndpoint::parse(&proxy_endpoint)?,
+        agentix_codex::CodexEndpoint::parse(&endpoint)?,
+    ))
 }
 
 fn default_codex_command() -> PathBuf {

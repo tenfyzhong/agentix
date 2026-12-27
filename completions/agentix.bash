@@ -19,6 +19,9 @@ _agentix() {
             agentix,client)
                 cmd="agentix__subcmd__client"
                 ;;
+            agentix,codex)
+                cmd="agentix__subcmd__codex"
+                ;;
             agentix,completions)
                 cmd="agentix__subcmd__completions"
                 ;;
@@ -33,6 +36,12 @@ _agentix() {
                 ;;
             agentix,launch-antigravity)
                 cmd="agentix__subcmd__launch__subcmd__antigravity"
+                ;;
+            agentix,launch-codex)
+                cmd="agentix__subcmd__launch__subcmd__codex"
+                ;;
+            agentix,launch-codex-proxy)
+                cmd="agentix__subcmd__launch__subcmd__codex__subcmd__proxy"
                 ;;
             agentix,launch-open-code)
                 cmd="agentix__subcmd__launch__subcmd__open__subcmd__code"
@@ -91,8 +100,29 @@ _agentix() {
             agentix__subcmd__client__subcmd__help,stop)
                 cmd="agentix__subcmd__client__subcmd__help__subcmd__stop"
                 ;;
+            agentix__subcmd__codex,help)
+                cmd="agentix__subcmd__codex__subcmd__help"
+                ;;
+            agentix__subcmd__codex,install)
+                cmd="agentix__subcmd__codex__subcmd__install"
+                ;;
+            agentix__subcmd__codex,uninstall)
+                cmd="agentix__subcmd__codex__subcmd__uninstall"
+                ;;
+            agentix__subcmd__codex__subcmd__help,help)
+                cmd="agentix__subcmd__codex__subcmd__help__subcmd__help"
+                ;;
+            agentix__subcmd__codex__subcmd__help,install)
+                cmd="agentix__subcmd__codex__subcmd__help__subcmd__install"
+                ;;
+            agentix__subcmd__codex__subcmd__help,uninstall)
+                cmd="agentix__subcmd__codex__subcmd__help__subcmd__uninstall"
+                ;;
             agentix__subcmd__help,client)
                 cmd="agentix__subcmd__help__subcmd__client"
+                ;;
+            agentix__subcmd__help,codex)
+                cmd="agentix__subcmd__help__subcmd__codex"
                 ;;
             agentix__subcmd__help,completions)
                 cmd="agentix__subcmd__help__subcmd__completions"
@@ -108,6 +138,12 @@ _agentix() {
                 ;;
             agentix__subcmd__help,launch-antigravity)
                 cmd="agentix__subcmd__help__subcmd__launch__subcmd__antigravity"
+                ;;
+            agentix__subcmd__help,launch-codex)
+                cmd="agentix__subcmd__help__subcmd__launch__subcmd__codex"
+                ;;
+            agentix__subcmd__help,launch-codex-proxy)
+                cmd="agentix__subcmd__help__subcmd__launch__subcmd__codex__subcmd__proxy"
                 ;;
             agentix__subcmd__help,launch-open-code)
                 cmd="agentix__subcmd__help__subcmd__launch__subcmd__open__subcmd__code"
@@ -139,6 +175,12 @@ _agentix() {
             agentix__subcmd__help__subcmd__client,stop)
                 cmd="agentix__subcmd__help__subcmd__client__subcmd__stop"
                 ;;
+            agentix__subcmd__help__subcmd__codex,install)
+                cmd="agentix__subcmd__help__subcmd__codex__subcmd__install"
+                ;;
+            agentix__subcmd__help__subcmd__codex,uninstall)
+                cmd="agentix__subcmd__help__subcmd__codex__subcmd__uninstall"
+                ;;
             *)
                 ;;
         esac
@@ -146,7 +188,7 @@ _agentix() {
 
     case "${cmd}" in
         agentix)
-            opts="-c -h -V --config --help --version env launch-antigravity launch-open-code serve reload doctor client completions help"
+            opts="-c -h -V --config --help --version codex launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -455,6 +497,112 @@ _agentix() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        agentix__subcmd__codex)
+            opts="-h --help install uninstall help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        agentix__subcmd__codex__subcmd__help)
+            opts="install uninstall help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        agentix__subcmd__codex__subcmd__help__subcmd__help)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        agentix__subcmd__codex__subcmd__help__subcmd__install)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        agentix__subcmd__codex__subcmd__help__subcmd__uninstall)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        agentix__subcmd__codex__subcmd__install)
+            opts="-h --shell --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --shell)
+                    COMPREPLY=($(compgen -W "bash zsh fish" -- "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        agentix__subcmd__codex__subcmd__uninstall)
+            opts="-h --shell --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --shell)
+                    COMPREPLY=($(compgen -W "bash zsh fish" -- "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         agentix__subcmd__completions)
             opts="-h --help bash elvish fish powershell zsh"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
@@ -502,7 +650,7 @@ _agentix() {
             return 0
             ;;
         agentix__subcmd__help)
-            opts="env launch-antigravity launch-open-code serve reload doctor client completions help"
+            opts="codex launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -627,6 +775,48 @@ _agentix() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        agentix__subcmd__help__subcmd__codex)
+            opts="install uninstall"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        agentix__subcmd__help__subcmd__codex__subcmd__install)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        agentix__subcmd__help__subcmd__codex__subcmd__uninstall)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         agentix__subcmd__help__subcmd__completions)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
@@ -684,6 +874,34 @@ _agentix() {
             return 0
             ;;
         agentix__subcmd__help__subcmd__launch__subcmd__antigravity)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        agentix__subcmd__help__subcmd__launch__subcmd__codex)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        agentix__subcmd__help__subcmd__launch__subcmd__codex__subcmd__proxy)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -755,6 +973,46 @@ _agentix() {
                     return 0
                     ;;
                 --endpoint)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        agentix__subcmd__launch__subcmd__codex)
+            opts="-h --command --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --command)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        agentix__subcmd__launch__subcmd__codex__subcmd__proxy)
+            opts="-h --listen --command --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --listen)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --command)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;
