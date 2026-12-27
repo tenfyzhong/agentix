@@ -1,3 +1,5 @@
+#[path = "../../cli_completions.rs"]
+mod cli_completions;
 mod codex_runtime;
 #[cfg(unix)]
 mod codex_shell;
@@ -68,11 +70,17 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum CliCommand {
-    /// Manage the optional shell integration for Codex.
+    /// Install or remove a shell integration.
     #[cfg(unix)]
-    Codex {
-        #[command(subcommand)]
-        command: CodexCommand,
+    Setup {
+        #[arg(value_enum)]
+        target: SetupTarget,
+        /// Override automatic shell detection.
+        #[arg(long, value_parser = ["bash", "zsh", "fish"])]
+        shell: Option<String>,
+        /// Remove the integration for the selected shell.
+        #[arg(long)]
+        uninstall: bool,
     },
     #[cfg(unix)]
     #[command(hide = true)]
@@ -140,18 +148,10 @@ enum CliCommand {
 }
 
 #[cfg(unix)]
-#[derive(Debug, Subcommand)]
-enum CodexCommand {
-    /// Install the Codex PATH entry for the current shell.
-    Install {
-        #[arg(long, value_parser = ["bash", "zsh", "fish"])]
-        shell: Option<String>,
-    },
-    /// Remove the PATH entry for the current shell.
-    Uninstall {
-        #[arg(long, value_parser = ["bash", "zsh", "fish"])]
-        shell: Option<String>,
-    },
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum SetupTarget {
+    /// Connect interactive Codex sessions to Agentix through a PATH entry.
+    Codex,
 }
 
 #[derive(Debug, Subcommand)]
@@ -204,10 +204,15 @@ fn main() -> Result<()> {
     // Shell setup and terminal launches must not depend on service credentials.
     #[cfg(unix)]
     match cli.command {
-        CliCommand::Codex { command } => {
-            return match command {
-                CodexCommand::Install { shell } => codex_shell::install(shell.as_deref()),
-                CodexCommand::Uninstall { shell } => codex_shell::uninstall(shell.as_deref()),
+        CliCommand::Setup {
+            target: SetupTarget::Codex,
+            shell,
+            uninstall,
+        } => {
+            return if uninstall {
+                codex_shell::uninstall(shell.as_deref())
+            } else {
+                codex_shell::install(shell.as_deref())
             };
         }
         CliCommand::LaunchCodex { command, args } => {
@@ -288,12 +293,7 @@ async fn run(cli: Cli) -> Result<()> {
         return Ok(());
     }
     if let CliCommand::Completions { shell } = command {
-        clap_complete::generate(
-            shell,
-            &mut Cli::command(),
-            "agentix",
-            &mut std::io::stdout(),
-        );
+        cli_completions::generate(shell, Cli::command());
         return Ok(());
     }
     if let CliCommand::Reload { endpoint } = command {
@@ -313,10 +313,10 @@ async fn run(cli: Cli) -> Result<()> {
         CliCommand::Doctor => doctor(&config).await,
         CliCommand::Client { command } => client(&config.server.endpoint, command).await,
         #[cfg(unix)]
-        CliCommand::Codex { .. }
+        CliCommand::Setup { .. }
         | CliCommand::LaunchCodex { .. }
         | CliCommand::LaunchCodexProxy { .. } => {
-            unreachable!("Codex launchers run before service initialization")
+            unreachable!("Codex setup and launchers run before service initialization")
         }
         CliCommand::Env { .. }
         | CliCommand::Completions { .. }

@@ -333,15 +333,13 @@ impl Application {
                 action: RoutingCommand::Metrics { action },
             } => Ok(crate::response(crate::metrics::run(action).await?)),
             Command::Init(_)
+            | Command::Setup { .. }
             | Command::Serve
             | Command::Reload
             | Command::Doctor
             | Command::Status
             | Command::Env { .. }
             | Command::Completions { .. }
-            | Command::Obsidian {
-                action: ObsidianCommand::Setup { .. },
-            }
             | Command::Event {
                 action: EventCommand::Worker { .. },
             } => {

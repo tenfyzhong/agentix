@@ -27,7 +27,7 @@ end
 complete -c agentix -n "__fish_agentix_needs_command" -s c -l config -r -F
 complete -c agentix -n "__fish_agentix_needs_command" -s h -l help -d 'Print help'
 complete -c agentix -n "__fish_agentix_needs_command" -s V -l version -d 'Print version'
-complete -c agentix -n "__fish_agentix_needs_command" -f -a "codex" -d 'Manage the optional shell integration for Codex'
+complete -c agentix -n "__fish_agentix_needs_command" -f -a "setup" -d 'Install or remove a shell integration'
 complete -c agentix -n "__fish_agentix_needs_command" -f -a "launch-codex"
 complete -c agentix -n "__fish_agentix_needs_command" -f -a "launch-codex-proxy"
 complete -c agentix -n "__fish_agentix_needs_command" -f -a "env" -d 'Print configured environment exports for the calling shell'
@@ -39,21 +39,11 @@ complete -c agentix -n "__fish_agentix_needs_command" -f -a "doctor" -d 'Validat
 complete -c agentix -n "__fish_agentix_needs_command" -f -a "client" -d 'Use the running Agentix server for local diagnostics and setup'
 complete -c agentix -n "__fish_agentix_needs_command" -f -a "completions" -d 'Print a shell completion script to stdout'
 complete -c agentix -n "__fish_agentix_needs_command" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
-complete -c agentix -n "__fish_agentix_using_subcommand codex; and not __fish_seen_subcommand_from install uninstall help" -s h -l help -d 'Print help'
-complete -c agentix -n "__fish_agentix_using_subcommand codex; and not __fish_seen_subcommand_from install uninstall help" -f -a "install" -d 'Install the Codex PATH entry for the current shell'
-complete -c agentix -n "__fish_agentix_using_subcommand codex; and not __fish_seen_subcommand_from install uninstall help" -f -a "uninstall" -d 'Remove the PATH entry for the current shell'
-complete -c agentix -n "__fish_agentix_using_subcommand codex; and not __fish_seen_subcommand_from install uninstall help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
-complete -c agentix -n "__fish_agentix_using_subcommand codex; and __fish_seen_subcommand_from install" -l shell -r -f -a "bash\t''
+complete -c agentix -n "__fish_agentix_using_subcommand setup" -l shell -d 'Override automatic shell detection' -r -f -a "bash\t''
 zsh\t''
 fish\t''"
-complete -c agentix -n "__fish_agentix_using_subcommand codex; and __fish_seen_subcommand_from install" -s h -l help -d 'Print help'
-complete -c agentix -n "__fish_agentix_using_subcommand codex; and __fish_seen_subcommand_from uninstall" -l shell -r -f -a "bash\t''
-zsh\t''
-fish\t''"
-complete -c agentix -n "__fish_agentix_using_subcommand codex; and __fish_seen_subcommand_from uninstall" -s h -l help -d 'Print help'
-complete -c agentix -n "__fish_agentix_using_subcommand codex; and __fish_seen_subcommand_from help" -f -a "install" -d 'Install the Codex PATH entry for the current shell'
-complete -c agentix -n "__fish_agentix_using_subcommand codex; and __fish_seen_subcommand_from help" -f -a "uninstall" -d 'Remove the PATH entry for the current shell'
-complete -c agentix -n "__fish_agentix_using_subcommand codex; and __fish_seen_subcommand_from help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
+complete -c agentix -n "__fish_agentix_using_subcommand setup" -l uninstall -d 'Remove the integration for the selected shell'
+complete -c agentix -n "__fish_agentix_using_subcommand setup" -s h -l help -d 'Print help (see more with \'--help\')'
 complete -c agentix -n "__fish_agentix_using_subcommand launch-codex" -l command -r -F
 complete -c agentix -n "__fish_agentix_using_subcommand launch-codex" -s h -l help -d 'Print help'
 complete -c agentix -n "__fish_agentix_using_subcommand launch-codex-proxy" -l listen -r -F
@@ -120,20 +110,18 @@ complete -c agentix -n "__fish_agentix_using_subcommand client; and __fish_seen_
 complete -c agentix -n "__fish_agentix_using_subcommand client; and __fish_seen_subcommand_from help" -f -a "call" -d 'Ask the server to send a raw JSON RPC request to Codex'
 complete -c agentix -n "__fish_agentix_using_subcommand client; and __fish_seen_subcommand_from help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
 complete -c agentix -n "__fish_agentix_using_subcommand completions" -s h -l help -d 'Print help'
-complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from codex launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "codex" -d 'Manage the optional shell integration for Codex'
-complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from codex launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "launch-codex"
-complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from codex launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "launch-codex-proxy"
-complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from codex launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "env" -d 'Print configured environment exports for the calling shell'
-complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from codex launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "launch-antigravity"
-complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from codex launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "launch-open-code"
-complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from codex launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "serve" -d 'Run the Agentix bridge until interrupted'
-complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from codex launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "reload" -d 'Reload the running server configuration without restarting the process'
-complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from codex launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "doctor" -d 'Validate configuration, credentials, and the selected agent transport'
-complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from codex launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "client" -d 'Use the running Agentix server for local diagnostics and setup'
-complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from codex launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "completions" -d 'Print a shell completion script to stdout'
-complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from codex launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
-complete -c agentix -n "__fish_agentix_using_subcommand help; and __fish_seen_subcommand_from codex" -f -a "install" -d 'Install the Codex PATH entry for the current shell'
-complete -c agentix -n "__fish_agentix_using_subcommand help; and __fish_seen_subcommand_from codex" -f -a "uninstall" -d 'Remove the PATH entry for the current shell'
+complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from setup launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "setup" -d 'Install or remove a shell integration'
+complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from setup launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "launch-codex"
+complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from setup launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "launch-codex-proxy"
+complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from setup launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "env" -d 'Print configured environment exports for the calling shell'
+complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from setup launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "launch-antigravity"
+complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from setup launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "launch-open-code"
+complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from setup launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "serve" -d 'Run the Agentix bridge until interrupted'
+complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from setup launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "reload" -d 'Reload the running server configuration without restarting the process'
+complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from setup launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "doctor" -d 'Validate configuration, credentials, and the selected agent transport'
+complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from setup launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "client" -d 'Use the running Agentix server for local diagnostics and setup'
+complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from setup launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "completions" -d 'Print a shell completion script to stdout'
+complete -c agentix -n "__fish_agentix_using_subcommand help; and not __fish_seen_subcommand_from setup launch-codex launch-codex-proxy env launch-antigravity launch-open-code serve reload doctor client completions help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
 complete -c agentix -n "__fish_agentix_using_subcommand help; and __fish_seen_subcommand_from client" -f -a "claim" -d 'Generate a temporary in-memory owner claim code for the selected IM channel'
 complete -c agentix -n "__fish_agentix_using_subcommand help; and __fish_seen_subcommand_from client" -f -a "sessions" -d 'List sessions available through the running Agentix server'
 complete -c agentix -n "__fish_agentix_using_subcommand help; and __fish_seen_subcommand_from client" -f -a "send" -d 'Send a prompt to an original session, or steer its active turn'
@@ -141,3 +129,4 @@ complete -c agentix -n "__fish_agentix_using_subcommand help; and __fish_seen_su
 complete -c agentix -n "__fish_agentix_using_subcommand help; and __fish_seen_subcommand_from client" -f -a "history" -d 'Read a session\'s conversation history'
 complete -c agentix -n "__fish_agentix_using_subcommand help; and __fish_seen_subcommand_from client" -f -a "command" -d 'Run a typed session command supplied as JSON'
 complete -c agentix -n "__fish_agentix_using_subcommand help; and __fish_seen_subcommand_from client" -f -a "call" -d 'Ask the server to send a raw JSON RPC request to Codex'
+complete -c agentix -n "__fish_agentix_using_subcommand setup; and not __fish_seen_subcommand_from codex" -f -a "codex"

@@ -51,11 +51,18 @@ impl ShellHome {
         command
     }
 
-    fn change(&self, operation: &str, shell: &str) -> Output {
-        self.command(env!("CARGO_BIN_EXE_agentix"))
-            .args(["codex", operation, "--shell", shell])
-            .output()
-            .unwrap()
+    fn setup(&self, shell: &str) -> Command {
+        let mut command = self.command(env!("CARGO_BIN_EXE_agentix"));
+        command.args(["setup", "codex", "--shell", shell]);
+        command
+    }
+
+    fn install(&self, shell: &str) -> Output {
+        self.setup(shell).output().unwrap()
+    }
+
+    fn uninstall(&self, shell: &str) -> Output {
+        self.setup(shell).arg("--uninstall").output().unwrap()
     }
 }
 
@@ -69,6 +76,26 @@ fn checked(output: Output) -> Output {
 }
 
 #[test]
+fn setup_requires_codex_as_a_positional_target() {
+    let fixture = ShellHome::new();
+    let setup = |args: &[&str]| {
+        fixture
+            .command(env!("CARGO_BIN_EXE_agentix"))
+            .arg("setup")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let help = String::from_utf8(checked(setup(&["--help"])).stdout).unwrap();
+    assert!(help.contains("<TARGET>") && help.contains("codex"));
+    assert!(help.contains("--shell") && help.contains("--uninstall"));
+    for args in [&[][..], &["obsidian"], &["codex", "extra"]] {
+        assert_eq!(setup(args).status.code(), Some(2));
+    }
+    assert!(!fixture.shim().exists());
+}
+
+#[test]
 fn fish_shim_preserves_a_codex_function_and_forwards_native_arguments() {
     let Ok(fish) = std::process::Command::new("fish").arg("--version").output() else {
         return;
@@ -76,9 +103,9 @@ fn fish_shim_preserves_a_codex_function_and_forwards_native_arguments() {
     assert!(fish.status.success());
     let fixture = ShellHome::new();
     let hook = fixture.home.join("config/fish/conf.d/agentix-codex.fish");
-    checked(fixture.change("install", "fish"));
+    checked(fixture.install("fish"));
     let initial_hook = fs::read(&hook).unwrap();
-    checked(fixture.change("install", "fish"));
+    checked(fixture.install("fish"));
     assert_eq!(fs::read(&hook).unwrap(), initial_hook);
 
     let inherited_path = std::env::var_os("PATH").unwrap();
@@ -114,8 +141,8 @@ codex exec -- 'literal argument' ''
         )
     );
 
-    checked(fixture.change("uninstall", "fish"));
-    checked(fixture.change("uninstall", "fish"));
+    checked(fixture.uninstall("fish"));
+    checked(fixture.uninstall("fish"));
     assert!(!fixture.shim().exists());
     assert!(!hook.exists());
 }
@@ -123,13 +150,13 @@ codex exec -- 'literal argument' ''
 #[test]
 fn uninstall_uses_the_original_fish_config_location() {
     let fixture = ShellHome::new();
-    checked(fixture.change("install", "fish"));
+    checked(fixture.install("fish"));
     let hook = fixture.home.join("config/fish/conf.d/agentix-codex.fish");
     assert!(hook.is_file());
     checked(
         fixture
-            .command(env!("CARGO_BIN_EXE_agentix"))
-            .args(["codex", "uninstall", "--shell", "fish"])
+            .setup("fish")
+            .arg("--uninstall")
             .env("XDG_CONFIG_HOME", fixture.home.join("new config"))
             .output()
             .unwrap(),
@@ -149,7 +176,7 @@ fn stale_shim_falls_back_after_agentix_is_removed() {
     checked(
         fixture
             .command(&agentix)
-            .args(["codex", "install", "--shell", "fish"])
+            .args(["setup", "codex", "--shell", "fish"])
             .output()
             .unwrap(),
     );
@@ -187,8 +214,8 @@ fn bash_and_zsh_uninstall_restore_startup_files_and_keep_the_other_shell() {
     for file in [&bash_profile, &bash_rc, &zsh_rc] {
         fs::write(file, "# Existing configuration without trailing newline").unwrap();
     }
-    checked(fixture.change("install", "bash"));
-    checked(fixture.change("install", "zsh"));
+    checked(fixture.install("bash"));
+    checked(fixture.install("zsh"));
     assert!(!fixture.home.join(".bash_profile").exists());
     for file in [&bash_profile, &bash_rc, &zsh_rc] {
         assert!(fs::read_to_string(file).unwrap().contains("Agentix Codex"));
@@ -208,9 +235,9 @@ fn bash_and_zsh_uninstall_restore_startup_files_and_keep_the_other_shell() {
         );
     }
 
-    checked(fixture.change("uninstall", "bash"));
+    checked(fixture.uninstall("bash"));
     assert!(fixture.shim().is_file());
-    checked(fixture.change("uninstall", "zsh"));
+    checked(fixture.uninstall("zsh"));
     assert!(!fixture.shim().exists());
     for file in [&bash_profile, &bash_rc, &zsh_rc] {
         assert_eq!(
@@ -228,13 +255,13 @@ fn install_refuses_symlink_or_foreign_shim() {
     let native = fixture.native.join("codex");
     let original = fs::read(&native).unwrap();
     symlink(&native, &shim).unwrap();
-    assert!(!fixture.change("install", "fish").status.success());
+    assert!(!fixture.install("fish").status.success());
     assert_eq!(fs::read_link(&shim).unwrap(), native);
     assert_eq!(fs::read(&native).unwrap(), original);
     fs::remove_file(&shim).unwrap();
 
     fs::write(&shim, "User-owned file").unwrap();
-    assert!(!fixture.change("install", "fish").status.success());
+    assert!(!fixture.install("fish").status.success());
     assert_eq!(fs::read_to_string(&shim).unwrap(), "User-owned file");
     assert!(
         !fixture

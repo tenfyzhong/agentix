@@ -262,7 +262,7 @@ trust_level = "trusted"
 
     checked(
         isolated_command(AGENTIX, &home)
-            .args(["codex", "install", "--shell", "bash"])
+            .args(["setup", "codex", "--shell", "bash"])
             .output()
             .unwrap(),
     );

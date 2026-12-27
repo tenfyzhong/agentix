@@ -84,12 +84,12 @@ Send the printed `/claim <code>` command to the bot in a private chat. In Slack,
 For Codex in fish, zsh, or bash, install the shell integration once:
 
 ```sh
-agentix codex install
+agentix setup codex
 ```
 
 Open a new terminal and run `codex` as usual. Agentix starts its local Codex proxy when you launch an integrated session. The Codex CLI and its daemon can run while `agentix serve` is down. Once the service starts, it can discover the sessions launched through the integration. Sessions already connected directly to Codex can rejoin through the integration by resuming them in a new CLI process.
 
-Run `agentix codex uninstall` before removing Agentix. Pass `--shell fish`, `--shell zsh`, or `--shell bash` to either command to select a specific shell. See [Codex configuration and troubleshooting](https://github.com/tenfyzhong/agentix/wiki/Configuration-and-Operations#codex) for custom endpoints.
+Run `agentix setup codex --uninstall` before removing Agentix. Pass `--shell fish`, `--shell zsh`, or `--shell bash` to select a specific shell for setup or removal. See [Codex configuration and troubleshooting](https://github.com/tenfyzhong/agentix/wiki/Configuration-and-Operations#codex) for custom endpoints.
 
 For Pi, OMP, Claude Code, OpenCode, or Antigravity, start the configured host with its bridge loaded and keep the original terminal running.
 
@@ -124,7 +124,7 @@ Read the [GitHub Wiki](https://github.com/tenfyzhong/agentix/wiki) for the full 
 
 Start `taskix serve` after initialization to enable the normal Taskix CLI and host plugins. Check the running service with `taskix status --json`. [Taskix service guide](https://github.com/tenfyzhong/agentix/wiki/Taskix#run-the-taskix-service).
 
-Obsidian task boards require **Obsidian 1.14 or newer** with the built-in Bases plugin. Run `taskix obsidian setup` to install Taskix Sync for status changes and bounded, scrollable boards. TaskNotes is no longer required. Recent Jobs includes all unarchived Jobs without a per-status limit.
+Obsidian task boards require **Obsidian 1.14 or newer** with the built-in Bases plugin. Run `taskix setup obsidian` to install Taskix Sync for status changes and bounded, scrollable boards. TaskNotes is no longer required. Recent Jobs includes all unarchived Jobs without a per-status limit.
 
 ## Development
 

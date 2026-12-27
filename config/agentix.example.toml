@@ -36,7 +36,7 @@ kind = "auto" # auto (default), rmux, tmux, or rex; only live services enable a 
 ## Agentix requires Codex CLI 0.153.0+ from the official standalone installer.
 ## Homebrew does not install the managed app-server layout.
 command = "~/.codex/packages/standalone/current/codex"
-## The default endpoints use the on-demand proxy. Run `agentix codex install`
+## The default endpoints use the on-demand proxy. Run `agentix setup codex`
 ## to integrate interactive shell launches. Codex owns the upstream daemon socket.
 proxy_endpoint = "unix://~/.local/share/agentix/codex.sock"
 endpoint = "unix://"

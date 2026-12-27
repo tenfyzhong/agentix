@@ -1,3 +1,5 @@
+#[path = "../../cli_completions.rs"]
+mod cli_completions;
 mod decision;
 use std::{
     io::{IsTerminal, Read, Write},
@@ -104,7 +106,16 @@ enum Command {
     /// Create configuration, initialize `SQLite` storage, and generate task documents.
     #[serde(skip)]
     Init(Init),
-    /// Install and configure Obsidian task views in the configured vault.
+    /// Install and configure a local integration.
+    #[serde(skip)]
+    Setup {
+        #[arg(value_enum)]
+        target: SetupTarget,
+        /// Skip Obsidian CLI calls. Close Obsidian before setup and reopen it afterward.
+        #[arg(long)]
+        no_reload: bool,
+    },
+    /// Inspect and synchronize registered Obsidian notes.
     Obsidian {
         #[command(subcommand)]
         action: ObsidianCommand,
@@ -207,6 +218,12 @@ enum RoutingCommand {
     Revision { job_id: String },
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum SetupTarget {
+    /// Install native Bases task boards (Obsidian 1.14+) and Taskix Sync, then reload the vault.
+    Obsidian,
+}
+
 #[derive(Subcommand, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum ObsidianCommand {
@@ -218,13 +235,6 @@ enum ObsidianCommand {
     Sync { id: String },
     /// Query registered notes and authoritative status properties without lease credentials.
     Snapshot,
-    /// Install native Bases task boards (Obsidian 1.14+) and Taskix Sync, then reload the vault.
-    #[serde(skip)]
-    Setup {
-        /// Skip Obsidian CLI calls; close Obsidian before setup and reopen it afterward.
-        #[arg(long)]
-        no_reload: bool,
-    },
 }
 
 #[derive(Args)]
@@ -645,12 +655,7 @@ fn main() -> ExitCode {
 
 async fn main_async(cli: Cli) -> ExitCode {
     if let Command::Completions { shell } = &cli.command {
-        clap_complete::generate(
-            *shell,
-            &mut completion_command(),
-            "taskix",
-            &mut std::io::stdout(),
-        );
+        cli_completions::generate(*shell, completion_command());
         return ExitCode::SUCCESS;
     }
     if let Command::Env { shell } = &cli.command {
@@ -758,6 +763,7 @@ impl Cli {
             && !matches!(
                 self.command,
                 Command::Init(_)
+                    | Command::Setup { .. }
                     | Command::Env { .. }
                     | Command::Completions { .. }
                     | Command::Serve
@@ -766,9 +772,6 @@ impl Cli {
                     | Command::Reload
                     | Command::Routing {
                         action: RoutingCommand::Metrics { .. }
-                    }
-                    | Command::Obsidian {
-                        action: ObsidianCommand::Setup { .. }
                     }
                     | Command::Event {
                         action: EventCommand::Worker { .. }
@@ -910,8 +913,9 @@ async fn run_task_command(cli: &Cli) -> Result<Value> {
     if let Command::Init(init) = &cli.command {
         return initialize(cli, init).await;
     }
-    if let Command::Obsidian {
-        action: ObsidianCommand::Setup { no_reload },
+    if let Command::Setup {
+        target: SetupTarget::Obsidian,
+        no_reload,
     } = &cli.command
     {
         return setup_obsidian(cli, *no_reload).await;
@@ -1075,6 +1079,7 @@ async fn dispatch_task_command(cli: &Cli, service: &Service) -> Result<Value> {
                 EventCommand::Maintain(_) | EventCommand::Policy(_) | EventCommand::Worker { .. },
         }
         | Command::Init(_)
+        | Command::Setup { .. }
         | Command::Env { .. }
         | Command::Completions { .. }
         | Command::Obsidian { .. } => unreachable!(),

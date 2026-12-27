@@ -1,6 +1,16 @@
 use std::path::Path;
 use std::process::Command;
 
+#[cfg(unix)]
+#[path = "../../../tests/support/setup_completions.rs"]
+mod setup_completions;
+
+#[cfg(unix)]
+#[test]
+fn fish_completes_the_setup_target_once() {
+    setup_completions::assert_fish_setup_completion("codex");
+}
+
 #[test]
 fn completions_work_without_configuration_and_match_checked_in_files() {
     let directory = tempfile::tempdir().unwrap();
@@ -23,7 +33,7 @@ fn completions_work_without_configuration_and_match_checked_in_files() {
             "{shell}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert!(output.stderr.is_empty());
+        assert_eq!(output.stderr, b"");
         let script = String::from_utf8(output.stdout).unwrap();
         assert!(
             script.contains(registration),
@@ -63,7 +73,7 @@ fn completions_require_a_supported_shell() {
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(2));
-        assert!(output.stdout.is_empty());
+        assert_eq!(output.stdout, b"");
         let error = String::from_utf8(output.stderr).unwrap();
         assert!(error.contains("<SHELL>"));
         if arguments.len() == 2 {
@@ -82,6 +92,9 @@ fn bash_completes_nested_commands_options_and_config_paths() {
     let completion = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../completions/agentix.bash");
     for (words, index, expected) in [
         ("agentix cl", "1", "client"),
+        ("agentix set", "1", "setup"),
+        ("agentix setup co", "2", "codex"),
+        ("agentix setup codex --un", "3", "--uninstall"),
         ("agentix client se", "2", "sessions"),
         ("agentix client claim --tt", "3", "--ttl-minutes"),
         ("agentix client sessions --li", "3", "--limit"),

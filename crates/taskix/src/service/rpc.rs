@@ -101,14 +101,7 @@ impl Application {
             || leaf.is_hide_set()
             || matches!(
                 method,
-                "env"
-                    | "init"
-                    | "serve"
-                    | "reload"
-                    | "status"
-                    | "doctor"
-                    | "completions"
-                    | "obsidian.setup"
+                "env" | "init" | "serve" | "reload" | "status" | "doctor" | "completions" | "setup"
             )
         {
             return error(-32601, format!("Unknown method {method}"));

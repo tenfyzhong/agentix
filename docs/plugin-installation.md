@@ -19,10 +19,10 @@ supported hosts: Codex, Claude Code, Pi, OMP, OpenCode, and Antigravity.
 Install Agentix's shell integration, then open a new terminal and run `codex`:
 
 ```sh
-agentix codex install
+agentix setup codex
 ```
 
-Use `agentix codex uninstall` to remove the shell integration. See the
+Use `agentix setup codex --uninstall` to remove the shell integration. See the
 [Codex setup guide](https://github.com/tenfyzhong/agentix/wiki/Configuration-and-Operations#codex)
 for shell selection, lifecycle, and custom endpoints.
 
@@ -279,7 +279,7 @@ created PRs. Otherwise the workflow uses `GITHUB_TOKEN`; approve its PR workflow
 runs as required by GitHub. See [GitHub token behavior](https://docs.github.com/en/actions/concepts/security/github_token).
 
 The Taskix release archive includes taskix-manager and its Obsidian manifest.
-Use `taskix obsidian setup` to update the desktop plugin and install its local
+Use `taskix setup obsidian` to update the desktop plugin and install its local
 IPC client beside the plugin entry point. Start `taskix serve` with the same
 configuration that Taskix Sync uses.
 CLI and plugin installations remain separate operations. Protocol/schema

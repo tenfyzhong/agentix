@@ -369,7 +369,7 @@ taskix job reject job_ID --reason 'Acceptance check failed' --expect-revision 7 
 taskix job submit job_ID --json
 taskix job approve job_ID --expect-revision 9 --json
 taskix obsidian snapshot --json
-taskix obsidian setup --json
+taskix setup obsidian --json
 ```
 
 `submit`, `approve`, and `reject` support expected revisions and idempotency keys. Submit requires ACTIVE and ready Tasks; reject requires PENDING_REVIEW. Human approval also accepts an ACTIVE Job with at least one Task when every Task is DONE, FAILED, or CANCELLED, preserving their outcomes. Reject preserves all Task outcomes and records `review_reason`. Approval sets completion time for `required` Jobs; ready `none` Jobs set it when completing directly. All status changes remain subject to CLI guards when initiated by Taskix Sync in Obsidian.

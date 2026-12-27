@@ -474,7 +474,7 @@ The IPC response is `{"version":1,"ok":true,"result":...}` or `{"version":1,"ok"
 | `decision` | `protocol`, `model`, provider-encoded `body` object | The provider's JSON reply. Protocol and model must match the configured service. |
 | `reload` | None | `{"reloaded":true}` on success. Changes to storage, documents or other restart-only settings are rejected. |
 
-The standalone CLI also provides local commands including `init`, `serve`, `env`, `completions`, `status`, `doctor`, `reload` and `obsidian setup`. Some use service operations internally. The CLI can use `--json` to print a Taskix result. The native tool already returns structured data.
+The standalone CLI also provides local commands including `init`, `serve`, `env`, `completions`, `status`, `doctor`, `reload` and `setup obsidian`. Some use service operations internally. The CLI can use `--json` to print a Taskix result. The native tool already returns structured data.
 
 ## Host event and document protocols
 

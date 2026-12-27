@@ -361,6 +361,13 @@ async fn start_decision_fixture() -> DecisionFixture {
 }
 
 async fn register_project_over_rpc(client: &IpcClient, cwd: &std::path::Path) -> Value {
+    let setup = json!({"op":"command","args":["setup","obsidian","--no-reload"],"cwd":cwd});
+    let error = client.call(setup).await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("available only in the Taskix CLI")
+    );
     let rpc = |method: &str, params: Value| {
         json!({
             "jsonrpc":"2.0", "id":"request-1", "method":method, "params":params,
@@ -380,6 +387,7 @@ async fn register_project_over_rpc(client: &IpcClient, cwd: &std::path::Path) ->
     for (method, params, code) in [
         ("context", json!(["wrong"]), -32602),
         ("init", json!({}), -32601),
+        ("setup", json!({"target":"obsidian"}), -32601),
         (
             "issue.update",
             json!({"id":"test","clear_type":true,"issue_type":"bug"}),
