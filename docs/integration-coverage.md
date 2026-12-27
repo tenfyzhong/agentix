@@ -262,7 +262,7 @@ These fixtures require no Slack credentials. They do not prove workspace install
 
 | Behavior | Executable coverage |
 | --- | --- |
-| Concurrent Codex launches before `serve`, session discovery and restart without CLI disconnect | [Shared Codex process tests](../crates/agentix/tests/shared_codex.rs) |
+| Concurrent launches before `serve`, session discovery, service restart without CLI disconnect, recovery after forced proxy termination and fallback for an incompatible proxy version | [Shared Codex process tests](../crates/agentix/tests/shared_codex.rs) |
 | Two real Codex processes in the same directory, each matched to a different Rex block, rmux pane or tmux pane | Set `AGENTIX_TEST_CODEX_BINARY` to the native Codex path and run [native shell tests](../crates/agentix/tests/native_codex_shell.rs) with the multiplexers on `PATH`. The tests use temporary homes and private servers. |
 | macOS launchd restart with connected clients | Run `cargo test -p agentix --test shared_codex macos_launchd_restart -- --ignored` in a logged-in GUI session. The [launchd fixture](../crates/agentix/tests/support/launchd.rs) uses a temporary label and leaves the installed service alone. |
 | Shared proxy control reconnect and idle exit, preservation of foreign sockets, and separate upstream ownership | [Shared proxy tests](../crates/agentix-codex/tests/shared_proxy.rs) |

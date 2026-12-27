@@ -270,27 +270,20 @@ async fn concurrent_launches_before_service_retain_clients_across_service_restar
     assert_eq!(std::fs::symlink_metadata(&native).unwrap().ino(), inode);
 }
 
-#[cfg(target_os = "macos")]
-#[tokio::test]
-#[ignore = "requires a logged-in macOS GUI launchd domain"]
-async fn macos_launchd_restart_keeps_existing_codex_proxy_clients() {
-    let temp = tempfile::tempdir_in("/tmp").unwrap();
-    let home = temp.path();
-    let (_daemon, native, proxy) = shared_proxy_fixture(home).await;
-    let native_inode = std::fs::symlink_metadata(&native).unwrap().ino();
+async fn start_proxy(home: &Path, proxy: &Path) -> tokio::process::Child {
     let upstream =
         agentix_codex::CodexEndpoint::parse_with_codex_home("unix://", Some(&home.join("native")))
             .unwrap();
     let mut proxy_process = agentix(home)
         .args(["launch-codex-proxy", "--listen"])
-        .arg(&proxy)
+        .arg(proxy)
         .arg("--command")
         .arg(home.join("codex"))
         .spawn()
         .unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            if agentix_codex::shared_proxy_status(&proxy, &upstream)
+            if agentix_codex::shared_proxy_status(proxy, &upstream)
                 .await
                 .unwrap()
             {
@@ -302,6 +295,87 @@ async fn macos_launchd_restart_keeps_existing_codex_proxy_clients() {
     })
     .await
     .expect("isolated shared proxy did not start");
+    proxy_process
+}
+
+#[tokio::test]
+async fn new_launcher_recovers_owned_sockets_after_a_proxy_crash() {
+    let temp = tempfile::tempdir_in("/tmp").unwrap();
+    let home = temp.path();
+    let (_daemon, native, proxy) = shared_proxy_fixture(home).await;
+    let native_inode = std::fs::symlink_metadata(&native).unwrap().ino();
+    let mut process = start_proxy(home, &proxy).await;
+    let mut first = resume(&proxy, "original").await;
+    assert_proxy_thread(&mut first, 3, "original").await;
+    process.kill().await.unwrap();
+    assert!(proxy.exists());
+    assert!(agentix_codex::proxy_control_path(&proxy).exists());
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(Ok(_)) = first.next().await {}
+    })
+    .await
+    .expect("the old connection must close when the proxy dies");
+    let mut replacement = start_proxy(home, &proxy).await;
+    let mut second = resume(&proxy, "second").await;
+    assert_proxy_thread(&mut second, 3, "second").await;
+    assert_eq!(
+        std::fs::symlink_metadata(&native).unwrap().ino(),
+        native_inode
+    );
+    replacement.kill().await.unwrap();
+}
+
+#[tokio::test]
+async fn incompatible_proxy_version_preserves_the_live_listener_and_bypasses_integration() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::UnixListener;
+
+    let temp = tempfile::tempdir_in("/tmp").unwrap();
+    let home = temp.path();
+    let (_daemon, _native, proxy) = shared_proxy_fixture(home).await;
+    std::fs::create_dir_all(proxy.parent().unwrap()).unwrap();
+    let frontend = UnixListener::bind(&proxy).unwrap();
+    let control = agentix_codex::proxy_control_path(&proxy);
+    let management = UnixListener::bind(&control).unwrap();
+    let mut client = UnixStream::connect(&proxy).await.unwrap();
+    let (mut original, _) = frontend.accept().await.unwrap();
+    let greeting = tokio::spawn(async move {
+        let (mut stream, _) = management.accept().await.unwrap();
+        stream.read_u8().await.unwrap();
+        stream.write_all(b"AXCODEX0").await.unwrap();
+        management
+    });
+    let output = tokio::time::timeout(
+        Duration::from_secs(5),
+        agentix(home)
+            .args(["launch-codex", "--", "resume", "--last"])
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"resume\n--last\n");
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("incompatible Codex proxy control version")
+    );
+    let _management = greeting.await.unwrap();
+    client.write_u8(42).await.unwrap();
+    assert_eq!(original.read_u8().await.unwrap(), 42);
+    assert!(UnixStream::connect(&proxy).await.is_ok());
+    assert!(UnixStream::connect(&control).await.is_ok());
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[ignore = "requires a logged-in macOS GUI launchd domain"]
+async fn macos_launchd_restart_keeps_existing_codex_proxy_clients() {
+    let temp = tempfile::tempdir_in("/tmp").unwrap();
+    let home = temp.path();
+    let (_daemon, native, proxy) = shared_proxy_fixture(home).await;
+    let native_inode = std::fs::symlink_metadata(&native).unwrap().ino();
+    let mut proxy_process = start_proxy(home, &proxy).await;
 
     let mut first = resume(&proxy, "original").await;
     let second = resume(&proxy, "second").await;
@@ -336,7 +410,6 @@ async fn macos_launchd_restart_keeps_existing_codex_proxy_clients() {
     proxy_process.kill().await.unwrap();
 }
 
-#[cfg(target_os = "macos")]
 async fn assert_proxy_thread(socket: &mut WebSocketStream<UnixStream>, id: u32, thread: &str) {
     let request = json!({"id": id, "method": "thread/read", "params": {"threadId": thread}});
     let result = tokio::time::timeout(Duration::from_secs(5), async {
