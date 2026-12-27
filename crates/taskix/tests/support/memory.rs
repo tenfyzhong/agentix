@@ -454,6 +454,7 @@ fn memory_service_restores_read_only_notes_through_the_real_cli() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
 }
 
+#[track_caller]
 fn start_memory(cli: &Cli, expected_sources: i64) -> Daemon {
     let log = std::fs::File::create(cli.dir.path().join("recovery.log")).unwrap();
     let mut daemon = Daemon(
@@ -476,11 +477,12 @@ fn start_memory(cli: &Cli, expected_sources: i64) -> Daemon {
         }
         let exit = daemon.0.try_wait().unwrap();
         assert!(
-            exit.is_none(),
-            "memory startup for {expected_sources} sources exited with {exit:?}: {}",
+            exit.is_none() && Instant::now() < deadline,
+            "replay did not reach {expected_sources} sources (exit {exit:?}). Last status: {} {}\n{}",
+            String::from_utf8_lossy(&status.stdout),
+            String::from_utf8_lossy(&status.stderr),
             std::fs::read_to_string(cli.dir.path().join("recovery.log")).unwrap()
         );
-        assert!(Instant::now() < deadline, "replay did not complete");
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -676,13 +678,16 @@ fn memory_restore_replays_acknowledged_sources_and_rejects_a_forked_task_history
     ]);
     let config_path = cli.dir.path().join("config.toml");
     let config = std::fs::read_to_string(&config_path).unwrap();
-    std::fs::write(&config_path, format!("{config}\n[memory]\n[memory.providers.openai]\nprotocol='openai_responses'\nbase_url='http://127.0.0.1:9/v1'\n[memory.service]\npoll_interval_ms=50\n")).unwrap();
+    let config = format!(
+        "{config}\n[memory]\n[memory.providers.openai]\nprotocol='openai_responses'\nbase_url='http://127.0.0.1:9/v1'\n[memory.service]\npoll_interval_ms=50\n"
+    );
+    std::fs::write(&config_path, &config).unwrap();
     recovery_capture(&cli, "first");
     let daemon = start_memory(&cli, 1);
     let memory_path = cli.dir.path().join("memory.sqlite3");
     let old_memory = cli.dir.path().join("old-memory.sqlite3");
-    database_snapshot(&memory_path, &old_memory);
     drop(daemon);
+    database_snapshot(&memory_path, &old_memory);
     recovery_capture(&cli, "second");
     let daemon = start_memory(&cli, 2);
     // Confirm the outbox no longer exposes either receipt as pending.
@@ -697,13 +702,12 @@ fn memory_restore_replays_acknowledged_sources_and_rejects_a_forked_task_history
         }
     });
     drop(daemon);
-    // An offline snapshot safely folds a possible crash WAL before replacement.
-    let discarded = cli.dir.path().join("discarded.sqlite3");
-    database_snapshot(&memory_path, &discarded);
-    for suffix in ["-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{suffix}", memory_path.display()));
-    }
-    std::fs::copy(old_memory, &memory_path).unwrap();
+    // Restore to a separate path so the newer database and its WAL stay together.
+    std::fs::write(
+        &config_path,
+        format!("{config}\n[memory.storage]\npath={}\n", json!(old_memory)),
+    )
+    .unwrap();
     let daemon = start_memory(&cli, 2);
     let restored = cli.dir.path().join("restored");
     #[cfg(unix)]
@@ -716,7 +720,7 @@ fn memory_restore_replays_acknowledged_sources_and_rejects_a_forked_task_history
             &cli.dir.path().join("state.sqlite3"),
             &restored.join("tasks.sqlite3"),
         );
-        database_snapshot(&memory_path, &restored.join("memory.sqlite3"));
+        database_snapshot(&old_memory, &restored.join("memory.sqlite3"));
     }
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let memory = agentix_memory::MemoryStore::open_read_only(&restored.join("memory.sqlite3"))
