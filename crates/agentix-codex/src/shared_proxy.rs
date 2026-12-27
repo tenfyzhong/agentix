@@ -18,7 +18,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
-const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const IDLE_TIMEOUT: Duration = Duration::from_mins(1);
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(1);
 const CONTROL_VERSION: &[u8; 8] = b"AXCODEX1";
 const CONTROL_START: u8 = 1;
