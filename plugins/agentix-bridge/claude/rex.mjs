@@ -11,6 +11,10 @@ export function rexCandidates(env, platform = process.platform) {
     return paths;
 }
 const fail = message => failure('unsupported_method', message);
+const isSessionId = value => typeof value === 'string' && /^session:[\w-]+$/.test(value);
+export function hasRexContext(env) {
+    return /^block:[\w-]+$/.test(env.REX_BLOCK) && (env.REX_SESSION === undefined || isSessionId(env.REX_SESSION));
+}
 function localEndpoint(value) {
     const url = new URL(value);
     if (!value.startsWith('unix:///') || url.hostname || url.search || url.hash || url.pathname === '/') throw fail('Rex requires a local Unix socket endpoint');
@@ -82,7 +86,7 @@ export class RexTerminalAdapter {
     }
     async connect(signal) {
         if (this.endpoint) return;
-        if (!this.command || !this.session?.startsWith('session:') || !this.pane?.startsWith('block:')) throw fail('Start the agent inside a local Rex terminal');
+        if (!this.command || !hasRexContext(this.env)) throw fail('Start the agent inside a local Rex terminal');
         const args = ['--autostart=false', '--timeout', '2s'];
         if (this.env.REX_SERVER) args.push('-S', localEndpoint(this.env.REX_SERVER));
         const identity = JSON.parse(await this.run(this.command, [...args, 'whoami', '--json'], undefined, signal));
@@ -96,8 +100,17 @@ export class RexTerminalAdapter {
     }
     block(method, args = {}, signal) { return this.callJSON(['block', 'call', '-s', this.session, '-b', this.pane, method, JSON.stringify(args)], signal); }
     async verify(signal) {
-        const inspected = await this.callJSON(['block', 'inspect', this.pane, '-s', this.session, '--json'], signal);
+        // Newer Rex terminals inherit only the block. Never resolve via the focused pane.
+        const scope = this.session ? ['-s', this.session] : [];
+        const inspected = await this.callJSON(['block', 'inspect', this.pane, ...scope, '--json'], signal);
         if (inspected.block?.host_id !== this.host || inspected.block?.creator_name !== 'com.superlogical.terminal') throw fail('Rex block is not a local terminal');
+        // Older servers may omit IDs when the caller already supplied both.
+        const discover = this.env.REX_SESSION === undefined;
+        const { block: { block_id: block }, session_id: session } = inspected;
+        if ((discover || block !== undefined) && block !== this.pane) throw fail('Rex block identity changed');
+        if (discover && !isSessionId(session)) throw fail('Cannot identify the original Rex session');
+        if (this.session && session !== undefined && session !== this.session) throw fail('Rex session identity changed');
+        this.session ??= session;
         const process = await this.block('process', {}, signal);
         const root = process.child?.pid;
         if (!Number.isSafeInteger(root) || root <= 0 || process.last_exit != null) throw fail('Original Rex process exited');
@@ -108,12 +121,15 @@ export class RexTerminalAdapter {
         return process;
     }
     async foreground(signal) {
-        await this.verify(signal);
-        const [group, foreground] = (await this.run('ps', ['-p', String(this.pid), '-o', 'pgid=,tpgid='], undefined, signal)).trim().split(/\s+/).map(Number);
-        if (!(group > 0) || group !== foreground) throw failure('busy', 'Original agent process is not in the foreground');
+        const { child, foreground } = await this.verify(signal);
+        const [group, active, name] = (await this.run('ps', ['-p', String(this.pid), '-o', 'pgid=,tpgid=,ucomm='], undefined, signal)).trim().split(/\s+/);
+        if (!(Number(group) > 0) || group !== active) throw failure('busy', 'Original agent process is not in the foreground');
+        // A non-interactive launcher can leave login as the foreground group leader.
+        const login = foreground?.name === 'login' && foreground.pid === child.pid && foreground.pid === Number(group);
+        return { root: child.pid, command: login ? name : foreground?.name };
     }
     async inspect(signal) {
-        const process = await this.verify(signal); await this.foreground(signal);
+        const { root, command } = await this.foreground(signal);
         const size = await this.block('size', {}, signal);
         let result = await this.block('format', { format: 'vt', extra_cursor: true, max_bytes: 65536 }, signal);
         let content = result.content, offset = Buffer.byteLength(content); const deadline = Date.now() + 5000;
@@ -127,8 +143,10 @@ export class RexTerminalAdapter {
         const snapshot = decodeRexVT(content, size.rows, size.columns);
         const after = await this.block('size', {}, signal);
         if (after.rows !== size.rows || after.columns !== size.columns) throw failure('busy', 'Rex terminal resized during capture');
-        await this.foreground(signal); this.screen = snapshot.text;
-        return [String(process.child.pid), process.foreground?.name ?? '', String(snapshot.x), String(snapshot.y), '0', '0'];
+        const current = await this.foreground(signal);
+        if (current.root !== root || current.command !== command) throw failure('busy', 'Rex foreground changed during capture');
+        this.screen = snapshot.text;
+        return [String(root), command ?? '', String(snapshot.x), String(snapshot.y), '0', '0'];
     }
     async capture() { if (this.screen === undefined) throw fail('Inspect Rex before capture'); return this.screen; }
     async sendKey(key, signal) {

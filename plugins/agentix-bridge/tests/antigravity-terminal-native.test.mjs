@@ -56,7 +56,7 @@ test('native_antigravity_terminal_delivery_and_controls', { skip: !kind, timeout
         sendKey = key => rex(['-S', identity.endpoint, 'send-key', '-s', session, '-b', block, key]);
         terminalOptions = async () => {
             const state = JSON.parse(await rex(['-S', identity.endpoint, 'block', 'call', '-s', session, '-b', block, 'process']));
-            return { env: { ...process.env, REX_SERVER: identity.endpoint, REX_SESSION: session, REX_BLOCK: block }, pid: state.foreground.pid, command: executable };
+            return { env: { REX_SERVER: identity.endpoint, REX_BLOCK: block }, pid: state.foreground.pid, command: executable };
         };
     } else {
         await mux(['-f', '/dev/null', 'new-session', '-d', '-x', '100', '-y', '35', '-c', workspace, launch]);

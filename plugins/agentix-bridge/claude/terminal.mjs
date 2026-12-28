@@ -1,5 +1,5 @@
 import { agentEnvironment } from "../environment.mjs";
-import { RexTerminalAdapter } from './rex.mjs';
+import { RexTerminalAdapter, hasRexContext } from './rex.mjs';
 import { execFile } from 'node:child_process';
 import { failure } from '../protocol/errors.mjs';
 
@@ -67,4 +67,8 @@ export async function detectTerminal(options, signal) {
     return matches[0].adapter;
 }
 
-export function hasTerminalContext(env = agentEnvironment()) { return Boolean(env.TMUX_PANE || (env.REX_SESSION && env.REX_BLOCK)); }
+export function hasTerminalContext(env = agentEnvironment()) { return Boolean(env.TMUX_PANE || hasRexContext(env)); }
+
+export function matchesAgentCommand(kind, command) {
+    return command === kind || (kind === 'antigravity' && command === 'agy');
+}
