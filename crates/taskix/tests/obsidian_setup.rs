@@ -69,7 +69,7 @@ impl Fixture {
 }
 
 #[test]
-fn setup_requires_obsidian_as_a_positional_target() {
+fn setup_accepts_optional_target_and_rejects_unknown_targets() {
     let fixture = Fixture::new();
     let setup = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_taskix"))
@@ -83,9 +83,14 @@ fn setup_requires_obsidian_as_a_positional_target() {
     let help = setup(&["--help"]);
     assert!(help.status.success());
     let text = String::from_utf8(help.stdout).unwrap();
-    assert!(text.contains("<TARGET>") && text.contains("obsidian"));
-    assert!(text.contains("--no-reload"));
-    for args in [&[][..], &["codex"], &["obsidian", "extra"]] {
+    assert!(
+        text.contains("[TARGET]")
+            && text.contains("obsidian")
+            && text.contains("codex")
+            && text.contains("agy")
+    );
+    assert!(text.contains("--no-reload") && text.contains("--ref") && text.contains("--uninstall"));
+    for args in [&["unknown-host"][..], &["obsidian", "extra"]] {
         assert_eq!(setup(args).status.code(), Some(2));
     }
     assert!(!fixture.path("vault/.obsidian/plugins").exists());

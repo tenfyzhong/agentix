@@ -8,7 +8,9 @@ mod setup_completions;
 #[cfg(unix)]
 #[test]
 fn fish_completes_the_setup_target_once() {
-    setup_completions::assert_fish_setup_completion("obsidian");
+    setup_completions::assert_fish_setup_completion(&[
+        "obsidian", "codex", "agy", "claude", "pi", "omp", "opencode",
+    ]);
 }
 
 #[test]
@@ -150,7 +152,10 @@ fn bash_completes_nested_commands_options_and_paths() {
         ("taskix ta", "1", "task"),
         ("taskix set", "1", "setup"),
         ("taskix setup ob", "2", "obsidian"),
+        ("taskix setup co", "2", "codex"),
+        ("taskix setup ag", "2", "agy"),
         ("taskix setup obsidian --no", "3", "--no-reload"),
+        ("taskix setup agy --re", "3", "--ref"),
         ("taskix task cl", "2", "claim"),
         ("taskix task start --le", "3", "--lease-token"),
         ("taskix plan create --fi", "3", "--file"),

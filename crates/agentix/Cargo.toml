@@ -15,6 +15,7 @@ agentix-rmux = { path = "../agentix-rmux" }
 agentix-tmux = { path = "../agentix-tmux" }
 agentix-rex = { path = "../agentix-rex" }
 agentix-slack = { path = "../agentix-slack" }
+agentix-setup = { path = "../agentix-setup" }
 agentix-task = { path = "../agentix-task" }
 agentix-codex = { path = "../agentix-codex" }
 agentix-core = { path = "../agentix-core" }

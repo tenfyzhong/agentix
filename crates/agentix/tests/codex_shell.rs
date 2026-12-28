@@ -76,7 +76,7 @@ fn checked(output: Output) -> Output {
 }
 
 #[test]
-fn setup_requires_codex_as_a_positional_target() {
+fn setup_accepts_optional_target_and_rejects_unknown_targets() {
     let fixture = ShellHome::new();
     let setup = |args: &[&str]| {
         fixture
@@ -87,9 +87,9 @@ fn setup_requires_codex_as_a_positional_target() {
             .unwrap()
     };
     let help = String::from_utf8(checked(setup(&["--help"])).stdout).unwrap();
-    assert!(help.contains("<TARGET>") && help.contains("codex"));
-    assert!(help.contains("--shell") && help.contains("--uninstall"));
-    for args in [&[][..], &["obsidian"], &["codex", "extra"]] {
+    assert!(help.contains("[TARGET]") && help.contains("codex") && help.contains("agy"));
+    assert!(help.contains("--shell") && help.contains("--uninstall") && help.contains("--ref"));
+    for args in [&["obsidian"][..], &["codex", "extra"]] {
         assert_eq!(setup(args).status.code(), Some(2));
     }
     assert!(!fixture.shim().exists());

@@ -32,11 +32,17 @@ _agentix() {
         case $line[1] in
             (setup)
 _arguments "${_arguments_options[@]}" : \
-'--shell=[Override automatic shell detection]:SHELL:(bash zsh fish)' \
-'--uninstall[Remove the integration for the selected shell]' \
+'--shell=[Override automatic shell detection for Codex shell integration]:SHELL:(bash zsh fish)' \
+'--ref=[Git branch or release tag to install or update plugins from]:REF:_default' \
+'--uninstall[Remove the integration(s) instead of installing or updating]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
-':target:((codex\:"Connect interactive Codex sessions to Agentix through a PATH entry"))' \
+'::target -- Integration target (omit to configure all detected hosts):((codex\:"Connect interactive Codex sessions to Agentix through a PATH wrapper"
+agy\:"Install or update the Agentix Bridge plugin for Antigravity CLI (agy)"
+claude\:"Install or update the Agentix Bridge plugin for Claude Code"
+pi\:"Install or update the Agentix Bridge plugin for Pi"
+omp\:"Install or update the Agentix Bridge plugin for OMP"
+opencode\:"Install or update the Agentix Bridge TUI plugin for \`OpenCode\`"))' \
 && ret=0
 ;;
 (launch-codex)
@@ -350,7 +356,7 @@ esac
 (( $+functions[_agentix_commands] )) ||
 _agentix_commands() {
     local commands; commands=(
-'setup:Install or remove a shell integration' \
+'setup:Install, update, or remove Agentix integrations and host plugins' \
 'launch-codex:' \
 'launch-codex-proxy:' \
 'env:Print configured environment exports for the calling shell' \
@@ -486,7 +492,7 @@ _agentix__subcmd__env_commands() {
 (( $+functions[_agentix__subcmd__help_commands] )) ||
 _agentix__subcmd__help_commands() {
     local commands; commands=(
-'setup:Install or remove a shell integration' \
+'setup:Install, update, or remove Agentix integrations and host plugins' \
 'launch-codex:' \
 'launch-codex-proxy:' \
 'env:Print configured environment exports for the calling shell' \

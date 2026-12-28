@@ -12,7 +12,21 @@ Install `agy`, Node.js, Agentix and Taskix, then complete agy's normal sign-in a
 initial setup in your own terminal. Start `agy` in tmux, rmux or Rex for remote
 input and controls. Existing login and theme settings remain in your home.
 
-Install both plugins directly from GitHub; no Agentix checkout or Make is required:
+Install or update both plugins with the built-in CLI setup commands (which
+reuse a local Git checkout cache via incremental `git fetch` instead of cloning
+every time):
+
+```sh
+agentix setup agy
+taskix setup agy
+agy plugin list --json
+```
+
+Pass `--uninstall` to remove them (`agentix setup agy --uninstall`,
+`taskix setup agy --uninstall`), or omit `agy` (`agentix setup`, `taskix setup`)
+to configure all detected hosts at once.
+
+Alternatively, install both plugins directly from GitHub; no Agentix checkout or Make is required:
 
 ```sh
 agy plugin install https://github.com/tenfyzhong/agentix/tree/main/plugins/taskix-manager

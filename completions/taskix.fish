@@ -46,7 +46,7 @@ complete -c taskix -n "__fish_taskix_needs_command" -f -a "memory" -d 'Maintain 
 complete -c taskix -n "__fish_taskix_needs_command" -f -a "conversation" -d 'Inspect and attach session discussion turns'
 complete -c taskix -n "__fish_taskix_needs_command" -f -a "completions" -d 'Print a shell completion script without loading task configuration'
 complete -c taskix -n "__fish_taskix_needs_command" -f -a "init" -d 'Create configuration, initialize `SQLite` storage, and generate task documents'
-complete -c taskix -n "__fish_taskix_needs_command" -f -a "setup" -d 'Install and configure a local integration'
+complete -c taskix -n "__fish_taskix_needs_command" -f -a "setup" -d 'Install, update, or remove Taskix integrations and host plugins'
 complete -c taskix -n "__fish_taskix_needs_command" -f -a "obsidian" -d 'Inspect and synchronize registered Obsidian notes'
 complete -c taskix -n "__fish_taskix_needs_command" -f -a "doctor" -d 'Check service configuration, availability, Plan files and document synchronization'
 complete -c taskix -n "__fish_taskix_needs_command" -f -a "status" -d 'Inspect task management, Memory, Decisions and metrics availability'
@@ -897,6 +897,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand init" -l idempotency-key -
 complete -c taskix -n "__fish_taskix_using_subcommand init" -l json
 complete -c taskix -n "__fish_taskix_using_subcommand init" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand init" -s h -l help -d 'Print help'
+complete -c taskix -n "__fish_taskix_using_subcommand setup" -l ref -d 'Git branch or release tag to install or update plugins from' -r
 complete -c taskix -n "__fish_taskix_using_subcommand setup" -l config -r -F
 complete -c taskix -n "__fish_taskix_using_subcommand setup" -l project -r
 complete -c taskix -n "__fish_taskix_using_subcommand setup" -l actor -r
@@ -907,6 +908,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand setup" -l lease-token -r
 complete -c taskix -n "__fish_taskix_using_subcommand setup" -l expect-revision -r
 complete -c taskix -n "__fish_taskix_using_subcommand setup" -l idempotency-key -r
 complete -c taskix -n "__fish_taskix_using_subcommand setup" -l no-reload -d 'Skip Obsidian CLI calls. Close Obsidian before setup and reopen it afterward'
+complete -c taskix -n "__fish_taskix_using_subcommand setup" -l uninstall -d 'Remove host plugin(s) instead of installing or updating'
 complete -c taskix -n "__fish_taskix_using_subcommand setup" -l json
 complete -c taskix -n "__fish_taskix_using_subcommand setup" -l offline -d 'Access local storage directly for maintenance when the service is stopped'
 complete -c taskix -n "__fish_taskix_using_subcommand setup" -s h -l help -d 'Print help (see more with \'--help\')'
@@ -1999,7 +2001,7 @@ complete -c taskix -n "__fish_taskix_using_subcommand help; and not __fish_seen_
 complete -c taskix -n "__fish_taskix_using_subcommand help; and not __fish_seen_subcommand_from env issue milestone serve reload memory conversation completions init setup obsidian doctor status sync project job task plan context routing hook event help" -f -a "conversation" -d 'Inspect and attach session discussion turns'
 complete -c taskix -n "__fish_taskix_using_subcommand help; and not __fish_seen_subcommand_from env issue milestone serve reload memory conversation completions init setup obsidian doctor status sync project job task plan context routing hook event help" -f -a "completions" -d 'Print a shell completion script without loading task configuration'
 complete -c taskix -n "__fish_taskix_using_subcommand help; and not __fish_seen_subcommand_from env issue milestone serve reload memory conversation completions init setup obsidian doctor status sync project job task plan context routing hook event help" -f -a "init" -d 'Create configuration, initialize `SQLite` storage, and generate task documents'
-complete -c taskix -n "__fish_taskix_using_subcommand help; and not __fish_seen_subcommand_from env issue milestone serve reload memory conversation completions init setup obsidian doctor status sync project job task plan context routing hook event help" -f -a "setup" -d 'Install and configure a local integration'
+complete -c taskix -n "__fish_taskix_using_subcommand help; and not __fish_seen_subcommand_from env issue milestone serve reload memory conversation completions init setup obsidian doctor status sync project job task plan context routing hook event help" -f -a "setup" -d 'Install, update, or remove Taskix integrations and host plugins'
 complete -c taskix -n "__fish_taskix_using_subcommand help; and not __fish_seen_subcommand_from env issue milestone serve reload memory conversation completions init setup obsidian doctor status sync project job task plan context routing hook event help" -f -a "obsidian" -d 'Inspect and synchronize registered Obsidian notes'
 complete -c taskix -n "__fish_taskix_using_subcommand help; and not __fish_seen_subcommand_from env issue milestone serve reload memory conversation completions init setup obsidian doctor status sync project job task plan context routing hook event help" -f -a "doctor" -d 'Check service configuration, availability, Plan files and document synchronization'
 complete -c taskix -n "__fish_taskix_using_subcommand help; and not __fish_seen_subcommand_from env issue milestone serve reload memory conversation completions init setup obsidian doctor status sync project job task plan context routing hook event help" -f -a "status" -d 'Inspect task management, Memory, Decisions and metrics availability'
@@ -2117,4 +2119,4 @@ complete -c taskix -n "__fish_taskix_using_subcommand help; and __fish_seen_subc
 complete -c taskix -n "__fish_taskix_using_subcommand help; and __fish_seen_subcommand_from event" -f -a "policy" -d 'Inspect or configure automatic Taskix-owned event retention'
 complete -c taskix -n "__fish_taskix_using_subcommand help; and __fish_seen_subcommand_from event" -f -a "maintain" -d 'Preview historical payload compaction and optional age-based pruning'
 complete -c taskix -n "__fish_taskix_using_subcommand help; and __fish_seen_subcommand_from event" -f -a "list" -d 'List events after a sequence cursor, optionally filtered by Job and limited in count'
-complete -c taskix -n "__fish_taskix_using_subcommand setup; and not __fish_seen_subcommand_from obsidian" -f -a "obsidian"
+complete -c taskix -n "__fish_taskix_using_subcommand setup; and not __fish_seen_subcommand_from obsidian codex agy claude pi omp opencode" -f -a "obsidian codex agy claude pi omp opencode"
