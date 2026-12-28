@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { classifyDiscussionTurns, withDecisionMetrics } from "./jev.mjs";
-import { assignmentFromPrompt, transcriptConversation, recordMessages } from "./conversation.mjs";
+import { assignmentFromPrompt, codexSideConversation, transcriptConversation, recordMessages } from "./conversation.mjs";
 
 export function discussionNotice(turn, { structuredTool = false, explicitIdentity = structuredTool } = {}) {
     const target = '{"title":"delivery title","goal":"acceptance goal","prompt":"current verbatim prompt","job_id":"existing Job only"}';
@@ -22,7 +22,9 @@ export function discussionNotice(turn, { structuredTool = false, explicitIdentit
 export async function stageTranscript(event, runner, options, directory = join(tmpdir(), `taskix-discussion-${process.getuid?.() ?? "user"}`), captureOptions = {}) {
     if (!event.transcript_path) return;
     const transcript = await realpath(event.transcript_path).catch(() => event.transcript_path);
-    const key = createHash("sha256").update(JSON.stringify([selectedTaskixConfig(options.config), options.session, transcript, captureOptions.parentSessionId])).digest("hex");
+    const side = captureOptions.structuredTool && await codexSideConversation(transcript, options.session);
+    const parentSessionId = side?.parentSessionId;
+    const key = createHash("sha256").update(JSON.stringify([selectedTaskixConfig(options.config), options.session, transcript, parentSessionId])).digest("hex");
     const path = join(directory,`${key}.capture.json`);
     let receipt;
     try { receipt = JSON.parse(await readFile(path,"utf8")); } catch {}
@@ -30,8 +32,7 @@ export async function stageTranscript(event, runner, options, directory = join(t
     if (initial && event.turn_id && receipt?.turn === event.turn_id && receipt.expires > Date.now()) return;
     const capture = await transcriptConversation(event.transcript_path,{currentOnly:true,sessionId:options.session});
     if (!capture.turn_id || !capture.messages.length) return;
-    const { parentSessionId } = captureOptions;
-    if (parentSessionId && event.turn_id && event.turn_id !== capture.turn_id) return;
+    if (side && event.turn_id && event.turn_id !== capture.turn_id) return;
     if (initial && receipt?.turn === capture.turn_id && receipt.expires > Date.now()) return;
     const output = capture.messages.findLast(message => message.role === "assistant");
     if (output && Number.isSafeInteger(event.completed_at_ms)) output.completed_at_ms ??= event.completed_at_ms;
@@ -50,7 +51,7 @@ export async function stageTranscript(event, runner, options, directory = join(t
             await writeFile(temporary,JSON.stringify({turn:capture.turn_id,expires:Date.now()+3600000}),{mode:0o600});
             await rename(temporary,path);
         } finally { await rm(temporary,{force:true}); }
-        if (!parentSessionId) return discussionNotice(capture.turn_id, captureOptions);
+        return discussionNotice(capture.turn_id, captureOptions);
     }
 }
 

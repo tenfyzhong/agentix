@@ -26,11 +26,10 @@ does not need a socket address in the plugin manifest or a `taskix` executable
 on its PATH. Requests report a missing service and discover the endpoint again
 on the next call.
 
-When a saved Codex `/btw` side conversation has a parent Job in the same
-tracked Project, Taskix creates a child Job on the first captured question.
-Later turns reuse that child Job. Its Obsidian note links to the parent and
-records the side conversation's questions and answers. If no parent Job can
-be resolved, the turn is staged in the side session as a discussion draft.
+Codex `/btw` uses the standard Taskix workflow in its own session. Discussion
+stays in drafts. Tracked work uses the same Tasks, Plans, and review policy
+as a primary session. A new Job links to the parent Job when Taskix can
+identify it in the same Project. Upgrade the plugin and service together.
 
 ## Decision configuration
 
