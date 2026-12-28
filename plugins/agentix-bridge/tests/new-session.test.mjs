@@ -2,6 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { NativeSessionControl } from '../new-session.mjs';
 
+test('antigravity_new_accepts_the_installed_binary_name', async () => {
+    const calls = [];
+    const terminal = { inspect: async () => ['1', 'antigravity', '2', '2', '0', '0'], foreground: async () => {},
+        sendKey: async key => calls.push(key), sendText: async text => calls.push(text) };
+    const control = new NativeSessionControl('antigravity', { resolve: async () => terminal, ready: async () => {} });
+    await control.newSession(() => false);
+    assert.deepEqual(calls, ['/new', 'Enter']);
+});
+
 for (const kind of ['omp', 'claude', 'antigravity']) {
     test(`${kind}: native new validates pane, stops and submits only its fixed command`, async () => {
         const calls = []; let busy = true;

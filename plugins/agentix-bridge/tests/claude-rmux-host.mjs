@@ -1,7 +1,8 @@
 // A deterministic terminal host for exercising real rmux input without a model.
 import { writeFileSync } from 'node:fs';
 const codex = process.argv[4] === 'codex';
-process.title = codex ? 'codex' : 'claude';
+const antigravity = process.argv[4] === 'antigravity';
+process.title = process.argv[4] || 'claude';
 process.stdin.setRawMode(true);
 process.stdin.setEncoding('utf8');
 let input = process.argv[3] ?? '', pasting = false, pending = '', burstUntil = 0, drawTimer;
@@ -15,6 +16,10 @@ function typed() {
 }
 function render() {
     const rows = input.split('\n');
+    if (antigravity) {
+        process.stdout.write('\x1b[2J\x1b[H──────────\n> \n───── ctx 36% ──\n-- INSERT -- ? for shortcuts    Gemini\x1b[2;3H\x1b[?2004h');
+        return;
+    }
     if (codex) {
         if (checkoutPicker) {
             process.stdout.write('\x1b[2J\x1b[HWhere should the new conversation run?\n\n' + (newWorktree ? '  ' : '› ') + '1. Current checkout  Keep using the current working directory\n' + (newWorktree ? '› ' : '  ') + '2. New worktree  Create an isolated managed checkout\n' + `\x1b[${newWorktree ? 4 : 3};1H`);

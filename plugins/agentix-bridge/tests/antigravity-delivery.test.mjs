@@ -15,6 +15,22 @@ test('antigravity_delivery_verifies_composer_then_pastes_and_submits', async () 
     const f = fixture(); await f.delivery.send({ text: 'hello\nworld' });
     assert.deepEqual(f.calls, [['load', 'hello\nworld'], ['paste'], ['key', 'Enter'], ['clear']]);
 });
+test('antigravity_delivery_recognizes_the_installed_binary_name', async () => {
+    const f = fixture({ inspect: async () => ['42', 'antigravity', '2', '2', '0', '0'] });
+    await f.delivery.send({ text: 'hello' });
+});
+test('antigravity_context_meter_preserves_drafts_and_rejects_unrelated_borders', async () => {
+    const f = fixture({ capture: async () => 'Antigravity CLI\n────\n> draft\n──── ctx 36% ──\n? for shortcuts    Gemini' });
+    assert.equal(await f.delivery.draft(), 'draft');
+    await assert.rejects(f.delivery.send({ text: 'hello' }), /draft/);
+    f.terminal.capture = async () => 'Antigravity CLI\n────\n>\n──── dialog ──\n? for shortcuts    Gemini';
+    await assert.rejects(f.delivery.send({ text: 'hello' }), /input must be empty/);
+    assert.deepEqual(f.calls, []);
+});
+test('antigravity_stop_recognizes_the_idle_context_meter', async () => {
+    const f = fixture({ capture: async () => '──── ctx 36% ──\n  ⎿  Interrupted · What should Antigravity CLI do instead?\n────\n>\n──── ctx 100% ──\n? for shortcuts    Gemini' });
+    assert.deepEqual(await f.delivery.stop(), { interrupted: true });
+});
 test('antigravity_delivery_refuses_drafts_dialogs_normal_mode_and_foreign_processes', async () => {
     for (const overrides of [
         { capture: async () => 'Antigravity CLI\n────────────────\n> draft\n────────────────\n-- INSERT --' },

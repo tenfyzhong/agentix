@@ -1,4 +1,5 @@
 import { failure } from './protocol/errors.mjs';
+import { matchesAgentCommand } from './claude/terminal.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 /** Restricted terminal control. No caller-supplied command or shell text. */
@@ -9,7 +10,7 @@ export class NativeSessionControl {
     }
     async verify(terminal) {
         const [, command, , , mode, dead] = await terminal.inspect();
-        if (command !== (this.kind === 'antigravity' ? 'agy' : this.kind) || mode !== '0' || dead !== '0') throw failure('busy', 'Original agent is not the active terminal pane');
+        if (!matchesAgentCommand(this.kind, command) || mode !== '0' || dead !== '0') throw failure('busy', 'Original agent is not the active terminal pane');
         await terminal.foreground();
     }
     async newSession(busy) {

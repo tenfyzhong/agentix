@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { TerminalAdapter, detectTerminal } from '../claude/terminal.mjs';
+import { TerminalAdapter, detectTerminal, matchesAgentCommand } from '../claude/terminal.mjs';
 import { failure } from '../protocol/errors.mjs';
+
+const contextBorder = /^(─{3,}) ctx (?:100|\d{1,2})% ──[ \t]*$/;
 
 /** Native agy input, using shared multiplexer drivers and agy-specific readiness checks. */
 export class AntigravityDelivery {
@@ -16,7 +18,7 @@ export class AntigravityDelivery {
     }
     async verify(terminal, signal) {
         const state = await terminal.inspect(signal);
-        if (state[1] !== 'agy' || state[4] !== '0' || state[5] !== '0') throw failure('busy', 'Original Antigravity process is not the active terminal pane');
+        if (!matchesAgentCommand('antigravity', state[1]) || state[4] !== '0' || state[5] !== '0') throw failure('busy', 'Original Antigravity process is not the active terminal pane');
         await terminal.foreground(signal);
         return state;
     }
@@ -30,7 +32,7 @@ export class AntigravityDelivery {
         const border = line => /^─{3,}\s*$/.test(line ?? '');
         let top = row - 1, bottom = row + 1;
         while (top >= 0 && !border(lines[top])) top--;
-        while (bottom < lines.length && !border(lines[bottom])) bottom++;
+        while (bottom < lines.length && !border(lines[bottom]) && !contextBorder.test(lines[bottom])) bottom++;
         if (!Number.isInteger(row) || top < 0 || bottom >= lines.length || !/^>(?:\s|$)/.test(lines[top + 1] ?? '') ||
             !Number.isInteger(Number(x)) || Number(x) < (row === top + 1 ? 2 : 0) ||
             /-- (?:NORMAL|VISUAL) --/.test(screen)) {
@@ -78,7 +80,7 @@ export class AntigravityDelivery {
         for (let attempt = 0; attempt < 20; attempt++) {
             await this.delay(100);
             await this.verify(terminal);
-            const screen = await terminal.capture();
+            const screen = (await terminal.capture()).split('\n').map(line => line.replace(contextBorder, '$1')).join('\n');
             if (/\n?\s*⎿\s+Interrupted · What should Antigravity CLI do instead\?\n─{3,}\n>[^\n]*\n─{3,}\n(?:-- INSERT -- )?\? for shortcuts[^\S\n]{2,}\S[^\n]*\s*$/.test(screen)) {
                 return { interrupted: true };
             }
