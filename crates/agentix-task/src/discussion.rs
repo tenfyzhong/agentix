@@ -22,6 +22,9 @@ pub(crate) async fn prepare(
     now: i64,
 ) -> Result<()> {
     let command = required(request, "command")?;
+    if command == "job.create" && request["parent_job"].is_null() {
+        return prepare_parent(conn, request, options).await;
+    }
     if command == "session.start" {
         expire(conn, now).await?;
     }
@@ -87,14 +90,54 @@ pub(crate) async fn prepare(
         let position: i64 = existing.as_ref().unwrap().get("position");
         prepare_bound_turn(conn, request, &job, position, messages).await?;
     } else {
-        // A normal draft needs an explicit attachment. A side chat can bind only to its own Job.
         ensure!(
             request["job"].is_null(),
             "conflict: bind the turn before recording into a Job"
         );
-        if !prepare_side_chat(conn, request, messages, now).await? {
-            request["command"] = json!("session.stage");
+        // Pin the parent at capture time without taking ownership of either session.
+        if existing.is_none()
+            && let Some(parent_session) = request["parent_session_id"].as_str()
+            && !parent_session.is_empty()
+            && parent_session != session
+            && let Some(project) = request["project"]
+                .as_str()
+                .or(request["project_hint"].as_str())
+            && let Some(parent) =
+                crate::scoped::side_chat_parent(conn, project, parent_session, now).await?
+        {
+            sqlx::query("INSERT INTO discussion_parents(position,job_id) SELECT position,? FROM discussion_turns WHERE session_id=? AND turn_id=?")
+                .bind(parent).bind(&session).bind(&turn).execute(conn).await?;
         }
+        request["command"] = json!("session.stage");
+    }
+    Ok(())
+}
+
+async fn prepare_parent(
+    conn: &mut SqliteConnection,
+    request: &mut Value,
+    options: &WriteOptions,
+) -> Result<()> {
+    let (Some(session), Some(turns)) = (options.session_ref.as_deref(), selected_turns(request)?)
+    else {
+        return Ok(());
+    };
+    // Match the earliest selected draft, just as we do for the Job prompt.
+    let parent: Option<String> = sqlx::query_scalar(
+        "SELECT j.id FROM discussion_turns d
+         JOIN discussion_parents p ON p.position=d.position
+         JOIN jobs j ON j.id=p.job_id
+         WHERE d.session_id=? AND d.turn_id IN (SELECT value FROM json_each(?))
+           AND d.job_id IS NULL AND j.project_id=? AND json_extract(j.data,'$.archived_at') IS NULL
+         ORDER BY d.position LIMIT 1",
+    )
+    .bind(session)
+    .bind(json!(turns).to_string())
+    .bind(required(request, "project")?)
+    .fetch_optional(conn)
+    .await?;
+    if let Some(parent) = parent {
+        request["parent_job"] = json!(parent);
     }
     Ok(())
 }
@@ -117,86 +160,22 @@ async fn prepare_bound_turn(
     Ok(())
 }
 
-async fn prepare_side_chat(
-    conn: &mut SqliteConnection,
-    request: &mut Value,
-    messages: Vec<Value>,
-    now: i64,
-) -> Result<bool> {
-    let (Some(parent_session), Some(project)) = (
-        request["parent_session_id"].as_str(),
-        request["project"]
-            .as_str()
-            .or(request["project_hint"].as_str()),
-    ) else {
-        return Ok(false);
-    };
-    let session = required(request, "session")?;
-    let turn = required(request, "turn_id")?;
-    if parent_session.is_empty() || parent_session == session {
-        return Ok(false);
-    }
-    // Resolve an existing child first so subsequent parent activity cannot
-    // move an ongoing side conversation to a different Job.
-    let existing: Option<(String, bool)> = sqlx::query_as(
-        "SELECT id,json_extract(data,'$.status')='ACTIVE' AND json_extract(data,'$.archived_at') IS NULL
-         FROM jobs WHERE json_extract(data,'$.session_id')=? AND project_id=?
-           AND json_extract(data,'$.parent_job_id') IS NOT NULL ORDER BY rowid LIMIT 1",
-    )
-    .bind(session).bind(project).fetch_optional(&mut *conn).await?;
-    if let Some((job, active)) = existing {
-        if !active {
-            return Ok(false);
-        }
-        let position = bind_turn(conn, session, turn, &job, project).await?;
-        sqlx::query("UPDATE discussion_sessions SET revision=revision+1 WHERE session_id=?")
-            .bind(session)
-            .execute(&mut *conn)
-            .await?;
-        prepare_bound_turn(conn, request, &job, position, messages).await?;
-        return Ok(true);
-    }
-    let Some(prompt) = messages
-        .iter()
-        .find(|m| m["role"] == "user")
-        .and_then(|m| m["text"].as_str())
-    else {
-        return Ok(false);
-    };
-    let Some(parent) = crate::scoped::side_chat_parent(conn, project, parent_session, now).await?
-    else {
-        return Ok(false);
-    };
-    let title: String = prompt
-        .lines()
-        .next()
-        .unwrap_or(prompt)
-        .trim()
-        .chars()
-        .take(60)
-        .collect();
-    *request = json!({"command":"job.create","project":project,"parent_job":parent,
-        "title":format!("BTW {title}"),"prompt":prompt,"review_policy":"none","conversation_turns":[turn]});
-    Ok(true)
-}
-
 async fn bind_turn(
     conn: &mut SqliteConnection,
     session: &str,
     turn: &str,
     job: &str,
     project: &str,
-) -> Result<i64> {
+) -> Result<()> {
     crate::memory_source::stage(conn, session, turn, Some(project), None, Some(job)).await?;
     crate::memory_source::bind_published_turn(conn, session, turn, job).await?;
-    Ok(sqlx::query_scalar(
-        "UPDATE discussion_turns SET job_id=? WHERE session_id=? AND turn_id=? RETURNING position",
-    )
-    .bind(job)
-    .bind(session)
-    .bind(turn)
-    .fetch_one(conn)
-    .await?)
+    sqlx::query("UPDATE discussion_turns SET job_id=? WHERE session_id=? AND turn_id=?")
+        .bind(job)
+        .bind(session)
+        .bind(turn)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 fn merge_turn_messages(messages: &mut Vec<Value>, incoming: &[Value]) -> Result<bool> {

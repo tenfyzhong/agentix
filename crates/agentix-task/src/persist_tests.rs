@@ -287,7 +287,7 @@ async fn schema_nineteen_migrates_workspace_paths_and_preserves_history_and_curs
         .fetch_one(&migrated.pool)
         .await
         .unwrap();
-    assert_eq!(version, 28);
+    assert_eq!(version, 29);
     assert!(
         migrated
             .events(None, 0, 100)
@@ -575,7 +575,7 @@ async fn schema_sixteen_and_seventeen_upgrade_to_relative_document_paths() {
             .fetch_one(&reopened.pool)
             .await
             .unwrap();
-        assert_eq!(version, 28);
+        assert_eq!(version, 29);
         assert_eq!(
             reopened.snapshot().await.unwrap().projects,
             snapshot.projects
@@ -628,7 +628,7 @@ async fn assert_schema_fifteen_upgrade(has_memory: bool) {
         .fetch_one(&store.pool)
         .await
         .unwrap();
-    assert_eq!(version, 28);
+    assert_eq!(version, 29);
     assert!(
         store.event_policy(None, None, None).await.unwrap()["enabled"]
             .as_bool()
@@ -813,6 +813,29 @@ async fn current_schema_open_does_not_wait_for_existing_writer() {
 }
 
 #[tokio::test]
+async fn schema_twenty_eight_adds_draft_parents_without_rewriting_jobs() {
+    let (dir, store, snapshot) = fixture().await;
+    sqlx::raw_sql("DROP TABLE IF EXISTS discussion_parents; PRAGMA user_version=28;")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    store.pool.close().await;
+    store.maintenance_pool.close().await;
+    let reopened = Store::open(&dir.path().join("tasks.sqlite3"))
+        .await
+        .unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM discussion_parents")
+        .fetch_one(&reopened.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    assert_eq!(
+        json!(reopened.snapshot().await.unwrap().jobs),
+        json!(snapshot.jobs)
+    );
+}
+
+#[tokio::test]
 async fn schema_twenty_six_upgrades_project_merge_storage_without_data_loss() {
     for had_merges in [false, true] {
         let (dir, store, snapshot) = fixture().await;
@@ -857,7 +880,7 @@ async fn schema_twenty_six_upgrades_project_merge_storage_without_data_loss() {
                 .fetch_one(&reopened.pool)
                 .await
                 .unwrap();
-            assert_eq!(version, 28);
+            assert_eq!(version, 29);
             let reader = Store::open_read_only(&path).await.unwrap();
             assert_eq!(reader.snapshot().await.unwrap().projects, snapshot.projects);
             reader.pool.close().await;

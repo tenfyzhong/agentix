@@ -154,12 +154,15 @@ Codex loads the lifecycle and Interrupt events from [hooks/codex.json](../plugin
 
 Codex also loads the bundled [Taskix MCP tool](../plugins/taskix-manager/codex/server.mjs) for explicit agent reads, writes, and decision checkpoints. The tool shares the hook's IPC endpoint discovery. It discovers the private socket or Windows loopback descriptor for `TASKIX_CONFIG` or the default configuration on each request. It uses the current Codex session and worktree for lease and project scope. Service failures reach the tool caller without a CLI fallback.
 
-For a saved `/btw` side conversation, the hook reads the Codex rollout's
-`tui_side_chat` source and parent session. On the first captured question,
-Taskix resolves the parent session's Job in the same tracked Project and
-creates a child Job. It reuses the child on subsequent turns and projects
-the discussion and a `parent_job` link to the child's Obsidian note. The
-normal Job routing and lease hooks apply to the primary conversation.
+Codex `/btw` runs the same routing, lease, and completion hooks as a primary
+session, using the side thread's own session and turn IDs. Discussion stays
+in drafts until the agent selects turns for tracked work. For a saved
+`tui_side_chat` rollout, the hook also sends the parent session ID. Taskix
+resolves the parent Job in the same Project when it first stages the turn.
+Schema 29 stores that optional link in `discussion_parents`. When `job.begin`
+creates a Job and its Tasks, the earliest selected turn with a valid parent
+supplies the Obsidian `parent_job` link. The link grants no lease or assignment.
+Later prompts go through routing again. Upgrading leaves historical Jobs unchanged.
 
 | Configured host event | Commands | Plugin behavior |
 | --- | --- | --- |

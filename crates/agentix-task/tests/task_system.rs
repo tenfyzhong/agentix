@@ -76,7 +76,7 @@ struct Fixture {
 }
 
 #[tokio::test]
-async fn codex_side_chat_records_into_one_linked_job() {
+async fn codex_side_chat_stages_until_explicit_intake_and_preserves_parent() {
     let f = Fixture::new().await;
     let parent = f
         .service
@@ -92,6 +92,7 @@ async fn codex_side_chat_records_into_one_linked_job() {
         .result;
     let parent_id = parent["id"].as_str().unwrap();
     let options = WriteOptions {
+        actor_ref: "agent:codex:side-chat".into(),
         session_ref: Some("side-chat".into()),
         ..WriteOptions::default()
     };
@@ -105,36 +106,81 @@ async fn codex_side_chat_records_into_one_linked_job() {
             "parent_session_id":"main-chat","turn_id":turn,"messages":messages})
     };
     let first = capture("turn-1", "Why do we need this?", None);
-    // Concurrent callbacks for one turn must create a single child.
+    // Duplicate callbacks must leave one draft and no empty Job.
     let (a, b) = tokio::join!(
         f.service.execute(first.clone(), options.clone()),
         f.service.execute(first, options.clone()),
     );
-    let a = a.unwrap().result;
-    let b = b.unwrap().result;
-    let child_id = a["job_id"].as_str().expect("side chat gets a Job");
-    assert_eq!(b["job_id"], child_id);
+    for result in [a.unwrap().result, b.unwrap().result] {
+        assert_eq!(result["staged"], true);
+        assert!(result["job_id"].is_null());
+    }
+    let drafts = f
+        .service
+        .store()
+        .discussion_list("side-chat", 0, 10)
+        .await
+        .unwrap();
+    assert_eq!(drafts["turns"].as_array().unwrap().len(), 1);
+    let request = json!({
+        "command": "job.create", "project": f.project, "title": "Fix the failure",
+        "review_policy": "required", "conversation_turns": ["turn-1"],
+        "conversation_revision": drafts["revision"],
+        "workflow": {
+            "project": f.project, "claim": "fix",
+            "tasks": [{"key": "fix", "title": "Fix the failure", "depends_on": []}]
+        }
+    });
+    let intake = f
+        .service
+        .execute(request, options.clone())
+        .await
+        .unwrap()
+        .result;
+    let child_id = intake["job"]["id"].as_str().unwrap();
     assert_ne!(child_id, parent_id);
+    assert_eq!(intake["job"]["review_policy"], "required");
+    assert_eq!(intake["task"]["phase"], "PLANNING");
+    assert_eq!(intake["task"]["lease"]["session_ref"], "side-chat");
 
-    for message in [
-        capture("turn-1", "Why do we need this?", Some("The side answer.")),
-        capture(
-            "turn-2",
-            "What happens next?",
-            Some("The follow-up answer."),
-        ),
-    ] {
+    let reply = capture("turn-1", "Why do we need this?", Some("The side answer."));
+    for _ in 0..2 {
         let result = f
             .service
-            .execute(message, options.clone())
+            .execute(reply.clone(), options.clone())
             .await
             .unwrap()
             .result;
         assert_eq!(result["job_id"], child_id);
     }
+    let next = capture(
+        "turn-2",
+        "What happens next?",
+        Some("The follow-up answer."),
+    );
+    let staged = f
+        .service
+        .execute(next, options.clone())
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(staged["staged"], true);
     let child = f.service.store().job_record(child_id).await.unwrap();
-    let persisted = serde_json::to_value(&child).unwrap();
-    assert_eq!(persisted["parent_job_id"], parent_id);
+    assert_eq!(child.conversation.len(), 2);
+    f.service
+        .execute(
+            json!({"command":"conversation.attach","job":child_id,"conversation_turns":["turn-2"]}),
+            options,
+        )
+        .await
+        .unwrap();
+    verify_side_chat_link(&f, child_id, &parent).await;
+}
+
+async fn verify_side_chat_link(f: &Fixture, child_id: &str, parent: &Value) {
+    let parent_id = parent["id"].as_str().unwrap();
+    let child = f.service.store().job_record(child_id).await.unwrap();
+    assert_eq!(child.parent_job_id.as_deref(), Some(parent_id));
     assert_eq!(child.prompt, "Why do we need this?");
     assert_eq!(child.conversation.len(), 4);
     assert!(
@@ -152,13 +198,12 @@ async fn codex_side_chat_records_into_one_linked_job() {
             .revision,
         parent["revision"].as_i64().unwrap()
     );
-    let note = std::fs::read_to_string(
-        f.service
-            .config()
-            .document_path(std::path::Path::new(&child.document_path))
-            .unwrap(),
-    )
-    .unwrap();
+    let path = f
+        .service
+        .config()
+        .document_path(std::path::Path::new(&child.document_path))
+        .unwrap();
+    let note = std::fs::read_to_string(&path).unwrap();
     assert!(note.contains("parent_job_id:"));
     assert!(note.contains("|Main Job]]"));
     assert!(note.contains("The follow-up answer."));
@@ -169,11 +214,6 @@ async fn codex_side_chat_records_into_one_linked_job() {
             WriteOptions::default(),
         )
         .await
-        .unwrap();
-    let path = f
-        .service
-        .config()
-        .document_path(std::path::Path::new(&child.document_path))
         .unwrap();
     let renamed = std::fs::read_to_string(&path).unwrap();
     assert!(renamed.contains("|Renamed parent]]"));
@@ -816,7 +856,7 @@ async fn legacy_executing_tasks_migrate_without_losing_their_lease_or_history() 
         .fetch_one(&mut db)
         .await
         .unwrap();
-    assert_eq!(version, 28);
+    assert_eq!(version, 29);
 }
 
 #[tokio::test]

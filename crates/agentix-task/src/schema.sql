@@ -113,6 +113,11 @@ CREATE TABLE IF NOT EXISTS discussion_turns (
 CREATE INDEX IF NOT EXISTS discussion_pending ON discussion_turns(session_id, job_id, position);
 CREATE INDEX IF NOT EXISTS discussion_job ON discussion_turns(job_id) WHERE job_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS discussion_activity ON discussion_sessions(activity);
+CREATE TABLE IF NOT EXISTS discussion_parents (
+    position INTEGER PRIMARY KEY REFERENCES discussion_turns(position) ON DELETE CASCADE,
+    job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS discussion_parents_by_job ON discussion_parents(job_id);
 CREATE TABLE IF NOT EXISTS memory_pending_turns (
     session_id TEXT NOT NULL,
     turn_id TEXT NOT NULL,
@@ -307,7 +312,7 @@ BEGIN
     SELECT RAISE(ABORT, 'invalid Issue type; upgrade Agentix and Taskix together');
 END;
 
-PRAGMA user_version = 28;
+PRAGMA user_version = 29;
 PRAGMA application_id = 0x4158544b;
 CREATE INDEX IF NOT EXISTS jobs_by_followup_session ON jobs(json_extract(data, '$.followup_session_id'));
 
