@@ -36,7 +36,15 @@ impl RemoteRepoFixture {
     }
 
     fn remote_url(&self) -> String {
-        format!("file://{}", self.remote.display())
+        let raw = self.remote.to_string_lossy();
+        let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+        url::Url::from_file_path(Path::new(stripped))
+            .expect("valid local file URL for remote fixture")
+            .to_string()
+    }
+
+    fn git_null_config() -> &'static str {
+        if cfg!(windows) { "NUL" } else { "/dev/null" }
     }
 
     fn git_env() -> SetupEnvironment {
@@ -44,7 +52,7 @@ impl RemoteRepoFixture {
         env.extra_env
             .insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
         env.extra_env
-            .insert("GIT_CONFIG_GLOBAL".into(), "/dev/null".into());
+            .insert("GIT_CONFIG_GLOBAL".into(), Self::git_null_config().into());
         env
     }
 
@@ -54,7 +62,7 @@ impl RemoteRepoFixture {
             .arg(&self.remote)
             .args(args)
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_GLOBAL", Self::git_null_config())
             .output()
             .unwrap();
         assert!(
@@ -308,6 +316,39 @@ fn opencode_installs_updates_and_removes_agentix_and_taskix_independently() {
         fs::read_to_string(&server_json)
             .unwrap()
             .contains("plugins/taskix-manager")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn opencode_rejects_bare_slash_in_malformed_config_without_looping() {
+    let fixture = RemoteRepoFixture::new();
+    let bin_dir = fixture.root_path.join("bin");
+    let opencode_dir = fixture.root_path.join("opencode-bad");
+    fs::create_dir_all(&bin_dir).unwrap();
+    fs::create_dir_all(&opencode_dir).unwrap();
+    let opencode_bin = bin_dir.join("opencode");
+    write_executable(&opencode_bin, "#!/bin/sh\nexit 0\n");
+
+    fs::write(
+        opencode_dir.join("cli.json"),
+        "{\n  \"path\": /tmp/unquoted\n}\n",
+    )
+    .unwrap();
+
+    let mut env = RemoteRepoFixture::git_env();
+    env.opencode_config_dir = Some(opencode_dir);
+    env.cli_overrides.insert(Host::OpenCode, opencode_bin);
+
+    let mut opts = SetupOptions::new(PluginKind::AgentixBridge, "0.10.0+dev");
+    opts.repo_url = Some(fixture.remote_url());
+    opts.cache_dir = Some(fixture.cache.clone());
+    opts.env = env;
+
+    let err = install_hosts(&[Host::OpenCode], &opts, false).unwrap_err();
+    assert!(
+        err.to_string().contains("Unexpected '/'"),
+        "unexpected error: {err:#}"
     );
 }
 

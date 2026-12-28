@@ -390,6 +390,11 @@ fn tokenize_jsonc(text: &str) -> Result<Vec<Token>> {
             i += 1;
             continue;
         }
+        // Bare slash that is neither `//` nor `/*` is invalid JSONC.
+        ensure!(
+            b != b'/',
+            "Unexpected '/' character in OpenCode config at byte {i}"
+        );
         // Bare literal (true, false, null, numbers)
         let start = i;
         while i < bytes.len()
@@ -398,6 +403,10 @@ fn tokenize_jsonc(text: &str) -> Result<Vec<Token>> {
         {
             i += 1;
         }
+        ensure!(
+            i > start,
+            "Unexpected token in OpenCode config at byte {start}"
+        );
         tokens.push(Token {
             start,
             end: i,

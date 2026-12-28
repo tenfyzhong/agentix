@@ -1,6 +1,6 @@
 use crate::{CheckoutResult, CheckoutStatus, RefKind, RefSpec, SetupEnvironment};
 use anyhow::{Context, Result, bail, ensure};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -137,6 +137,16 @@ pub fn sync_repository(
     ref_spec: &RefSpec,
     env: &SetupEnvironment,
 ) -> Result<CheckoutResult> {
+    let (result, _lock) = sync_repository_locked(cache_dir, remote, ref_spec, env)?;
+    Ok(result)
+}
+
+pub(crate) fn sync_repository_locked(
+    cache_dir: &Path,
+    remote: &str,
+    ref_spec: &RefSpec,
+    env: &SetupEnvironment,
+) -> Result<(CheckoutResult, File)> {
     let parent = cache_dir
         .parent()
         .context("Plugin cache directory must have a parent")?;
@@ -155,12 +165,11 @@ pub fn sync_repository(
         .with_context(|| format!("Acquiring lock on {}", lock_path.display()))?;
 
     let result = if cache_dir.join(".git").exists() {
-        update_existing_checkout(cache_dir, remote, ref_spec, env)
+        update_existing_checkout(cache_dir, remote, ref_spec, env)?
     } else {
-        create_initial_checkout(parent, cache_dir, remote, ref_spec, env)
+        create_initial_checkout(parent, cache_dir, remote, ref_spec, env)?
     };
-    drop(lock);
-    result
+    Ok((result, lock))
 }
 
 fn lock_file_path(cache_dir: &Path) -> PathBuf {

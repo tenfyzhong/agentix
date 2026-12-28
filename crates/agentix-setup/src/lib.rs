@@ -325,16 +325,13 @@ pub fn install_hosts(
     )?;
 
     let needs_shared_checkout = active_hosts.iter().any(|h| h.uses_shared_checkout());
-    let checkout = if needs_shared_checkout {
+    let (checkout, _checkout_lock) = if needs_shared_checkout {
         let cache_dir = options.effective_cache_dir()?;
-        Some(sync_repository(
-            &cache_dir,
-            &remote,
-            &ref_spec,
-            &options.env,
-        )?)
+        let (result, lock) =
+            git_cache::sync_repository_locked(&cache_dir, &remote, &ref_spec, &options.env)?;
+        (Some(result), Some(lock))
     } else {
-        None
+        (None, None)
     };
 
     let mut outcomes = Vec::with_capacity(hosts.len());

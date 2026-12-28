@@ -151,7 +151,7 @@ fn test_matrix_covers_every_partition_once_on_each_platform() {
             .contains("--workspace")
     );
     let windows = step(job, "Run Windows tests")["run"].as_str().unwrap();
-    for package in ["agentix-task", "taskix", "agentix-memory"] {
+    for package in ["agentix-task", "agentix-setup", "taskix", "agentix-memory"] {
         assert!(windows.contains(&format!("-p {package}")));
     }
 }
@@ -253,7 +253,9 @@ fn partitioning_preserves_doctests_and_windows_platform_checks() {
     );
     assert_eq!(
         step(job, "Run Windows doctests")["run"].as_str(),
-        Some("cargo test -p agentix-memory -p agentix-task -p taskix --all-features --doc")
+        Some(
+            "cargo test -p agentix-memory -p agentix-setup -p agentix-task -p taskix --all-features --doc"
+        )
     );
     let zones = step(job, "Verify Windows system time zones")["run"]
         .as_str()
