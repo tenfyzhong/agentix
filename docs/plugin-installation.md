@@ -1,18 +1,54 @@
 # Install plugins without a checkout
 
-Install Agentix, Taskix, Node.js, and the host CLI first. Run the commands for your
-host from any directory; cloning Agentix and running Make are unnecessary.
-Hosts download and maintain their own plugin caches. This guide covers all six
-supported hosts: Codex, Claude Code, Pi, OMP, OpenCode, and Antigravity.
+Install Agentix, Taskix, Git, Node.js, and the host CLI first. Run the CLI setup
+commands from any directory; cloning Agentix and running Make are unnecessary.
 
-| Host | Installed components |
-| --- | --- |
-| Codex | Agentix shell integration and optional Taskix Manager plugin |
-| Claude Code | Taskix Manager and Agentix Bridge |
-| Pi | Taskix Manager and Agentix Bridge in one package |
-| OMP | Taskix Manager and Agentix Bridge |
-| OpenCode | Taskix server plugin and Agentix Bridge TUI plugin |
-| Antigravity | Taskix Manager and Agentix Bridge native plugins |
+## Recommended: Built-in CLI setup
+
+Both CLIs include a built-in `setup` command that installs and updates host
+integrations using a managed Git cache (`$XDG_CACHE_HOME/agentix/repository`,
+falling back to `~/.cache/agentix/repository`). Subsequent runs perform an
+incremental `git fetch` and `git switch` in place instead of cloning the
+repository again.
+
+```sh
+# Configure Codex shell integration and Agentix Bridge plugins for all detected hosts
+agentix setup
+
+# Configure Obsidian (when config.toml exists) and Taskix Manager plugins for all detected hosts
+taskix setup
+```
+
+You can also target a single host (`codex`, `agy`/`antigravity`, `claude`, `pi`,
+`omp`, `opencode`, plus `obsidian` for `taskix`):
+
+```sh
+agentix setup codex
+agentix setup agy
+taskix setup codex
+taskix setup agy
+```
+
+Release builds default to their matching release tag (`X.Y.Z`); development
+builds default to `main`. Use `--ref <BRANCH_OR_TAG>` to pin or switch refs,
+rerun `agentix setup` / `taskix setup` to update plugins in place, and pass
+`--uninstall` to remove a host integration.
+
+| Host | `agentix setup <host>` | `taskix setup <host>` |
+| --- | --- | --- |
+| `codex` | Codex shell wrapper (`~/.local/share/agentix/bin/codex`) | Taskix Manager plugin |
+| `agy` (`antigravity`) | Agentix Bridge native plugin | Taskix Manager native plugin |
+| `claude` | Agentix Bridge plugin | Taskix Manager plugin |
+| `pi` | Agentix Bridge extension | Taskix Manager extension and skill |
+| `omp` | Agentix Bridge plugin | Taskix Manager plugin |
+| `opencode` | Agentix Bridge TUI plugin | Taskix Manager server plugin |
+| `obsidian` | — | Native Bases task boards and Taskix Sync |
+
+## Manual host commands
+
+If you prefer invoking host plugin managers directly, run the commands for your
+host from any directory. This section covers all six supported hosts: Codex,
+Claude Code, Pi, OMP, OpenCode, and Antigravity.
 
 ## Codex
 

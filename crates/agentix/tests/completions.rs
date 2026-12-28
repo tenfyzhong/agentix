@@ -8,7 +8,9 @@ mod setup_completions;
 #[cfg(unix)]
 #[test]
 fn fish_completes_the_setup_target_once() {
-    setup_completions::assert_fish_setup_completion("codex");
+    setup_completions::assert_fish_setup_completion(&[
+        "codex", "agy", "claude", "pi", "omp", "opencode",
+    ]);
 }
 
 #[test]
@@ -94,7 +96,9 @@ fn bash_completes_nested_commands_options_and_config_paths() {
         ("agentix cl", "1", "client"),
         ("agentix set", "1", "setup"),
         ("agentix setup co", "2", "codex"),
+        ("agentix setup ag", "2", "agy"),
         ("agentix setup codex --un", "3", "--uninstall"),
+        ("agentix setup agy --re", "3", "--ref"),
         ("agentix client se", "2", "sessions"),
         ("agentix client claim --tt", "3", "--ttl-minutes"),
         ("agentix client sessions --li", "3", "--limit"),

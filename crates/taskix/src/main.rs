@@ -24,6 +24,7 @@ mod metrics;
 mod obsidian;
 #[cfg(any(unix, windows))]
 mod service;
+mod setup;
 mod telemetry;
 
 #[derive(Parser)]
@@ -106,14 +107,21 @@ enum Command {
     /// Create configuration, initialize `SQLite` storage, and generate task documents.
     #[serde(skip)]
     Init(Init),
-    /// Install and configure a local integration.
+    /// Install, update, or remove Taskix integrations and host plugins.
     #[serde(skip)]
     Setup {
+        /// Integration target (omit to configure Obsidian and all detected hosts).
         #[arg(value_enum)]
-        target: SetupTarget,
+        target: Option<setup::SetupTarget>,
         /// Skip Obsidian CLI calls. Close Obsidian before setup and reopen it afterward.
         #[arg(long)]
         no_reload: bool,
+        /// Git branch or release tag to install or update plugins from.
+        #[arg(long = "ref", value_name = "REF")]
+        git_ref: Option<String>,
+        /// Remove host plugin(s) instead of installing or updating.
+        #[arg(long)]
+        uninstall: bool,
     },
     /// Inspect and synchronize registered Obsidian notes.
     Obsidian {
@@ -216,12 +224,6 @@ enum RoutingCommand {
     Candidates { project_id: String },
     /// Read only identity and lifecycle fields by exact Job ID.
     Revision { job_id: String },
-}
-
-#[derive(Clone, Copy, clap::ValueEnum)]
-enum SetupTarget {
-    /// Install native Bases task boards (Obsidian 1.14+) and Taskix Sync, then reload the vault.
-    Obsidian,
 }
 
 #[derive(Subcommand, serde::Deserialize)]
@@ -693,6 +695,16 @@ async fn main_async(cli: Cli) -> ExitCode {
                 } = &cli.command
                 {
                     metrics::print_report(&value["result"], *details);
+                } else if matches!(&cli.command, Command::Setup { target: None, .. })
+                    || matches!(
+                        &cli.command,
+                        Command::Setup {
+                            target: Some(t),
+                            ..
+                        } if !matches!(t, setup::SetupTarget::Obsidian)
+                    )
+                {
+                    setup::print_human(&value["result"]);
                 } else {
                     print_human(&value["result"]);
                 }
@@ -810,12 +822,6 @@ impl Cli {
     }
 }
 
-async fn setup_obsidian(cli: &Cli, no_reload: bool) -> Result<Value> {
-    let path = cli.config_path()?;
-    let config = Config::load(&path)?;
-    Ok(response(obsidian::setup(&config, &path, no_reload).await?))
-}
-
 async fn run(cli: &Cli) -> Result<Value> {
     if cli.uses_service() {
         #[cfg(any(unix, windows))]
@@ -914,11 +920,16 @@ async fn run_task_command(cli: &Cli) -> Result<Value> {
         return initialize(cli, init).await;
     }
     if let Command::Setup {
-        target: SetupTarget::Obsidian,
+        target,
         no_reload,
+        git_ref,
+        uninstall,
     } = &cli.command
     {
-        return setup_obsidian(cli, *no_reload).await;
+        let path = cli.config_path()?;
+        return Ok(response(
+            setup::run(*target, &path, *no_reload, git_ref.clone(), *uninstall).await?,
+        ));
     }
     let config = Config::load(&cli.config_path()?)?;
     if matches!(

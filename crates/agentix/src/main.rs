@@ -8,6 +8,7 @@ mod control_runtime;
 #[cfg(unix)]
 mod login_environment;
 mod reload;
+mod setup;
 #[cfg(test)]
 use agentix::run_engine_loop;
 #[cfg(test)]
@@ -70,15 +71,18 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum CliCommand {
-    /// Install or remove a shell integration.
-    #[cfg(unix)]
+    /// Install, update, or remove Agentix integrations and host plugins.
     Setup {
+        /// Integration target (omit to configure all detected hosts).
         #[arg(value_enum)]
-        target: SetupTarget,
-        /// Override automatic shell detection.
+        target: Option<setup::SetupTarget>,
+        /// Override automatic shell detection for Codex shell integration.
         #[arg(long, value_parser = ["bash", "zsh", "fish"])]
         shell: Option<String>,
-        /// Remove the integration for the selected shell.
+        /// Git branch or release tag to install or update plugins from.
+        #[arg(long = "ref", value_name = "REF")]
+        git_ref: Option<String>,
+        /// Remove the integration(s) instead of installing or updating.
         #[arg(long)]
         uninstall: bool,
     },
@@ -147,13 +151,6 @@ enum CliCommand {
     },
 }
 
-#[cfg(unix)]
-#[derive(Clone, Copy, Debug, clap::ValueEnum)]
-enum SetupTarget {
-    /// Connect interactive Codex sessions to Agentix through a PATH entry.
-    Codex,
-}
-
 #[derive(Debug, Subcommand)]
 enum ClientCommand {
     /// Generate a temporary in-memory owner claim code for the selected IM channel.
@@ -201,20 +198,18 @@ enum ClientCommand {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    // Shell setup and terminal launches must not depend on service credentials.
+    // Setup and terminal launches must not depend on service credentials.
+    if let CliCommand::Setup {
+        target,
+        shell,
+        git_ref,
+        uninstall,
+    } = cli.command
+    {
+        return setup::run(target, shell.as_deref(), git_ref, uninstall);
+    }
     #[cfg(unix)]
     match cli.command {
-        CliCommand::Setup {
-            target: SetupTarget::Codex,
-            shell,
-            uninstall,
-        } => {
-            return if uninstall {
-                codex_shell::uninstall(shell.as_deref())
-            } else {
-                codex_shell::install(shell.as_deref())
-            };
-        }
         CliCommand::LaunchCodex { command, args } => {
             return tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -313,17 +308,16 @@ async fn run(cli: Cli) -> Result<()> {
         CliCommand::Doctor => doctor(&config).await,
         CliCommand::Client { command } => client(&config.server.endpoint, command).await,
         #[cfg(unix)]
-        CliCommand::Setup { .. }
-        | CliCommand::LaunchCodex { .. }
-        | CliCommand::LaunchCodexProxy { .. } => {
-            unreachable!("Codex setup and launchers run before service initialization")
+        CliCommand::LaunchCodex { .. } | CliCommand::LaunchCodexProxy { .. } => {
+            unreachable!("Codex launchers run before service initialization")
         }
-        CliCommand::Env { .. }
+        CliCommand::Setup { .. }
+        | CliCommand::Env { .. }
         | CliCommand::Completions { .. }
         | CliCommand::Reload { .. }
         | CliCommand::LaunchOpenCode { .. }
         | CliCommand::LaunchAntigravity { .. } => {
-            unreachable!("completions and reload are handled before runtime initialization")
+            unreachable!("setup, completions, and reload are handled before runtime initialization")
         }
     }
 }

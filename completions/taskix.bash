@@ -11849,12 +11849,16 @@ _taskix() {
             return 0
             ;;
         taskix__subcmd__setup)
-            opts="-h --no-reload --config --json --offline --project --actor --executor --session --delegated-by --lease-token --expect-revision --idempotency-key --help obsidian"
+            opts="-h --no-reload --ref --uninstall --config --json --offline --project --actor --executor --session --delegated-by --lease-token --expect-revision --idempotency-key --help obsidian codex agy claude pi omp opencode"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
             fi
             case "${prev}" in
+                --ref)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
                 --config)
                     local oldifs
                     if [ -n "${IFS+x}" ]; then

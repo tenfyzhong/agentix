@@ -1373,6 +1373,7 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (setup)
 _arguments "${_arguments_options[@]}" : \
+'--ref=[Git branch or release tag to install or update plugins from]:REF:_default' \
 '--config=[]:CONFIG:_files' \
 '--project=[]:PROJECT:_default' \
 '--actor=[]:ACTOR:_default' \
@@ -1383,11 +1384,18 @@ _arguments "${_arguments_options[@]}" : \
 '--expect-revision=[]:EXPECT_REVISION:_default' \
 '--idempotency-key=[]:IDEMPOTENCY_KEY:_default' \
 '--no-reload[Skip Obsidian CLI calls. Close Obsidian before setup and reopen it afterward]' \
+'--uninstall[Remove host plugin(s) instead of installing or updating]' \
 '--json[]' \
 '--offline[Access local storage directly for maintenance when the service is stopped]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
-':target:((obsidian\:"Install native Bases task boards (Obsidian 1.14+) and Taskix Sync, then reload the vault"))' \
+'::target -- Integration target (omit to configure Obsidian and all detected hosts):((obsidian\:"Install native Bases task boards (Obsidian 1.14+) and Taskix Sync, then reload the vault"
+codex\:"Install or update the Taskix Manager plugin for Codex"
+agy\:"Install or update the Taskix Manager plugin for Antigravity CLI (agy)"
+claude\:"Install or update the Taskix Manager plugin for Claude Code"
+pi\:"Install or update the Taskix Manager plugin for Pi"
+omp\:"Install or update the Taskix Manager plugin for OMP"
+opencode\:"Install or update the Taskix Manager server plugin for \`OpenCode\`"))' \
 && ret=0
 ;;
 (obsidian)
@@ -4046,7 +4054,7 @@ _taskix_commands() {
 'conversation:Inspect and attach session discussion turns' \
 'completions:Print a shell completion script without loading task configuration' \
 'init:Create configuration, initialize \`SQLite\` storage, and generate task documents' \
-'setup:Install and configure a local integration' \
+'setup:Install, update, or remove Taskix integrations and host plugins' \
 'obsidian:Inspect and synchronize registered Obsidian notes' \
 'doctor:Check service configuration, availability, Plan files and document synchronization' \
 'status:Inspect task management, Memory, Decisions and metrics availability' \
@@ -4205,7 +4213,7 @@ _taskix__subcmd__help_commands() {
 'conversation:Inspect and attach session discussion turns' \
 'completions:Print a shell completion script without loading task configuration' \
 'init:Create configuration, initialize \`SQLite\` storage, and generate task documents' \
-'setup:Install and configure a local integration' \
+'setup:Install, update, or remove Taskix integrations and host plugins' \
 'obsidian:Inspect and synchronize registered Obsidian notes' \
 'doctor:Check service configuration, availability, Plan files and document synchronization' \
 'status:Inspect task management, Memory, Decisions and metrics availability' \

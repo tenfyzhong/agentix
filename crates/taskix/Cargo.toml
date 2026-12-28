@@ -12,6 +12,7 @@ agentix-metrics = { path = "../agentix-metrics" }
 agentix-memory = { path = "../agentix-memory" }
 agentix-secrets = { path = "../agentix-secrets" }
 async-trait.workspace = true
+agentix-setup = { path = "../agentix-setup" }
 agentix-task = { path = "../agentix-task" }
 anyhow.workspace = true
 clap.workspace = true

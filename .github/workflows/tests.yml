@@ -253,7 +253,7 @@ jobs:
         run: cargo test --workspace --all-features --doc
       - name: Run Windows tests
         if: runner.os == 'Windows'
-        run: cargo nextest run --profile ci -p agentix-memory -p agentix-task -p taskix --all-features --no-fail-fast --partition hash:${{ matrix.shard }}/${{ matrix.shards }}
+        run: cargo nextest run --profile ci -p agentix-memory -p agentix-setup -p agentix-task -p taskix --all-features --no-fail-fast --partition hash:${{ matrix.shard }}/${{ matrix.shards }}
 
   windows-platform:
     needs: classify
@@ -281,7 +281,7 @@ jobs:
       - name: Run Windows TCP control tests
         run: cargo test -p agentix --all-features --bin agentix control::tests::tcp_control_server
       - name: Run Windows doctests
-        run: cargo test -p agentix-memory -p agentix-task -p taskix --all-features --doc
+        run: cargo test -p agentix-memory -p agentix-setup -p agentix-task -p taskix --all-features --doc
       - name: Verify Windows system time zones
         shell: pwsh
         run: |

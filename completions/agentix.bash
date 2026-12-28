@@ -960,7 +960,7 @@ _agentix() {
             return 0
             ;;
         agentix__subcmd__setup)
-            opts="-h --shell --uninstall --help codex"
+            opts="-h --shell --ref --uninstall --help codex agy claude pi omp opencode"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -968,6 +968,10 @@ _agentix() {
             case "${prev}" in
                 --shell)
                     COMPREPLY=($(compgen -W "bash zsh fish" -- "${cur}"))
+                    return 0
+                    ;;
+                --ref)
+                    COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;
                 *)

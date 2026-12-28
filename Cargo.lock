@@ -38,6 +38,7 @@ dependencies = [
  "agentix-rex",
  "agentix-rmux",
  "agentix-secrets",
+ "agentix-setup",
  "agentix-slack",
  "agentix-task",
  "agentix-telegram",
@@ -272,6 +273,18 @@ dependencies = [
  "anyhow",
  "rustix",
  "tempfile",
+]
+
+[[package]]
+name = "agentix-setup"
+version = "0.10.0+dev"
+dependencies = [
+ "anyhow",
+ "dirs",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "url",
 ]
 
 [[package]]
@@ -4661,6 +4674,7 @@ dependencies = [
  "agentix-memory",
  "agentix-metrics",
  "agentix-secrets",
+ "agentix-setup",
  "agentix-task",
  "anyhow",
  "async-trait",
